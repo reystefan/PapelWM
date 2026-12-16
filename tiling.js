@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
     Settings, Utils, Lib, Gestures, Navigator, Grab, Topbar, Scratch, Stackoverlay, Background,
-    NiriTransitions,
+    NiriTransitions, OverviewDnd,
 } from './imports.js';
 import { Easer, DispatcherMode } from './utils.js';
 import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
@@ -831,6 +831,84 @@ export class Space extends Array {
         });
 
         this.emit('layout', this);
+    }
+
+    /**
+     * Atomically moves or vertically stacks a MetaWindow within this Space from the Overview.
+     * Uses anchor windows (beforeWindow / anchorWindow) so hidden/skip-taskbar columns never shift indices.
+     * @param {Meta.Window} metaWindow
+     * @param {{ kind: 'column' | 'stack', col: number, row?: number,
+     *           beforeWindow?: Meta.Window | null, anchorWindow?: Meta.Window | null }} target
+     * @returns {boolean}
+     */
+    moveWindowInOverview(metaWindow, target) {
+        if (!metaWindow || !target)
+            return false;
+
+        if (this.isFloating(metaWindow))
+            this.removeFloating(metaWindow);
+
+        const srcCol = this.indexOf(metaWindow);
+        let srcRow = -1;
+        let remainingSourceSibling = null;
+
+        if (srcCol !== -1) {
+            srcRow = this[srcCol].indexOf(metaWindow);
+            if (srcRow !== -1) {
+                this[srcCol].splice(srcRow, 1);
+                if (this[srcCol].length === 0)
+                    this.splice(srcCol, 1);
+                else
+                    remainingSourceSibling = this[srcCol][0];
+            }
+        }
+
+        const customAllocators = {};
+        let finalCol;
+
+        if (target.kind === 'column') {
+            const beforeIdx = target.beforeWindow ? this.indexOf(target.beforeWindow) : -1;
+            finalCol = beforeIdx !== -1
+                ? beforeIdx
+                : Math.max(0, Math.min(target.col ?? this.length, this.length));
+            this.splice(finalCol, 0, [metaWindow]);
+        } else {
+            const anchorIdx = target.anchorWindow ? this.indexOf(target.anchorWindow) : -1;
+            finalCol = anchorIdx !== -1
+                ? anchorIdx
+                : Math.max(0, Math.min(target.col ?? (this.length - 1), this.length - 1));
+
+            if (finalCol < 0 || !this[finalCol]) {
+                finalCol = this.length;
+                this.push([metaWindow]);
+            } else {
+                const insertRow = Math.max(
+                    0,
+                    Math.min(target.row ?? this[finalCol].length, this[finalCol].length)
+                );
+                this[finalCol].splice(insertRow, 0, metaWindow);
+                customAllocators[finalCol] = allocateEqualHeight;
+            }
+        }
+
+        if (remainingSourceSibling) {
+            const updatedSrcCol = this.indexOf(remainingSourceSibling);
+            if (updatedSrcCol !== -1)
+                customAllocators[updatedSrcCol] = allocateEqualHeight;
+        }
+
+        if (metaWindow.clone && metaWindow.clone.get_parent() !== this.cloneContainer)
+            Utils.actor_reparent(metaWindow.clone, this.cloneContainer);
+
+        this.selectedWindow = metaWindow;
+
+        const hasCustom = Object.keys(customAllocators).length > 0;
+        this.layout(false, hasCustom ? { customAllocators } : undefined);
+
+        ensureViewport(metaWindow, this, { force: true, animate: false });
+        this.updateWindowPositionBar?.();
+
+        return true;
     }
 
     queueLayout(animate = true, options = {}) {
@@ -4116,7 +4194,7 @@ export function remove_handler(workspace, meta_window) {
 /**
    Handle windows entering workspaces.
 */
-export function add_handler(_ws, metaWindow) {
+export function add_handler(ws, metaWindow) {
     // Do not handle grabbed windows
     if (inGrab && inGrab.window === metaWindow)
         return;
@@ -4129,6 +4207,15 @@ export function add_handler(_ws, metaWindow) {
         // Set position and hookup signals, with `existing` set to true
         insertWindow(metaWindow, { existing: true && !metaWindow.redirected });
         delete metaWindow.redirected;
+
+        const targetSpace = spaces?.spaceOf(ws) ?? spaces?.spaceOfWindow(metaWindow);
+        if (targetSpace) {
+            const pendingTarget = OverviewDnd.consumePendingInterDrop(metaWindow, targetSpace);
+            if (pendingTarget && targetSpace.indexOf(metaWindow) >= 0) {
+                targetSpace.moveWindowInOverview(metaWindow, pendingTarget);
+                OverviewDnd.notifySpaceTopologyChanged?.(targetSpace, metaWindow);
+            }
+        }
     }
     // Otherwise we're dealing with a new window, so we let `window-created`
     // handle initial positioning.

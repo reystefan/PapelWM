@@ -173,7 +173,7 @@ export function hasPendingClose(metaWindow) {
  * @returns {boolean}
  */
 export function animateWindowClose(metaWindow, actor, space) {
-    if (!enabled || !animationsAllowed() || !metaWindow) {
+    if (!enabled || Main.overview.visible || !animationsAllowed() || !metaWindow) {
         discardPendingClose(metaWindow);
         return false;
     }
@@ -470,8 +470,8 @@ export function animateManualResize(metaWindow, space, targetW, targetH, options
             metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
     };
 
-    if (!enabled || !animationsAllowed() || !space || space.indexOf(metaWindow) === -1 ||
-        !metaWindow.allows_resize()) {
+    if (!enabled || Main.overview.visible || !animationsAllowed() || !space ||
+        space.indexOf(metaWindow) === -1 || !metaWindow.allows_resize()) {
         runDirectFallback();
         return false;
     }

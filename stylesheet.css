@@ -72,3 +72,16 @@ NOTE: please update `./config/users.css` with any new styles added here.
     border: 0; /* disable border to calm it down a bit */
     border-radius: 1px;
 }
+
+.paperwm-overview-drop-indicator {
+    border-radius: 10px;
+    border: 2px solid rgba(53, 132, 228, 0.95);
+    background-color: rgba(53, 132, 228, 0.30);
+    box-shadow: 0 0 12px rgba(53, 132, 228, 0.45);
+}
+
+.paperwm-overview-drop-indicator.paperwm-overview-drop-stack {
+    border-color: rgba(46, 194, 126, 0.95);
+    background-color: rgba(46, 194, 126, 0.30);
+    box-shadow: 0 0 12px rgba(46, 194, 126, 0.45);
+}

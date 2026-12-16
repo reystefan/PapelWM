@@ -16,7 +16,7 @@ import * as WindowManager from 'resource:///org/gnome/shell/ui/windowManager.js'
 import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import * as Screenshot from 'resource:///org/gnome/shell/ui/screenshot.js';
 
-import { Utils, Tiling, Scratch, Settings, OverviewLayout, WindowStabilizer } from './imports.js';
+import { Utils, Tiling, Scratch, Settings, OverviewLayout, WindowStabilizer, NiriTransitions } from './imports.js';
 
 /**
   Some of Gnome Shell's default behavior is really sub-optimal when using
@@ -469,10 +469,35 @@ export function setupOverrides() {
     if (typeof WindowManagerClass?.prototype?._shouldAnimateActor === 'function') {
         registerOverridePrototype(WindowManagerClass, '_shouldAnimateActor', function (actor, types) {
             const metaWindow = actor?.get_meta_window?.();
-            if (metaWindow && (metaWindow._paperwmStabilizing || WindowStabilizer.isWindowStabilizing(metaWindow))) {
-                actor.remove_all_transitions();
-                actor.opacity = 0;
-                return false;
+            if (metaWindow) {
+                const stabilizing = Boolean(
+                    metaWindow._paperwmStabilizing || WindowStabilizer.isWindowStabilizing(metaWindow)
+                );
+                const resizing = Boolean(
+                    metaWindow._paperwmResizing || NiriTransitions.isWindowResizing(metaWindow)
+                );
+                if (stabilizing || resizing) {
+                    actor.remove_all_transitions();
+                    if (stabilizing)
+                        actor.opacity = 0;
+                    return false;
+                }
+
+                // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
+                const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
+                if (!Main.overview.visible && stackFrames.some(line => line.includes('_destroyWindow'))) {
+                    const space = Tiling.spaces?.spaceOfWindow(metaWindow);
+                    const shouldHandleClose = NiriTransitions.hasPendingClose(metaWindow) ||
+                        Boolean(space && space.indexOf(metaWindow) !== -1);
+                    if (shouldHandleClose) {
+                        const handled = NiriTransitions.animateWindowClose(metaWindow, actor, space);
+                        if (handled) {
+                            actor.remove_all_transitions();
+                            actor.hide();
+                            return false;
+                        }
+                    }
+                }
             }
 
             const saved = getSavedPrototype(WindowManagerClass, '_shouldAnimateActor');

@@ -8,7 +8,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
-    Settings, Utils, Lib, Gestures, Navigator, Grab, Topbar, Scratch, Stackoverlay, Background
+    Settings, Utils, Lib, Gestures, Navigator, Grab, Topbar, Scratch, Stackoverlay, Background,
+    NiriTransitions,
 } from './imports.js';
 import { Easer, DispatcherMode } from './utils.js';
 import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
@@ -611,7 +612,7 @@ export class Space extends Array {
                 mw._targetWidth = targetWidth;
                 mw._targetHeight = targetHeight;
 
-                if (!mw._paperwmStabilizing && !targetReached && hasNewTarget) {
+                if (!mw._paperwmStabilizing && !mw._paperwmResizing && !targetReached && hasNewTarget) {
                     // Explanation for `hasNewTarget` check in commit message
                     mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
                 }
@@ -744,19 +745,14 @@ export class Space extends Array {
             // selected window in column
             const selectedInColumn = i === selectedIndex ? this.selectedWindow : null;
 
-            let targetWidth;
-            if (selectedInColumn) {
-                // if selected window - use tiledWidth or frame.width (fallback)
-                targetWidth =
-                    selectedInColumn?._fullscreen_frame?.tiledWidth ??
-                    selectedInColumn.get_frame_rect().width;
-            }
-            else {
-                // otherwise get max of tiledWith or frame.with (fallback)
-                targetWidth = Math.max(...column.map(w => {
-                    return w?._fullscreen_frame?.tiledWidth ?? w.get_frame_rect().width;
-                }));
-            }
+            const effectiveWidthOf = w => {
+                if (w._paperwmResizing && w._targetWidth > 0)
+                    return w._targetWidth;
+                return w?._fullscreen_frame?.tiledWidth ?? w.get_frame_rect().width;
+            };
+            let targetWidth = selectedInColumn
+                ? effectiveWidthOf(selectedInColumn)
+                : Math.max(...column.map(effectiveWidthOf));
 
             // enforce minimum
             targetWidth = Math.min(targetWidth, workArea.width - 2 * Settings.prefs.minimum_margin);
@@ -824,7 +820,7 @@ export class Space extends Array {
         // if only one column on space, then center it
         if (centerIfOne && this.length === 1) {
             const mw = this.getWindows()[0];
-            centerWindow(mw);
+            centerWindow(mw, true, false, options?.preset);
         }
 
         callback && callback();
@@ -1006,6 +1002,9 @@ export class Space extends Array {
         const index = this.indexOf(metaWindow);
         if (index === -1)
             return this.removeFloating(metaWindow);
+
+        if (metaWindow._paperwmUnmanaging)
+            NiriTransitions.prepareWindowClose(metaWindow, this);
 
         this.signals.disconnect(metaWindow);
 
@@ -3725,7 +3724,7 @@ export function registerWindow(metaWindow) {
 }
 
 export function allocateClone(metaWindow) {
-    if (!metaWindow?.clone) {
+    if (!metaWindow?.clone || metaWindow._paperwmResizing) {
         return;
     }
 
@@ -4461,6 +4460,9 @@ export function ensuredX(meta_window, space) {
     let monitor = space.monitor;
     let frame = meta_window.get_frame_rect();
     let clone = meta_window.clone;
+    const width = (meta_window._paperwmResizing && meta_window._targetWidth > 0)
+        ? meta_window._targetWidth
+        : frame.width;
 
     let x;
     if (neighbour || space.isVisible(meta_window) || meta_window.lastFrame === undefined)
@@ -4473,32 +4475,32 @@ export function ensuredX(meta_window, space) {
 
     if (space.focusMode === FocusModes.CENTER) {
         // window switching should centre focus
-        x = workArea.x + Math.round(workArea.width / 2 - frame.width / 2);
+        x = workArea.x + Math.round(workArea.width / 2 - width / 2);
     } else if (meta_window.fullscreen) {
         x = 0;
     } else if (space.focusMode === FocusModes.EDGE) {
         // Align to the closest edge, with special cases for
         // only (center), first (left), and last (right) windows
         if (index === 0 && space.length === 1)
-            x = min + Math.round((workArea.width - frame.width) / 2);
-        else if (index === 0 || (Math.abs(x - min) < Math.abs(x + frame.width - max) &&
+            x = min + Math.round((workArea.width - width) / 2);
+        else if (index === 0 || (Math.abs(x - min) < Math.abs(x + width - max) &&
             index !== space.length - 1))
             x = min + Settings.prefs.horizontal_margin;
         else
-            x = max - Settings.prefs.horizontal_margin - frame.width;
-    } else if (frame.width > workArea.width * 0.9 - 2 * (Settings.prefs.horizontal_margin + Settings.prefs.window_gap)) {
+            x = max - Settings.prefs.horizontal_margin - width;
+    } else if (width > workArea.width * 0.9 - 2 * (Settings.prefs.horizontal_margin + Settings.prefs.window_gap)) {
         // Consider the window to be wide and center it
-        x = min + Math.round((workArea.width - frame.width) / 2);
-    } else if (x + Settings.prefs.horizontal_margin + frame.width > max) {
+        x = min + Math.round((workArea.width - width) / 2);
+    } else if (x + Settings.prefs.horizontal_margin + width > max) {
         // Align to the right prefs.horizontal_margin
-        x = max - Settings.prefs.horizontal_margin - frame.width;
+        x = max - Settings.prefs.horizontal_margin - width;
     } else if (x < min + Settings.prefs.horizontal_margin) {
         // Align to the left prefs.horizontal_margin
         x = min + Settings.prefs.horizontal_margin;
-    } else if (x + frame.width === max) {
+    } else if (x + width === max) {
         // When opening new windows at the end, in the background, we want to
         // show some minimup margin
-        x = max - Settings.prefs.minimum_margin - frame.width;
+        x = max - Settings.prefs.minimum_margin - width;
     } else if (x === min) {
         // Same for the start (though the case isn't as common)
         x = min + Settings.prefs.minimum_margin;
@@ -4928,12 +4930,14 @@ export function showHandler(actor) {
     if (!metaWindow)
         return;
 
-    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing) {
-        if (metaWindow._paperwmStabilizing) {
-            actor.opacity = 0;
-            if (metaWindow.clone)
-                metaWindow.clone.opacity = 0;
-        }
+    if (metaWindow._paperwmStabilizing) {
+        actor.opacity = 0;
+        if (metaWindow.clone)
+            metaWindow.clone.opacity = 0;
+        return;
+    }
+    if (metaWindow._paperwmResizing) {
+        actor.hide();
         return;
     }
 
@@ -4990,6 +4994,11 @@ export function isWindowAnimating(metaWindow) {
     return clone.get_parent() && clone.cloneActor.visible;
 }
 
+function getEffectiveFrameSize(metaWindow, frame) {
+    const target = NiriTransitions.getResizeTarget(metaWindow);
+    return target ?? { width: frame.width, height: frame.height };
+}
+
 export function toggleMaximizeHorizontally(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
 
@@ -5008,35 +5017,45 @@ export function toggleMaximizeHorizontally(metaWindow) {
     let space = spaces.spaceOfWindow(metaWindow);
     let workArea = space.workArea();
     let frame = metaWindow.get_frame_rect();
-    let reqWidth = maxWidthPrc * workArea.width - Settings.prefs.horizontal_margin * 2;
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
+    let reqWidth = Math.round(maxWidthPrc * workArea.width - Settings.prefs.horizontal_margin * 2);
 
     // Some windows only resize in increments > 1px so we can't rely on a precise width
     // Hopefully this heuristic is good enough
-    let isFullWidth = (reqWidth - frame.width) < sizeSlack;
+    let isFullWidth = (reqWidth - curWidth) < sizeSlack;
 
     if (isFullWidth && metaWindow.unmaximizedRect) {
         let unmaximizedRect = metaWindow.unmaximizedRect;
-        metaWindow.move_resize_frame(
-            true, unmaximizedRect.x, frame.y,
-            unmaximizedRect.width, frame.height);
-
         metaWindow.unmaximizedRect = null;
+        NiriTransitions.animateManualResize(
+            metaWindow, space, unmaximizedRect.width, curHeight, {
+                targetX: unmaximizedRect.x,
+                targetY: frame.y,
+                cropOnGrow: true,
+            }
+        );
     } else {
         let x = workArea.x + space.monitor.x + Settings.prefs.horizontal_margin;
-        metaWindow.unmaximizedRect = frame;
-        metaWindow.move_resize_frame(true, x, frame.y, reqWidth, frame.height);
+        if (!metaWindow.unmaximizedRect)
+            metaWindow.unmaximizedRect = frame;
+        NiriTransitions.animateManualResize(metaWindow, space, reqWidth, curHeight, {
+            targetX: x,
+            targetY: frame.y,
+            cropOnGrow: true,
+        });
     }
 }
 
 export function resizeHInc(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
     let frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
     let space = spaces.spaceOfWindow(metaWindow);
     let workArea = space.workArea();
 
     let maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
     let step = Math.floor(maxHeight * 0.1);
-    let currentHeight = Math.round(frame.height / step) * step;
+    let currentHeight = Math.round(curHeight / step) * step;
     let targetHeight = Math.min(currentHeight + step, maxHeight);
     let targetY = frame.y;
 
@@ -5044,19 +5063,29 @@ export function resizeHInc(metaWindow) {
         unmaximize(metaWindow);
     }
 
-    // Space.layout will ensure the window is moved if necessary
-    metaWindow.move_resize_frame(true, frame.x, targetY, frame.width, targetHeight);
+    const i = space ? space.indexOf(metaWindow) : -1;
+    if (i > -1 && space[i].length > 1) {
+        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+            targetX: frame.x,
+            targetY,
+            cropOnGrow: true,
+        });
+    } else {
+        // Space.layout will ensure the window is moved if necessary
+        metaWindow.move_resize_frame(true, frame.x, targetY, frame.width, targetHeight);
+    }
 }
 
 export function resizeHDec(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
     let frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
     let space = spaces.spaceOfWindow(metaWindow);
     let workArea = space.workArea();
 
     let maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
     let step = Math.floor(maxHeight * 0.1);
-    let currentHeight = Math.round(frame.height / step) * step;
+    let currentHeight = Math.round(curHeight / step) * step;
     let minHeight = step;
     let targetHeight = Math.max(currentHeight - step, minHeight);
     let targetY = frame.y;
@@ -5065,19 +5094,29 @@ export function resizeHDec(metaWindow) {
         unmaximize(metaWindow);
     }
 
-    // Space.layout will ensure the window is moved if necessary
-    metaWindow.move_resize_frame(true, frame.x, targetY, frame.width, targetHeight);
+    const i = space ? space.indexOf(metaWindow) : -1;
+    if (i > -1 && space[i].length > 1) {
+        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+            targetX: frame.x,
+            targetY,
+            cropOnGrow: true,
+        });
+    } else {
+        // Space.layout will ensure the window is moved if necessary
+        metaWindow.move_resize_frame(true, frame.x, targetY, frame.width, targetHeight);
+    }
 }
 
 export function resizeWInc(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
     let frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
     let space = spaces.spaceOfWindow(metaWindow);
     let workArea = space.workArea();
 
     let maxWidth = workArea.width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
     let step = Math.floor(maxWidth * 0.1);
-    let currentWidth = Math.round(frame.width / step) * step;
+    let currentWidth = Math.round(curWidth / step) * step;
     let targetWidth = Math.min(currentWidth + step, maxWidth);
     let targetX = frame.x;
 
@@ -5086,18 +5125,23 @@ export function resizeWInc(metaWindow) {
     }
 
     // Space.layout will ensure the window is moved if necessary
-    metaWindow.move_resize_frame(true, targetX, frame.y, targetWidth, frame.height);
+    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
+        targetX,
+        targetY: frame.y,
+        cropOnGrow: true,
+    });
 }
 
 export function resizeWDec(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
     let frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
     let space = spaces.spaceOfWindow(metaWindow);
     let workArea = space.workArea();
 
     let maxWidth = workArea.width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
     let step = Math.floor(maxWidth * 0.1);
-    let currentWidth = Math.round(frame.width / step) * step;
+    let currentWidth = Math.round(curWidth / step) * step;
     let minWidth = step;
     let targetWidth = Math.max(currentWidth - step, minWidth);
     let targetX = frame.x;
@@ -5107,7 +5151,11 @@ export function resizeWDec(metaWindow) {
     }
 
     // Space.layout will ensure the window is moved if necessary
-    metaWindow.move_resize_frame(true, targetX, frame.y, targetWidth, frame.height);
+    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
+        targetX,
+        targetY: frame.y,
+        cropOnGrow: true,
+    });
 }
 
 export function getCycleWindowWidths(metaWindow) {
@@ -5135,6 +5183,7 @@ export function cycleWindowWidthBackwards(metawindow) {
 
 export function cycleWindowWidthDirection(metaWindow, direction) {
     let frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
     let space = spaces.spaceOfWindow(metaWindow);
     let workArea = space.workArea();
     workArea.x += space.monitor.x;
@@ -5143,7 +5192,7 @@ export function cycleWindowWidthDirection(metaWindow, direction) {
 
     // 10px slack to avoid locking up windows that only resize in increments > 1px
     let targetWidth = Math.min(
-        findFn(frame.width, getCycleWindowWidths(metaWindow), sizeSlack),
+        findFn(curWidth, getCycleWindowWidths(metaWindow), sizeSlack),
         workArea.width
     );
 
@@ -5161,7 +5210,11 @@ export function cycleWindowWidthDirection(metaWindow, direction) {
     }
 
     // Space.layout will ensure the window is moved if necessary
-    metaWindow.move_resize_frame(true, targetX, frame.y, targetWidth, frame.height);
+    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
+        targetX,
+        targetY: frame.y,
+        cropOnGrow: true,
+    });
 }
 
 export function cycleWindowHeight(metawindow) {
@@ -5175,40 +5228,44 @@ export function cycleWindowHeightBackwards(metawindow) {
 export function cycleWindowHeightDirection(metaWindow, direction) {
     let steps = Settings.prefs.cycle_height_steps;
     let frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
 
     let space = spaces.spaceOfWindow(metaWindow);
-    let i = space.indexOf(metaWindow);
+    let i = space ? space.indexOf(metaWindow) : -1;
 
     let findFn = direction === CycleWindowSizesDirection.FORWARD ? Lib.findNext : Lib.findPrev;
 
     function calcTargetHeight(available) {
         let targetHeight;
         if (steps[0] <= 1) { // ratio steps
-            let targetR = findFn(frame.height / available, steps, sizeSlack / available);
+            let targetR = findFn(curHeight / available, steps, sizeSlack / available);
             targetHeight = Math.floor(targetR * available);
         } else { // pixel steps
-            targetHeight = findFn(frame.height, steps, sizeSlack);
+            targetHeight = findFn(curHeight, steps, sizeSlack);
         }
         return Math.min(targetHeight, available);
     }
 
     if (i > -1) {
-        const allocate = (column, available) => {
-            // NB: important to not retrieve the frame size inside allocate. Allocation of
-            // metaWindow should stay the same during a potential fixpoint evaluation.
-            available -= (column.length - 1) * Settings.prefs.window_gap;
-            let targetHeight = calcTargetHeight(available);
-            return column.map(mw => {
-                if (mw === metaWindow) {
-                    return targetHeight;
-                } else {
-                    return Math.floor((available - targetHeight) / (column.length - 1));
-                }
-            });
-        };
-
         if (space[i].length > 1) {
-            space.layout(false, { customAllocators: { [i]: allocate } });
+            const available = space.workArea().height - (space[i].length - 1) * Settings.prefs.window_gap;
+            const targetHeight = calcTargetHeight(available);
+            const allocate = (column, avail) => {
+                avail -= (column.length - 1) * Settings.prefs.window_gap;
+                return column.map(mw => {
+                    if (mw === metaWindow) {
+                        return targetHeight;
+                    } else {
+                        return Math.floor((avail - targetHeight) / (column.length - 1));
+                    }
+                });
+            };
+            NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+                targetX: frame.x,
+                targetY: frame.y,
+                cropOnGrow: true,
+                customAllocators: { [i]: allocate },
+            });
         }
     } else {
         // Not in tiling
@@ -5251,13 +5308,16 @@ function activateWindowAfterRendered(actor, mw) {
 /**
  * Centers the currently selected window.
  */
-export function centerWindow(metaWindow, horizontal = true, vertical = false) {
+export function centerWindow(metaWindow, horizontal = true, vertical = false, preset = undefined) {
     const frame = metaWindow.get_frame_rect();
     const space = spaces.spaceOfWindow(metaWindow);
     const monitor = space.monitor;
     const workArea = space.workArea();
+    const width = (metaWindow._paperwmResizing && metaWindow._targetWidth > 0)
+        ? metaWindow._targetWidth
+        : frame.width;
 
-    const targetX = horizontal ? workArea.x + Math.round((workArea.width - frame.width) / 2) : frame.x;
+    const targetX = horizontal ? workArea.x + Math.round((workArea.width - width) / 2) : frame.x;
     let targetY = vertical ? workArea.y + Math.round((workArea.height - frame.height) / 2) : frame.y;
     targetY = Math.max(targetY, workArea.y);
     if (space.indexOf(metaWindow) === -1) {
@@ -5265,6 +5325,7 @@ export function centerWindow(metaWindow, horizontal = true, vertical = false) {
     } else {
         move_to(space, metaWindow, {
             x: targetX,
+            preset,
         });
     }
 }

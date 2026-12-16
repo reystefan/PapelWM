@@ -78,7 +78,7 @@ function readSizeHint(hintResult) {
     return [0, 0];
 }
 
-function clampTargetRect(metaWindow, targetW, targetH) {
+export function clampTargetRect(metaWindow, targetW, targetH) {
     const frame = metaWindow.get_frame_rect();
     if (!metaWindow.allows_resize())
         return [frame.width, frame.height];

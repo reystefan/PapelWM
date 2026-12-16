@@ -11,8 +11,17 @@ import {
     Settings, Utils, Lib, Gestures, Navigator, Grab, Topbar, Scratch, Stackoverlay, Background
 } from './imports.js';
 import { Easer, DispatcherMode } from './utils.js';
+import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
 import { ClickOverlay } from './stackoverlay.js';
 import { WorkspaceSettings } from './workspace.js';
+
+function getMonitorScaleFactor(monitor) {
+    return Main.layoutManager.monitors[monitor?.index]?.geometry_scale || 1.0;
+}
+
+function snapToPhysicalPixel(value, scaleFactor) {
+    return Math.round(value * scaleFactor) / scaleFactor;
+}
 
 const { signals: Signals } = imports;
 const workspaceManager = global.workspace_manager;
@@ -525,7 +534,8 @@ export class Space extends Array {
         };
     }
 
-    layoutGrabColumn(column, x, y0, targetWidth, availableHeight, time, grabWindow) {
+    layoutGrabColumn(column, x, y0, targetWidth, availableHeight, time, grabWindow,
+        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0) {
         let space = this;
         let needRelayout = false;
 
@@ -534,7 +544,9 @@ export class Space extends Array {
                 windows.map(mw => mw.get_frame_rect().height),
                 height
             );
-            let [, relayout, y] = space.layoutColumnSimple(windows, x, y0, targetWidth, targetHeights, time);
+            let [, relayout, y] = space.layoutColumnSimple(
+                windows, x, y0, targetWidth, targetHeights, time, preset, scaleFactor
+            );
             needRelayout = needRelayout || relayout;
             return y;
         }
@@ -558,7 +570,8 @@ export class Space extends Array {
         return [targetWidth, needRelayout];
     }
 
-    layoutColumnSimple(windows, x, y0, targetWidth, targetHeights, time) {
+    layoutColumnSimple(windows, x, y0, targetWidth, targetHeights, time,
+        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0) {
         let space = this;
         let y = y0;
 
@@ -623,19 +636,26 @@ export class Space extends Array {
                 targetHeight = nf.height; // Use actually height for layout
             }
 
+            const snappedX = snapToPhysicalPixel(x, scaleFactor);
+            const snappedY = snapToPhysicalPixel(y, scaleFactor);
             let c = mw.clone;
-            if (c.x !== x || c.targetX !== x ||
-                c.y !== y || c.targetY !== y) {
+            if (c.x !== snappedX || c.targetX !== snappedX ||
+                c.y !== snappedY || c.targetY !== snappedY) {
                 // console.debug("  Position window", mw.title, `y: ${c.targetY} -> ${y} x: ${c.targetX} -> ${x}`);
-                c.targetX = x;
-                c.targetY = y;
+                c.targetX = snappedX;
+                c.targetY = snappedY;
                 if (time === 0) {
-                    c.x = x;
-                    c.y = y;
+                    NiriDriver.cancelProperty(c, 'x');
+                    NiriDriver.cancelProperty(c, 'y');
+                    c.x = snappedX;
+                    c.y = snappedY;
                 } else {
-                    Easer.addEase(c, {
-                        x, y,
-                        time,
+                    Easer.springTo(c, {
+                        x: snappedX,
+                        y: snappedY,
+                    }, preset, {
+                        snapToPixel: true,
+                        scaleFactor,
                         onComplete: this.moveDone.bind(this),
                     });
                 }
@@ -658,6 +678,9 @@ export class Space extends Array {
         const allocators = options?.customAllocators;
         const centerIfOne = options?.centerIfOne ?? true;
         const callback = options?.callback;
+        const preset = options?.preset || NIRI_PRESETS.windowMovement;
+        const viewPreset = options?.preset || NIRI_PRESETS.horizontalViewMovement;
+        const scaleFactor = getMonitorScaleFactor(this.monitor);
 
         this._inLayout = true;
         this.startAnimate();
@@ -743,12 +766,13 @@ export class Space extends Array {
             if (inGrab && inGrab.dnd && column.includes(inGrab.window) && !allocator) {
                 [resultingWidth, relayout] =
                     this.layoutGrabColumn(column, x, y0, targetWidth, availableHeight, time,
-                        inGrab.window);
+                        inGrab.window, preset, scaleFactor);
             } else {
                 allocator = allocator || allocateDefault;
                 let targetHeights = allocator(column, availableHeight, selectedInColumn);
                 [resultingWidth, relayout] =
-                    this.layoutColumnSimple(column, x, y0, targetWidth, targetHeights, time);
+                    this.layoutColumnSimple(column, x, y0, targetWidth, targetHeights, time,
+                        preset, scaleFactor);
             }
 
             if (relayout) {
@@ -784,15 +808,15 @@ export class Space extends Array {
             } else if (this.targetX > workArea.min) {
                 this.targetX = workArea.x;
             }
-            Easer.addEase(this.cloneContainer,
-                {
-                    x: this.targetX,
-                    time,
-                    onComplete: this.moveDone.bind(this),
-                });
+            this.targetX = snapToPhysicalPixel(this.targetX, scaleFactor);
+            Easer.springTo(this.cloneContainer, { x: this.targetX }, viewPreset, {
+                snapToPixel: true,
+                scaleFactor,
+                onComplete: this.moveDone.bind(this),
+            });
         }
         if (animate && ensure) {
-            ensureViewport(this.selectedWindow, this);
+            ensureViewport(this.selectedWindow, this, { preset: options?.preset });
         } else {
             this.moveDone();
         }
@@ -1367,8 +1391,8 @@ export class Space extends Array {
     }
 
     moveDone(focusedWindowCallback = _focusedWindow => { }) {
-        if (this.cloneContainer.x !== this.targetX ||
-            this.actor.y !== 0 ||
+        if (Math.abs(this.cloneContainer.x - this.targetX) > 1e-3 ||
+            Math.abs(this.actor.y) > 1e-3 ||
             Navigator.navigating || inPreview ||
             Main.overview.visible ||
             // Block when we're carrying a window in dnd
@@ -2895,7 +2919,7 @@ export const Spaces = class Spaces extends Map {
         return out;
     }
 
-    _animateToSpaceOrdered(toSpace, animate = true) {
+    _animateToSpaceOrdered(toSpace, animate = true, onComplete = null) {
         // Always show the topbar when using the workspace stack
         Topbar.fixTopBar();
 
@@ -2908,6 +2932,9 @@ export const Spaces = class Spaces extends Map {
         const scale = 1;
         const padding_percentage = 4;
         const to = monitorSpaces.indexOf(toSpace);
+        const scaleFactor = getMonitorScaleFactor(currentMonitor);
+        let completionAttached = false;
+
         monitorSpaces.forEach((space, i) => {
             space.setMonitor(currentMonitor);
             space.startAnimate();
@@ -2919,11 +2946,17 @@ export const Spaces = class Spaces extends Map {
             space.show();
 
             let padding = (space.height * scale / 100) * padding_percentage;
-            let y = ((space.height + padding) * (i - to)) * scale;
+            let y = snapToPhysicalPixel(((space.height + padding) * (i - to)) * scale, scaleFactor);
             if (animate) {
-                Easer.addEase(space.actor, {
-                    time: Settings.prefs.animation_time,
+                const isTarget = space === toSpace && Boolean(onComplete);
+                if (isTarget)
+                    completionAttached = true;
+                Easer.springTo(space.actor, {
                     y, scale_y: scale, scale_x: scale,
+                }, NIRI_PRESETS.workspaceSwitch, {
+                    snapToPixel: true,
+                    scaleFactor,
+                    onComplete: isTarget ? onComplete : undefined,
                 });
             } else {
                 // Remove any lingering onComplete handlers from animateToSpace
@@ -2939,6 +2972,9 @@ export const Spaces = class Spaces extends Map {
                 selected.clone.y = Main.panel.height + Settings.prefs.vertical_margin;
             }
         });
+
+        if (!completionAttached)
+            onComplete?.();
     }
 
     initWorkspaceSequence() {
@@ -3043,6 +3079,7 @@ export const Spaces = class Spaces extends Map {
                 time: Settings.prefs.animation_time,
                 scale_x: scale,
                 scale_y: scale,
+                niriPreset: NIRI_PRESETS.workspaceSwitch,
             });
         });
     }
@@ -3210,6 +3247,7 @@ export const Spaces = class Spaces extends Map {
                     time: Settings.prefs.animation_time,
                     scale_x: scale + (to - i) * 0.01,
                     scale_y: scale + (to - i) * 0.01,
+                    niriPreset: NIRI_PRESETS.workspaceSwitch,
                     onComplete,
                 });
         });
@@ -3270,19 +3308,7 @@ export const Spaces = class Spaces extends Map {
         };
 
         if (currentPreviewMode === PreviewMode.SEQUENTIAL) {
-            this._animateToSpaceOrdered(to, animate);
-            let t = to.actor.get_transition('y');
-            if (t) {
-                t.connect('stopped', (timeline, finished) => {
-                    if (finished) {
-                        onComplete();
-                    }
-                });
-            } else {
-                // When switching between monitors there's no animation we can
-                // connect to
-                onComplete();
-            }
+            this._animateToSpaceOrdered(to, animate, onComplete);
             return;
         }
 
@@ -3294,6 +3320,7 @@ export const Spaces = class Spaces extends Map {
                 scale_x: 1,
                 scale_y: 1,
                 time,
+                niriPreset: NIRI_PRESETS.workspaceSwitch,
                 onComplete,
             });
 
@@ -3308,6 +3335,7 @@ export const Spaces = class Spaces extends Map {
                     {
                         x: 0, y: space.height + 20,
                         time,
+                        niriPreset: NIRI_PRESETS.workspaceSwitch,
                     });
             }
             above = above.get_next_sibling();
@@ -4510,16 +4538,16 @@ export function ensureViewport(meta_window, space, options = {}) {
     let selected = space.selectedWindow;
     if (!inPreview && selected.fullscreen) {
         let y = 0;
-        let ty = selected.clone.get_transition('y');
+        let currentTargetY = Easer.getTarget(selected.clone, 'y');
         if (!space.isVisible(selected)) {
+            NiriDriver.cancelProperty(selected.clone, 'y');
             selected.clone.y = y;
-        } else if (!ty || ty.get_interval().final !== y) {
-            Easer.addEase(selected.clone,
-                {
-                    y,
-                    time: Settings.prefs.animation_time,
-                    onComplete: space.moveDone.bind(space),
-                });
+        } else if (currentTargetY !== y && Math.abs(selected.clone.y - y) > 1e-3) {
+            Easer.springTo(selected.clone, { y }, NIRI_PRESETS.windowMovement, {
+                snapToPixel: true,
+                scaleFactor: getMonitorScaleFactor(space.monitor),
+                onComplete: space.moveDone.bind(space),
+            });
         }
     }
 
@@ -4529,6 +4557,7 @@ export function ensureViewport(meta_window, space, options = {}) {
             force,
             animate,
             ensureAnimation,
+            preset: options.preset,
             callback,
         });
     }
@@ -4582,9 +4611,15 @@ export function move_to(space, metaWindow, options = {}) {
     if (space.indexOf(metaWindow) === -1)
         return;
 
+    const scaleFactor = getMonitorScaleFactor(space.monitor);
+    const preset = options.preset || NIRI_PRESETS.horizontalViewMovement;
+    const hasInitialVelocity = options.initialVelocity !== undefined &&
+        Math.abs(options.initialVelocity) >= 1.0;
+
     let clone = metaWindow.clone;
-    let target = x - clone.targetX;
-    if (target === space.targetX && !force) {
+    let target = snapToPhysicalPixel(x - clone.targetX, scaleFactor);
+    if (Math.abs(target - space.targetX) <= 1e-3 && !force && !hasInitialVelocity) {
+        options.onStopped?.(true);
         space.moveDone();
         callback();
         return;
@@ -4597,10 +4632,12 @@ export function move_to(space, metaWindow, options = {}) {
     };
 
     space.targetX = target;
-    if (space.cloneContainer.x === target ||
+    if ((Math.abs(space.cloneContainer.x - target) <= 1e-3 && !hasInitialVelocity) ||
         Main.overview.visible) {
         // Do the move immediately, and let the overview take care of animation
+        Easer.removeEase(space.cloneContainer);
         space.cloneContainer.x = target;
+        options.onStopped?.(true);
         done();
         return;
     }
@@ -4609,25 +4646,33 @@ export function move_to(space, metaWindow, options = {}) {
     space.startAnimate();
     if (!animate ||
         ensureAnimation === Settings.EnsureViewportAnimation.NONE) {
+        Easer.removeEase(space.cloneContainer);
         space.cloneContainer.x = target;
         Easer.addEase(space.cloneContainer, {
             instant: true,
+            onStopped: options.onStopped,
             onComplete: () => done(),
         });
     }
     else if (ensureAnimation === Settings.EnsureViewportAnimation.FADE) {
+        Easer.removeEase(space.cloneContainer);
         space.cloneContainer.x = target;
         space.cloneContainer.opacity = 0;
         Easer.addEase(space.cloneContainer, {
             opacity: 255,
             time: Settings.prefs.animation_time,
+            onStopped: options.onStopped,
             onComplete: () => done(),
         });
     }
     else {
-        Easer.addEase(space.cloneContainer, {
-            x: target,
-            time: Settings.prefs.animation_time,
+        Easer.springTo(space.cloneContainer, { x: target }, preset, {
+            initialVelocities: options.initialVelocity !== undefined
+                ? { x: options.initialVelocity }
+                : null,
+            snapToPixel: true,
+            scaleFactor,
+            onStopped: options.onStopped,
             onComplete: () => done(),
         });
     }

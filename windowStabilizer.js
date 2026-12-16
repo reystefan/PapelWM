@@ -4,13 +4,21 @@ import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Settings, Scratch, Tiling, Utils } from './imports.js';
+import { Navigator, Settings, Scratch, Tiling, Utils } from './imports.js';
+import {
+    driver as NiriDriver,
+    NIRI_PRESETS,
+    NiriOpenCloseEffect,
+    animationsAllowed,
+} from './niriAnimator.js';
 
 const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
 const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;
 const GEOMETRY_TOLERANCE_PX = 2;
+const OPEN_EFFECT_NAME = 'paperwm-niri-open';
 
 const pendingWindows = new Map();
+const activeOpenClones = new Set();
 let signals = null;
 let enabled = false;
 
@@ -418,31 +426,95 @@ function revealWindow(rec) {
 
     actor.opacity = 255;
     actor.set_scale(1.0, 1.0);
-    metaWindow.clone.opacity = 255;
+
+    if (!animationsAllowed()) {
+        metaWindow.clone.opacity = 255;
+
+        space.layout(true);
+        if (onStabilized)
+            onStabilized();
+        else
+            Tiling.ensureViewport(metaWindow, space);
+
+        if (space._isAnimating) {
+            Tiling.animateWindow(metaWindow);
+            return;
+        }
+
+        if (!actor.is_destroyed()) {
+            if (!metaWindow.fullscreen && !metaWindow.is_maximized()) {
+                const frame = metaWindow.get_frame_rect();
+                const finalX = Math.round(space.monitor.x + space.targetX + metaWindow.clone.targetX);
+                const finalY = Math.round(space.monitor.y + metaWindow.clone.targetY);
+                if (frame.x !== finalX || frame.y !== finalY)
+                    metaWindow.move_frame(false, finalX, finalY);
+            }
+            Tiling.showWindow(metaWindow);
+        }
+        return;
+    }
+
+    const clone = metaWindow.clone;
+    Tiling.animateWindow(metaWindow);
+
+    if (clone.get_effect(OPEN_EFFECT_NAME))
+        clone.remove_effect_by_name(OPEN_EFFECT_NAME);
+
+    const effect = new NiriOpenCloseEffect('open');
+    clone.add_effect_with_name(OPEN_EFFECT_NAME, effect);
+    clone.opacity = 255;
+    activeOpenClones.add(clone);
+
+    // Start the open track before layout/ensureViewport so Easer.isEasing(clone)
+    // keeps Space.moveDone() from prematurely calling showWindow().
+    NiriDriver.animateEasing(clone, '_niri_open', NIRI_PRESETS.windowOpen, {
+        from: 0.0,
+        to: 1.0,
+        onUpdate: (_val, progress, clampedProgress) => {
+            effect.setProgress(progress, clampedProgress);
+        },
+        onComplete: () => {
+            activeOpenClones.delete(clone);
+            const cloneNow = metaWindow.clone;
+            if (cloneNow && cloneNow.get_effect(OPEN_EFFECT_NAME))
+                cloneNow.remove_effect_by_name(OPEN_EFFECT_NAME);
+
+            if (metaWindow._paperwmUnmanaging ||
+                !actor || actor.is_destroyed() ||
+                !cloneNow ||
+                !metaWindow.get_compositor_private() ||
+                !metaWindow.get_workspace())
+                return;
+
+            const currentSpace = resolveSpaceForWindow(metaWindow);
+            if (!currentSpace || currentSpace.indexOf(metaWindow) === -1)
+                return;
+
+            if (currentSpace._isAnimating || Navigator.navigating || Tiling.inPreview || Main.overview.visible)
+                return;
+
+            if (!metaWindow.fullscreen && !metaWindow.is_maximized()) {
+                const frame = metaWindow.get_frame_rect();
+                const finalX = Math.round(currentSpace.monitor.x + currentSpace.targetX + cloneNow.targetX);
+                const finalY = Math.round(currentSpace.monitor.y + cloneNow.targetY);
+                if (frame.x !== finalX || frame.y !== finalY)
+                    metaWindow.move_frame(false, finalX, finalY);
+            }
+            currentSpace.applyClipToClone(metaWindow);
+            Tiling.showWindow(metaWindow);
+        },
+        onStop: isDestroying => {
+            activeOpenClones.delete(clone);
+            if (!isDestroying && metaWindow.clone && metaWindow.clone.get_effect(OPEN_EFFECT_NAME))
+                metaWindow.clone.remove_effect_by_name(OPEN_EFFECT_NAME);
+        },
+    });
 
     space.layout(true);
     if (onStabilized)
         onStabilized();
     else
         Tiling.ensureViewport(metaWindow, space);
-
-    // Stage 2 hook point: NiriOpenCloseEffect ('open') animation will attach here
-
-    if (space._isAnimating) {
-        Tiling.animateWindow(metaWindow);
-        return;
-    }
-
-    if (!actor.is_destroyed()) {
-        if (!metaWindow.fullscreen && !metaWindow.is_maximized()) {
-            const frame = metaWindow.get_frame_rect();
-            const finalX = Math.round(space.monitor.x + space.targetX + metaWindow.clone.targetX);
-            const finalY = Math.round(space.monitor.y + metaWindow.clone.targetY);
-            if (frame.x !== finalX || frame.y !== finalY)
-                metaWindow.move_frame(false, finalX, finalY);
-        }
-        Tiling.showWindow(metaWindow);
-    }
 }
 
 /**
@@ -479,6 +551,9 @@ export function disable() {
         signals.destroy();
         signals = null;
     }
+    for (const clone of [...activeOpenClones])
+        NiriDriver.cancelProperty(clone, '_niri_open');
+    activeOpenClones.clear();
     for (const metaWindow of [...pendingWindows.keys()])
         cleanupPending(metaWindow, true);
     pendingWindows.clear();

@@ -8,6 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { Patches, Settings, Tiling, Utils, Lib, Navigator } from './imports.js';
 import { Easer } from './utils.js';
+import { NIRI_PRESETS } from './niriAnimator.js';
 
 const DIRECTIONS = {
     Horizontal: true,
@@ -19,6 +20,9 @@ let handoffToOverview = false;
 // 1 is natural scrolling, -1 is unnatural
 let natural = 1;
 export let gliding = false; // exported
+let smoothedVx = 0;
+let lastSwipeUs = 0;
+let pendingDx = 0;
 
 let touchpadSettings;
 export function enable(extension) {
@@ -207,6 +211,9 @@ export function disable() {
     Utils.timeout_remove(endVerticalTimeout);
     endVerticalTimeout = null;
     touchpadSettings = null;
+    smoothedVx = 0;
+    lastSwipeUs = 0;
+    pendingDx = 0;
 }
 
 export function gestureEnabled() {
@@ -259,6 +266,9 @@ export function horizontalScroll(space, _actor, event) {
             space.vx = 0;
             dxs = [];
             dts = [];
+            smoothedVx = 0;
+            lastSwipeUs = 0;
+            pendingDx = 0;
             space.hState = phase;
             start = space.targetX;
             Easer.removeEase(space.cloneContainer);
@@ -295,6 +305,9 @@ export function horizontalTouchScroll(_actor, event) {
         this.vx = 0;
         dxs = [];
         dts = [];
+        smoothedVx = 0;
+        lastSwipeUs = 0;
+        pendingDx = 0;
         sdx = myx;
         walk = 0;
         start = this.targetX;
@@ -342,6 +355,30 @@ export function update(space, dx, t) {
     space.cloneContainer.x -= dx;
     space.targetX = space.cloneContainer.x;
 
+    // Track filtered horizontal velocity in px/s (opposite sign of dx since cloneContainer.x -= dx).
+    // Ignore samples with dt < 1 ms (including dt <= 0) so duplicate timestamps never produce NaN/Infinity.
+    const nowUs = GLib.get_monotonic_time();
+    pendingDx += dx;
+    if (lastSwipeUs === 0) {
+        lastSwipeUs = nowUs;
+        pendingDx = 0;
+    } else {
+        const dtUs = nowUs - lastSwipeUs;
+        if (dtUs > 150000) {
+            smoothedVx = 0;
+            pendingDx = 0;
+            lastSwipeUs = nowUs;
+        } else if (dtUs >= 1000) {
+            const instVx = -pendingDx / (dtUs / 1e6);
+            if (Number.isFinite(instVx)) {
+                const clampedVx = Math.max(-12000, Math.min(12000, instVx));
+                smoothedVx = 0.65 * clampedVx + 0.35 * smoothedVx;
+            }
+            pendingDx = 0;
+            lastSwipeUs = nowUs;
+        }
+    }
+
     // Check which target window will be selected if we release the swipe at this
     // moment
     dx = Lib.sum(dxs.slice(-3));
@@ -366,14 +403,23 @@ export function update(space, dx, t) {
     return Clutter.EVENT_STOP;
 }
 
-export function done(space) {
+export function done(space, event = null) {
+    const isCancel =
+        space.hState === Clutter.TouchpadGesturePhase.CANCEL ||
+        event?.type?.() === Clutter.EventType.TOUCH_CANCEL;
+    const staleUs = lastSwipeUs === 0 ? Infinity : (GLib.get_monotonic_time() - lastSwipeUs);
+    const initialVelocity = (isCancel || staleUs > 80000 || !Number.isFinite(smoothedVx))
+        ? 0
+        : smoothedVx;
+    smoothedVx = 0;
+    lastSwipeUs = 0;
+    pendingDx = 0;
+
     if (!Number.isFinite(space.vx) || space.length === 0) {
         navigator?.finish();
         space.hState = -1;
         return Clutter.EVENT_STOP;
     }
-
-    let startGlide = space.targetX;
 
     // timetravel
     let accel = Settings.prefs.swipe_friction[0] / 16; // px/ms^2
@@ -382,7 +428,6 @@ export function done(space) {
     let d = space.vx * t + .5 * accel * t ** 2;
     let target = Math.round(space.targetX - d);
 
-    let mode = Clutter.AnimationMode.EASE_OUT_QUAD;
     let first;
     let last;
 
@@ -395,46 +440,33 @@ export function done(space) {
         // Snap to left edge
         first = space[0][0];
         target = 0;
-        mode = Clutter.AnimationMode.EASE_OUT_BACK;
     } else if ((snap && target + space.cloneContainer.width < space.width) ||
                (full && target + space.cloneContainer.width < -space.width)) {
         // Snap to right edge
         last = space[space.length - 1][0];
         target = space.width - space.cloneContainer.width;
-        mode = Clutter.AnimationMode.EASE_OUT_BACK;
     }
 
     // Adjust for target window
-    let selected;
     space.targetX = Math.round(target);
-    selected = last || first || findTargetWindow(space, start - target > 0 );
+    const selected = last || first || findTargetWindow(space, start - target > 0);
     delete selected.lastFrame; // Invalidate frame information
     let x = Tiling.ensuredX(selected, space);
-    target = x - selected.clone.targetX;
-
-    // Scale down travel time if we've cut down the discance to travel
-    let newD = Math.abs(startGlide - target);
-    if (newD < Math.abs(d))
-        t *= Math.abs(newD / d);
-
-    // Use a minimum duration if we've adjusted travel
-    if (target !== space.targetX || mode === Clutter.AnimationMode.EASE_OUT_BACK) {
-        t = Math.max(t, 200);
-    }
-    space.targetX = target;
 
     Tiling.updateSelection(space, selected);
     space.selectedWindow = selected;
     space.emit('select');
     gliding = true;
-    Easer.addEase(space.cloneContainer, {
-        x: space.targetX,
-        duration: t,
-        mode,
+    Tiling.move_to(space, selected, {
+        x,
+        force: true,
+        animate: true,
+        initialVelocity,
+        preset: NIRI_PRESETS.horizontalViewMovement,
         onStopped: () => {
             gliding = false;
         },
-        onComplete: () => {
+        callback: () => {
             if (!Tiling.inPreview)
                 Navigator.getNavigator().finish();
         },

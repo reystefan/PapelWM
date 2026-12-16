@@ -11,6 +11,7 @@ import * as Ripples from 'resource:///org/gnome/shell/ui/ripples.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 
 import { Lib } from './imports.js';
+import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
 
 const Display = global.display;
 export let version = Config.PACKAGE_VERSION.split('.').map(Number);
@@ -603,16 +604,118 @@ export let Easer = {
     ANIMATION_INSTANT_TIME: 0.0001,
 
     addEase(actor, params) {
-        if (params.time) {
-            params.duration = this._safeDuration(params.time, params.instant);
-            delete params.time;
+        if (!actor || !params)
+            return;
+
+        const {
+            time,
+            duration,
+            mode,
+            instant,
+            transition: _transition,
+            onComplete,
+            onStopped,
+            niriPreset,
+            initialVelocities,
+            snapToPixel,
+            scaleFactor,
+            ...numericProps
+        } = params;
+
+        const propKeys = Object.keys(numericProps);
+        const isInstant = instant === true || time === 0 || duration === 0;
+        const spatialOnly = propKeys.length > 0 && propKeys.every(k =>
+            k === 'x' || k === 'y' || k === 'scale_x' || k === 'scale_y'
+        );
+
+        if ((niriPreset || spatialOnly) && propKeys.length > 0) {
+            if (isInstant) {
+                for (const [k, v] of Object.entries(numericProps)) {
+                    NiriDriver.cancelProperty(actor, k);
+                    actor.remove_transition(k.replaceAll('_', '-'));
+                    actor[k] = v;
+                }
+                onStopped?.(true);
+                onComplete?.();
+                return;
+            }
+
+            this.springTo(actor, numericProps, niriPreset || NIRI_PRESETS.windowMovement, {
+                initialVelocities,
+                snapToPixel,
+                scaleFactor,
+                onComplete,
+                onStopped,
+            });
+            return;
         }
 
-        if (!params.mode) {
-            params.mode = Clutter.AnimationMode.EASE_IN_OUT_QUAD;
+        // Cancel conflicting spatial spring tracks when a mixed/legacy Clutter ease takes over
+        for (const k of propKeys) {
+            if (k === 'x' || k === 'y' || k === 'scale_x' || k === 'scale_y')
+                NiriDriver.cancelProperty(actor, k);
         }
 
-        actor.ease(params);
+        const easeParams = { ...numericProps };
+        if (time !== undefined) {
+            easeParams.duration = this._safeDuration(time, instant);
+        } else if (duration !== undefined) {
+            easeParams.duration = duration;
+        } else if (instant === true) {
+            easeParams.duration = this._safeDuration(0, true);
+        }
+
+        easeParams.mode = mode ?? Clutter.AnimationMode.EASE_IN_OUT_QUAD;
+        if (onComplete)
+            easeParams.onComplete = onComplete;
+        if (onStopped)
+            easeParams.onStopped = onStopped;
+
+        actor.ease(easeParams);
+    },
+
+    springTo(actor, props, preset = NIRI_PRESETS.windowMovement, options = {}) {
+        if (!actor)
+            return;
+
+        const entries = Object.entries(props);
+        if (entries.length === 0) {
+            options.onStopped?.(true);
+            options.onComplete?.();
+            return;
+        }
+
+        let pending = entries.length;
+        let stoppedFired = false;
+
+        const onOneDone = () => {
+            pending--;
+            if (pending === 0) {
+                if (!stoppedFired) {
+                    stoppedFired = true;
+                    options.onStopped?.(true);
+                }
+                options.onComplete?.();
+            }
+        };
+
+        const onOneStop = () => {
+            if (!stoppedFired) {
+                stoppedFired = true;
+                options.onStopped?.(false);
+            }
+        };
+
+        for (const [prop, target] of entries) {
+            const v0 = options.initialVelocities?.[prop];
+            NiriDriver.animateSpring(actor, prop, target, preset, {
+                initialVelocity: v0,
+                snapToPixel: options.snapToPixel ?? (prop === 'x' || prop === 'y'),
+                scaleFactor: options.scaleFactor ?? 1.0,
+                onComplete: onOneDone,
+                onStop: onOneStop,
+            });
+        }
     },
 
     /**
@@ -629,14 +732,29 @@ export let Easer = {
     },
 
     removeEase(actor) {
+        if (!actor)
+            return;
+        NiriDriver.cancelActor(actor);
         actor.remove_all_transitions();
     },
 
     isEasing(actor) {
-        return actor.get_transition('x') ||
-        actor.get_transition('y') ||
-        actor.get_transition('scale-x') ||
-        actor.get_transition('scale-x');
+        if (!actor)
+            return false;
+        return Boolean(
+            NiriDriver.isAnimating(actor) ||
+            actor.get_transition('x') ||
+            actor.get_transition('y') ||
+            actor.get_transition('scale-x') ||
+            actor.get_transition('scale-y')
+        );
+    },
+
+    getTarget(actor, prop) {
+        const niriTarget = NiriDriver.getTarget(actor, prop);
+        if (niriTarget !== undefined)
+            return niriTarget;
+        return actor?.get_transition(prop.replaceAll('_', '-'))?.get_interval()?.final;
     },
 };
 

@@ -10,6 +10,7 @@ export * as Minimap from './minimap.js';
 export * as Navigator from './navigator.js';
 export * as NiriAnimator from './niriAnimator.js';
 export * as NiriTransitions from './niriTransitions.js';
+export * as OverviewDnd from './overviewDnd.js';
 export * as Patches from './patches.js';
 export * as Scratch from './scratch.js';
 export * as Settings from './settings.js';

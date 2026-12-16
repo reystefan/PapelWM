@@ -124,6 +124,8 @@ export function overrideWithFallback(obj, method, body) {
 }
 
 export function getSavedProp(obj, name) {
+    if (!savedProps)
+        return undefined;
     let props = savedProps.get(obj);
     if (!props)
         return undefined;
@@ -139,6 +141,18 @@ export function getSavedPrototype(obj, name) {
 
 export function disableOverride(obj, name) {
     obj[name] = getSavedProp(obj, name);
+}
+
+export function unregisterOverride(obj, name) {
+    if (!savedProps || !obj)
+        return;
+    let props = savedProps.get(obj);
+    if (!props || !(name in props))
+        return;
+    obj[name] = props[name].saved;
+    delete props[name];
+    if (Object.keys(props).length === 0)
+        savedProps.delete(obj);
 }
 
 export function enableOverride(obj, name) {
@@ -237,8 +251,26 @@ export function setupOverrides() {
         const [rowSpacing, columnSpacing] =
         this._adjustSpacingAndPadding(this._spacing, this._spacing, null);
 
-        // We look for the largest scale that allows us to fit the
-        // largest row/tallest column on the workspace.
+        const metaWorkspace = this._metaWorkspace;
+        const space = metaWorkspace ? Tiling.spaces?.spaceOf(metaWorkspace) : null;
+        const usePaperStrip = Boolean(
+            space &&
+            space.monitor?.index === this._monitorIndex &&
+            !gsettings.get_boolean('only-scratch-in-overview')
+        );
+
+        if (usePaperStrip) {
+            this._layoutStrategy = new OverviewLayout.StripLayoutStrategy({
+                monitor: Main.layoutManager.monitors[this._monitorIndex] ?? space.monitor,
+                space,
+                layoutManager: this,
+                rowSpacing,
+                columnSpacing,
+            });
+            return this._layoutStrategy.computeLayout(this._sortedWindows, { numRows: 1 });
+        }
+
+        // Fallback for ScreenshotUI (issue #811) and only-scratch-in-overview
         this._layoutStrategy = new OverviewLayout.UnalignedLayoutStrategy({
             monitor: Main.layoutManager.monitors[this._monitorIndex],
             rowSpacing,
@@ -263,15 +295,15 @@ export function setupOverrides() {
                 numRows,
             });
 
-            const [scale, space] = this._layoutStrategy.computeScaleAndSpace(layout, area);
+            const [scale, spaceLeft] = this._layoutStrategy.computeScaleAndSpace(layout, area);
 
-            if (lastLayout && !this._isBetterScaleAndSpace(lastScale, lastSpace, scale, space))
+            if (lastLayout && !this._isBetterScaleAndSpace(lastScale, lastSpace, scale, spaceLeft))
                 break;
 
             lastLayout = layout;
             lastNumColumns = numColumns;
             lastScale = scale;
-            lastSpace = space;
+            lastSpace = spaceLeft;
         }
 
         return lastLayout;

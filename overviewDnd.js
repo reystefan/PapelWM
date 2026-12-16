@@ -134,6 +134,9 @@ function restoreWindowPreviewToContainer(workspace, source, actor) {
     preview.set_scale(1, 1);
     preview.set_pivot_point(0, 0);
     preview.set_translation(0, 0, 0);
+    preview.fixed_position_set = false;
+    preview.set_width(-1);
+    preview.set_height(-1);
     preview.opacity = 255;
     preview.reactive = true;
     preview.show();
@@ -193,7 +196,9 @@ class WorkspaceStripState {
         this.dropTarget = null;
         this._activeGapProps = new Set();
         this._indicatorLayer = null;
+        this._indicatorLayerDestroyId = 0;
         this.dropIndicator = null;
+        this._indicatorDestroyId = 0;
         this._pendingEnsureWindow = null;
 
         // Frame-clock-driven edge auto-scroll (zero GLib.timeout_add)
@@ -218,6 +223,7 @@ class WorkspaceStripState {
 
         // Clutter 51 input controllers and signal handles
         this._scrollController = null;
+        this._scrollEventId = 0;
         this._panGesture = null;
         this._destroyId = 0;
         this._stateValueId = 0;
@@ -234,16 +240,17 @@ class WorkspaceStripState {
             return;
 
         if (Clutter.ScrollController && Clutter.ScrollControllerFlags) {
-            const flags =
-                Clutter.ScrollControllerFlags.SCROLL_HORIZONTAL |
-                Clutter.ScrollControllerFlags.SCROLL_VERTICAL;
-            this._scrollController = new Clutter.ScrollController({ flags });
+            this._scrollController = new Clutter.ScrollController({
+                flags: Clutter.ScrollControllerFlags.SCROLL_HORIZONTAL,
+            });
             this._scrollController.connect(
                 'scroll',
-                (_controller, _sprite, _source, dx, dy) => this._onScrollController(dx, dy)
+                (_controller, _sprite, _source, dx, dy) => this._onHorizontalScroll(dx, dy)
             );
             host.add_action(this._scrollController);
         }
+
+        this._scrollEventId = host.connect('scroll-event', (_actor, event) => this._onScrollEvent(event));
 
         if (Clutter.PanGesture) {
             this._panGesture = new Clutter.PanGesture({
@@ -253,7 +260,12 @@ class WorkspaceStripState {
             });
 
             this._panGesture.connect('may-recognize', () => {
-                return Boolean(Main.overview.visible && !activeDrag && this.maxScrollX > 0);
+                return Boolean(
+                    Main.overview.visible &&
+                    !activeDrag &&
+                    this.maxScrollX > 0 &&
+                    isPaperStripLayout(this.workspace?._container?.layout_manager)
+                );
             });
             this._panGesture.connect('recognize', () => {
                 this.stopScroll();
@@ -315,30 +327,64 @@ class WorkspaceStripState {
         });
     }
 
-    _onScrollController(dx, dy) {
-        if (!Main.overview.visible || this.maxScrollX <= 0)
-            return Clutter.EVENT_PROPAGATE;
-
-        const [, , mods] = getPointerCoordsAndMods();
-        const shiftHeld = (mods & Clutter.ModifierType.SHIFT_MASK) !== 0;
-
-        let scrollDelta = 0;
-        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 0.001) {
-            scrollDelta = dx * WHEEL_SCROLL_STEP_PX;
-        } else if (shiftHeld && Math.abs(dy) > 0.001) {
-            scrollDelta = dy * WHEEL_SCROLL_STEP_PX;
-        } else {
-            // Propagate plain vertical wheel so native Overview workspace switching works
-            return Clutter.EVENT_PROPAGATE;
-        }
-
+    _scrollByStripDelta(scrollDelta) {
         const container = this.workspace?._container;
         const baseTarget = NiriAnimator.driver.isAnimating(container, OVERVIEW_SCROLL_PROP)
             ? this._scrollTarget
             : this.scrollX;
         const nextTarget = clamp(baseTarget + scrollDelta, 0, this.maxScrollX);
         this.animateScrollTo(nextTarget);
-        return Clutter.EVENT_STOP;
+    }
+
+    _onHorizontalScroll(dx, dy) {
+        if (!Main.overview.visible ||
+            this.maxScrollX <= 0 ||
+            !isPaperStripLayout(this.workspace?._container?.layout_manager))
+            return;
+
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 0.001)
+            this._scrollByStripDelta(dx * WHEEL_SCROLL_STEP_PX);
+    }
+
+    _onScrollEvent(event) {
+        if (!Main.overview.visible ||
+            this.maxScrollX <= 0 ||
+            !isPaperStripLayout(this.workspace?._container?.layout_manager))
+            return Clutter.EVENT_PROPAGATE;
+
+        const direction = event.get_scroll_direction();
+        const shiftHeld = (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+
+        if (direction === Clutter.ScrollDirection.LEFT) {
+            this._scrollByStripDelta(-WHEEL_SCROLL_STEP_PX);
+            return Clutter.EVENT_STOP;
+        }
+        if (direction === Clutter.ScrollDirection.RIGHT) {
+            this._scrollByStripDelta(WHEEL_SCROLL_STEP_PX);
+            return Clutter.EVENT_STOP;
+        }
+
+        if (shiftHeld) {
+            if (direction === Clutter.ScrollDirection.UP) {
+                this._scrollByStripDelta(-WHEEL_SCROLL_STEP_PX);
+                return Clutter.EVENT_STOP;
+            }
+            if (direction === Clutter.ScrollDirection.DOWN) {
+                this._scrollByStripDelta(WHEEL_SCROLL_STEP_PX);
+                return Clutter.EVENT_STOP;
+            }
+            if (direction === Clutter.ScrollDirection.SMOOTH) {
+                const [, dy] = event.get_scroll_delta();
+                if (Math.abs(dy) > 0.001) {
+                    if (event.get_scroll_source?.() !== Clutter.ScrollSource.WHEEL)
+                        this._scrollByStripDelta(dy * WHEEL_SCROLL_STEP_PX);
+                    return Clutter.EVENT_STOP;
+                }
+            }
+        }
+
+        // Propagate plain vertical wheel so native Overview workspace switching works
+        return Clutter.EVENT_PROPAGATE;
     }
 
     animateScrollTo(target, { initialVelocity } = {}) {
@@ -399,6 +445,9 @@ class WorkspaceStripState {
     }
 
     clampScrollBounds() {
+        const container = this.workspace?._container;
+        if (container && (this.maxScrollX <= 0 || this._scrollTarget > this.maxScrollX))
+            NiriAnimator.driver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
         this.scrollX = clamp(this.scrollX, 0, this.maxScrollX);
         this._scrollTarget = clamp(this._scrollTarget, 0, this.maxScrollX);
     }
@@ -623,6 +672,10 @@ class WorkspaceStripState {
                 y_expand: true,
                 clip_to_allocation: true,
             });
+            this._indicatorLayerDestroyId = this._indicatorLayer.connect('destroy', () => {
+                this._indicatorLayer = null;
+                this._indicatorLayerDestroyId = 0;
+            });
             ws.add_child(this._indicatorLayer);
         }
 
@@ -631,6 +684,10 @@ class WorkspaceStripState {
             style_class: 'paperwm-overview-drop-indicator',
             reactive: false,
             visible: false,
+        });
+        this._indicatorDestroyId = this.dropIndicator.connect('destroy', () => {
+            this.dropIndicator = null;
+            this._indicatorDestroyId = 0;
         });
         this._indicatorLayer.add_child(this.dropIndicator);
         return this.dropIndicator;
@@ -836,8 +893,10 @@ class WorkspaceStripState {
             this._updatingClip = true;
             try {
                 container.remove_clip();
-                this._clipApplied = false;
+            } catch (e) {
+                // Container may already be disposed
             } finally {
+                this._clipApplied = false;
                 this._updatingClip = false;
             }
         }
@@ -874,26 +933,55 @@ class WorkspaceStripState {
         }
         if (this.workspace)
             invalidateStripSlots(this.workspace);
+        if (this.dropTarget)
+            this._updateIndicatorGeometry(true);
+        else if (this.dropIndicator)
+            this.dropIndicator.remove_all_transitions();
     }
 
-    destroy() {
+    destroy(retriggerNativeLayout = false) {
         this.stopEdgeAutoScroll();
         this.stopScroll();
         this._cancelNeighborSprings();
         this.clearOverviewClip();
 
         if (this.dropIndicator) {
-            this.dropIndicator.remove_all_transitions();
-            this.dropIndicator.destroy();
+            if (this._indicatorDestroyId !== 0) {
+                try {
+                    this.dropIndicator.disconnect(this._indicatorDestroyId);
+                } catch (e) {
+                    // Indicator may already be disposed
+                }
+                this._indicatorDestroyId = 0;
+            }
+            try {
+                this.dropIndicator.remove_all_transitions();
+                this.dropIndicator.destroy();
+            } catch (e) {
+                // Indicator may already be disposed
+            }
             this.dropIndicator = null;
         }
         if (this._indicatorLayer) {
-            this._indicatorLayer.destroy();
+            if (this._indicatorLayerDestroyId !== 0) {
+                try {
+                    this._indicatorLayer.disconnect(this._indicatorLayerDestroyId);
+                } catch (e) {
+                    // Layer may already be disposed
+                }
+                this._indicatorLayerDestroyId = 0;
+            }
+            try {
+                this._indicatorLayer.destroy();
+            } catch (e) {
+                // Layer may already be disposed
+            }
             this._indicatorLayer = null;
         }
 
         const container = this.workspace?._container;
-        const stateAdj = container?.layout_manager?._stateAdjustment;
+        const lm = container?.layout_manager;
+        const stateAdj = lm?._stateAdjustment;
 
         if (stateAdj && this._stateValueId !== 0) {
             try {
@@ -924,18 +1012,28 @@ class WorkspaceStripState {
         }
 
         if (this.workspace) {
-            if (this._scrollController) {
+            if (this._scrollEventId !== 0) {
                 try {
-                    this.workspace.remove_action(this._scrollController);
+                    this.workspace.disconnect(this._scrollEventId);
                 } catch (e) {
                     // Workspace may already be disposed
+                }
+                this._scrollEventId = 0;
+            }
+            if (this._scrollController) {
+                try {
+                    if (this._scrollController.get_actor?.() === this.workspace)
+                        this.workspace.remove_action(this._scrollController);
+                } catch (e) {
+                    // Workspace or action may already be disposed
                 }
             }
             if (this._panGesture) {
                 try {
-                    this.workspace.remove_action(this._panGesture);
+                    if (this._panGesture.get_actor?.() === this.workspace)
+                        this.workspace.remove_action(this._panGesture);
                 } catch (e) {
-                    // Workspace may already be disposed
+                    // Workspace or action may already be disposed
                 }
             }
             if (this._destroyId !== 0) {
@@ -945,6 +1043,17 @@ class WorkspaceStripState {
                     // Workspace may already be disposed
                 }
                 this._destroyId = 0;
+            }
+        }
+
+        if (retriggerNativeLayout && isPaperStripLayout(lm)) {
+            try {
+                lm._layout = null;
+                lm._needsLayout = true;
+                lm._lastBox = null;
+                lm.layout_changed();
+            } catch (e) {
+                // LayoutManager may already be disposed
             }
         }
 
@@ -1187,10 +1296,11 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
     lm.layout_changed();
 }
 
-function installPrototypeOverride(cls, methodName, fn) {
-    if (typeof cls?.prototype?.[methodName] !== 'function')
+function installPrototypeOverride(cls, methodName, fnFactory) {
+    const savedOrig = cls?.prototype?.[methodName];
+    if (typeof savedOrig !== 'function')
         return;
-    Patches.registerOverridePrototype(cls, methodName, fn);
+    Patches.registerOverridePrototype(cls, methodName, fnFactory(savedOrig));
     Patches.enableOverride(cls.prototype, methodName);
     installedOverrides.push([cls.prototype, methodName]);
 }
@@ -1233,8 +1343,11 @@ export function enable(_extension) {
     DND.addDragMonitor(dragMonitor);
 
     // 2. Intercept _getWindowSlots (GJS ignores post-registerClass vfunc_allocate overrides)
-    installPrototypeOverride(Workspace.WorkspaceLayout, '_getWindowSlots', function(containerBox) {
-        const orig = Patches.getSavedPrototype(Workspace.WorkspaceLayout, '_getWindowSlots');
+    installPrototypeOverride(Workspace.WorkspaceLayout, '_getWindowSlots', savedOrig => function(containerBox) {
+        const orig = Patches.getSavedPrototype(Workspace.WorkspaceLayout, '_getWindowSlots') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.call(this, containerBox);
+
         const rawBox = containerBox ? {
             x1: containerBox.x1,
             y1: containerBox.y1,
@@ -1254,8 +1367,11 @@ export function enable(_extension) {
     });
 
     // 3. Track WindowPreview drag lifecycle
-    installPrototypeOverride(WindowPreview.WindowPreview, '_onDragBegin', function(...args) {
-        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragBegin');
+    installPrototypeOverride(WindowPreview.WindowPreview, '_onDragBegin', savedOrig => function(...args) {
+        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragBegin') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.apply(this, args);
+
         const ws = findAncestorWorkspace(this) ?? this._workspace ?? null;
         const metaWindow = this.metaWindow ?? null;
         const space = metaWindow ? Tiling.spaces?.spaceOfWindow(metaWindow) : null;
@@ -1277,22 +1393,30 @@ export function enable(_extension) {
         return orig.apply(this, args);
     });
 
-    installPrototypeOverride(WindowPreview.WindowPreview, '_onDragCancelled', function(...args) {
-        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragCancelled');
+    installPrototypeOverride(WindowPreview.WindowPreview, '_onDragCancelled', savedOrig => function(...args) {
+        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragCancelled') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.apply(this, args);
+
         clearAllDragStates(false);
         return orig.apply(this, args);
     });
 
-    installPrototypeOverride(WindowPreview.WindowPreview, '_onDragEnd', function(...args) {
-        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragEnd');
+    installPrototypeOverride(WindowPreview.WindowPreview, '_onDragEnd', savedOrig => function(...args) {
+        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragEnd') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.apply(this, args);
+
         const result = orig.apply(this, args);
         clearAllDragStates(false);
         return result;
     });
 
     // 4. Workspace.handleDragOver: resolve adaptive target + neighbor shifts + edge auto-scroll
-    installPrototypeOverride(Workspace.Workspace, 'handleDragOver', function(source, actor, x, y, time) {
-        const orig = Patches.getSavedPrototype(Workspace.Workspace, 'handleDragOver');
+    installPrototypeOverride(Workspace.Workspace, 'handleDragOver', savedOrig => function(source, actor, x, y, time) {
+        const orig = Patches.getSavedPrototype(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.call(this, source, actor, x, y, time);
 
         if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
             return orig.call(this, source, actor, x, y, time);
@@ -1329,8 +1453,10 @@ export function enable(_extension) {
     });
 
     // 5. Workspace.acceptDrop: atomic intra-workspace commit + inter-workspace slot handoff
-    installPrototypeOverride(Workspace.Workspace, 'acceptDrop', function(source, actor, x, y, time) {
-        const orig = Patches.getSavedPrototype(Workspace.Workspace, 'acceptDrop');
+    installPrototypeOverride(Workspace.Workspace, 'acceptDrop', savedOrig => function(source, actor, x, y, time) {
+        const orig = Patches.getSavedPrototype(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.call(this, source, actor, x, y, time);
 
         if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
             return orig.call(this, source, actor, x, y, time);
@@ -1354,8 +1480,8 @@ export function enable(_extension) {
         const sameMonitor = metaWindow.get_monitor() === this.monitorIndex;
         const sameWs = metaWindow.get_workspace() === this.metaWorkspace;
         const isSameWorkspace = sameMonitor && (
-            (sameWs && (targetSpace.indexOf(metaWindow) >= 0 || targetSpace.isFloating(metaWindow))) ||
-            (isScratch && (sameWs || this.metaWorkspace?.active))
+            (!isScratch && sameWs && (targetSpace.indexOf(metaWindow) >= 0 || targetSpace.isFloating(metaWindow))) ||
+            (isScratch && this.metaWorkspace === global.workspace_manager.get_active_workspace())
         );
 
         state.clearDragFeedback(true);
@@ -1394,8 +1520,11 @@ export function enable(_extension) {
     });
 
     // 6. Workspace._onCloneSelected: sync Space viewport when picking a window from Overview
-    installPrototypeOverride(Workspace.Workspace, '_onCloneSelected', function(clone, time) {
-        const orig = Patches.getSavedPrototype(Workspace.Workspace, '_onCloneSelected');
+    installPrototypeOverride(Workspace.Workspace, '_onCloneSelected', savedOrig => function(clone, time) {
+        const orig = Patches.getSavedPrototype(Workspace.Workspace, '_onCloneSelected') ?? savedOrig;
+        if (!workspaceStates)
+            return orig.call(this, clone, time);
+
         const metaWindow = clone?.metaWindow;
         const space = metaWindow ? Tiling.spaces?.spaceOfWindow(metaWindow) : null;
         if (space && !Scratch.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
@@ -1475,7 +1604,7 @@ export function disable() {
 
     if (workspaceStates) {
         for (const state of workspaceStates.values())
-            state.destroy();
+            state.destroy(true);
         workspaceStates.clear();
         workspaceStates = null;
     }

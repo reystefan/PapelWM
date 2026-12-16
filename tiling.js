@@ -863,6 +863,10 @@ export class Space extends Array {
             }
         }
 
+        const fromOutsideMatrix = srcCol === -1;
+        if (fromOutsideMatrix && !metaWindow.clone)
+            allocateClone(metaWindow);
+
         const customAllocators = {};
         let finalCol;
 
@@ -871,7 +875,10 @@ export class Space extends Array {
             finalCol = beforeIdx !== -1
                 ? beforeIdx
                 : Math.max(0, Math.min(target.col ?? this.length, this.length));
-            this.splice(finalCol, 0, [metaWindow]);
+            if (fromOutsideMatrix)
+                this.addWindow(metaWindow, finalCol);
+            else
+                this.splice(finalCol, 0, [metaWindow]);
         } else {
             const anchorIdx = target.anchorWindow ? this.indexOf(target.anchorWindow) : -1;
             finalCol = anchorIdx !== -1
@@ -879,14 +886,22 @@ export class Space extends Array {
                 : Math.max(0, Math.min(target.col ?? (this.length - 1), this.length - 1));
 
             if (finalCol < 0 || !this[finalCol]) {
-                finalCol = this.length;
-                this.push([metaWindow]);
+                if (fromOutsideMatrix) {
+                    this.addWindow(metaWindow, this.length);
+                    finalCol = this.length - 1;
+                } else {
+                    finalCol = this.length;
+                    this.push([metaWindow]);
+                }
             } else {
                 const insertRow = Math.max(
                     0,
                     Math.min(target.row ?? this[finalCol].length, this[finalCol].length)
                 );
-                this[finalCol].splice(insertRow, 0, metaWindow);
+                if (fromOutsideMatrix)
+                    this.addWindow(metaWindow, finalCol, insertRow);
+                else
+                    this[finalCol].splice(insertRow, 0, metaWindow);
                 customAllocators[finalCol] = allocateEqualHeight;
             }
         }

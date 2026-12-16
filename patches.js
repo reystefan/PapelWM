@@ -16,7 +16,7 @@ import * as WindowManager from 'resource:///org/gnome/shell/ui/windowManager.js'
 import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import * as Screenshot from 'resource:///org/gnome/shell/ui/screenshot.js';
 
-import { Utils, Tiling, Scratch, Settings, OverviewLayout } from './imports.js';
+import { Utils, Tiling, Scratch, Settings, OverviewLayout, WindowStabilizer } from './imports.js';
 
 /**
   Some of Gnome Shell's default behavior is really sub-optimal when using
@@ -45,6 +45,15 @@ export function enable(extension) {
     enableOverrides();
     setupRuntimeDisables();
     setupActions();
+
+    signals.connect(global.window_manager, 'map', (_wm, actor) => {
+        const metaWindow = actor?.get_meta_window?.();
+        if (metaWindow && (metaWindow._paperwmStabilizing || WindowStabilizer.isWindowStabilizing(metaWindow))) {
+            actor.remove_all_transitions();
+            actor.opacity = 0;
+            actor.set_scale(1.0, 1.0);
+        }
+    });
 }
 
 export function disable() {
@@ -455,6 +464,21 @@ export function setupOverrides() {
 
         saved.call(this, instantly);
     });
+
+    const WindowManagerClass = WindowManager.WindowManager ?? Main.wm?.constructor;
+    if (typeof WindowManagerClass?.prototype?._shouldAnimateActor === 'function') {
+        registerOverridePrototype(WindowManagerClass, '_shouldAnimateActor', function (actor, types) {
+            const metaWindow = actor?.get_meta_window?.();
+            if (metaWindow && (metaWindow._paperwmStabilizing || WindowStabilizer.isWindowStabilizing(metaWindow))) {
+                actor.remove_all_transitions();
+                actor.opacity = 0;
+                return false;
+            }
+
+            const saved = getSavedPrototype(WindowManagerClass, '_shouldAnimateActor');
+            return saved.call(this, actor, types);
+        });
+    }
 }
 
 /**

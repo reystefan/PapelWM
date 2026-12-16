@@ -1,0 +1,485 @@
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import { Settings, Scratch, Tiling, Utils } from './imports.js';
+
+const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
+const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;
+const GEOMETRY_TOLERANCE_PX = 2;
+
+const pendingWindows = new Map();
+let signals = null;
+let enabled = false;
+
+/**
+ * Determine whether a newly created window should pass through the
+ * pre-frame geometry/opacity stabilization barrier.
+ * @param {Meta.Window} metaWindow
+ * @returns {boolean}
+ */
+export function shouldStabilizeWindow(metaWindow) {
+    if (!metaWindow)
+        return false;
+    if (metaWindow.window_type !== Meta.WindowType.NORMAL)
+        return false;
+    if (metaWindow.is_override_redirect() || metaWindow.is_skip_taskbar())
+        return false;
+    if (metaWindow.get_transient_for() !== null || metaWindow.is_attached_dialog())
+        return false;
+    if (metaWindow.is_on_all_workspaces())
+        return false;
+    if (Scratch.isScratchWindow(metaWindow))
+        return false;
+
+    const winprop = Settings.find_winprop(metaWindow);
+    if (winprop?.scratch_layer)
+        return false;
+
+    // Bypass when peeling a tab out of Chromium/Chrome/Brave/Vivaldi to avoid grab conflicts
+    const [, , mods] = global.get_pointer();
+    if ((mods & Clutter.ModifierType.BUTTON1_MASK) !== 0) {
+        const wmClass = (metaWindow.get_wm_class() || '').toLowerCase();
+        if (wmClass.includes('chrom') || wmClass.includes('brave') || wmClass.includes('vivaldi'))
+            return false;
+    }
+
+    return true;
+}
+
+/**
+ * Check whether @metaWindow is currently inside the stabilization barrier.
+ * @param {Meta.Window} metaWindow
+ * @returns {boolean}
+ */
+export function isWindowStabilizing(metaWindow) {
+    return pendingWindows.has(metaWindow);
+}
+
+function readSizeHint(hintResult) {
+    if (Array.isArray(hintResult)) {
+        if (hintResult.length === 2)
+            return hintResult;
+        if (hintResult.length === 3)
+            return hintResult[0] ? [hintResult[1], hintResult[2]] : [0, 0];
+    } else if (hintResult && typeof hintResult === 'object') {
+        return [hintResult.width || 0, hintResult.height || 0];
+    }
+    return [0, 0];
+}
+
+function clampTargetRect(metaWindow, targetW, targetH) {
+    const frame = metaWindow.get_frame_rect();
+    if (!metaWindow.allows_resize())
+        return [frame.width, frame.height];
+
+    let w = targetW;
+    let h = targetH;
+
+    // Mutter 51 returns [ok, width, height] from get_min_size/get_max_size
+    const [minW, minH] = readSizeHint(metaWindow.get_min_size());
+    const [maxW, maxH] = readSizeHint(metaWindow.get_max_size());
+
+    if (minW > 0)
+        w = Math.max(w, minW);
+    if (minH > 0)
+        h = Math.max(h, minH);
+    if (maxW > 0 && maxW < 100000)
+        w = Math.min(w, maxW);
+    if (maxH > 0 && maxH < 100000)
+        h = Math.min(h, maxH);
+
+    return [Math.round(w), Math.round(h)];
+}
+
+function isSlowClient(metaWindow) {
+    if (metaWindow.get_client_type() === Meta.WindowClientType.X11)
+        return true;
+    const wmClass = (metaWindow.get_wm_class() || '').toLowerCase();
+    return wmClass.includes('chrom') ||
+        wmClass.includes('electron') ||
+        wmClass.includes('code') ||
+        wmClass.includes('discord') ||
+        wmClass.includes('slack') ||
+        wmClass.includes('obsidian');
+}
+
+function cleanupPending(metaWindow, restoreOpacity = false) {
+    const rec = pendingWindows.get(metaWindow);
+    if (!rec)
+        return;
+
+    pendingWindows.delete(metaWindow);
+    delete metaWindow._paperwmStabilizing;
+
+    if (rec.timeoutId) {
+        GLib.Source.remove(rec.timeoutId);
+        rec.timeoutId = 0;
+    }
+    if (rec.laterId) {
+        global.compositor.get_laters().remove(rec.laterId);
+        rec.laterId = 0;
+    }
+    for (const [obj, id] of rec.signalIds) {
+        try {
+            obj.disconnect(id);
+        } catch (e) {
+            // Object may already be disposed on C side during teardown
+        }
+    }
+    rec.signalIds.length = 0;
+
+    if (restoreOpacity) {
+        delete metaWindow._paperwmOnStabilized;
+        if (rec.actor && !rec.actor.is_destroyed()) {
+            rec.actor.opacity = 255;
+            rec.actor.set_scale(1.0, 1.0);
+        }
+        if (metaWindow.clone)
+            metaWindow.clone.opacity = 255;
+    }
+}
+
+function onWindowCreated(_display, metaWindow) {
+    if (!enabled || Main.overview.visible)
+        return;
+    if (!shouldStabilizeWindow(metaWindow))
+        return;
+
+    const actor = metaWindow.get_compositor_private();
+    if (!actor || actor.is_destroyed())
+        return;
+
+    metaWindow._paperwmStabilizing = true;
+
+    // Opacity 0 blocks flashes while keeping first-frame and xdg_toplevel.configure active.
+    // Never call actor.freeze(), inhibit_mapped(), or actor.hide() here.
+    actor.opacity = 0;
+
+    const rec = {
+        metaWindow,
+        actor,
+        signalIds: [],
+        timeoutId: 0,
+        laterId: 0,
+        firstFrameSeen: false,
+        resizeIssued: false,
+        targetW: 0,
+        targetH: 0,
+        targetX: 0,
+        targetY: 0,
+        revealing: false,
+    };
+    pendingWindows.set(metaWindow, rec);
+
+    rec.signalIds.push([
+        metaWindow,
+        metaWindow.connect('unmanaging', () => cleanupPending(metaWindow, false)),
+    ]);
+    rec.signalIds.push([
+        metaWindow,
+        metaWindow.connect('unmanaged', () => cleanupPending(metaWindow, false)),
+    ]);
+    rec.signalIds.push([
+        actor,
+        actor.connect('destroy', () => cleanupPending(metaWindow, false)),
+    ]);
+    rec.signalIds.push([
+        actor,
+        actor.connect('first-frame', () => onFirstFrame(rec)),
+    ]);
+    rec.signalIds.push([
+        metaWindow,
+        metaWindow.connect('size-changed', () => checkConvergence(rec)),
+    ]);
+    rec.signalIds.push([
+        actor,
+        actor.connect('damaged', () => checkConvergence(rec)),
+    ]);
+
+    const deadlineMs = isSlowClient(metaWindow)
+        ? SLOW_CLIENT_STABILIZE_TIMEOUT_MS
+        : WAYLAND_STABILIZE_TIMEOUT_MS;
+
+    rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, deadlineMs, () => {
+        rec.timeoutId = 0;
+        scheduleTwoStageReveal(rec);
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function resolveSpaceForWindow(metaWindow) {
+    const direct = Tiling.spaces?.spaceOfWindow(metaWindow);
+    if (direct)
+        return direct;
+    const ws = metaWindow.get_workspace();
+    return ws ? Tiling.spaces?.spaceOf(ws) : null;
+}
+
+function computeTargetColumnSize(space, metaWindow) {
+    const workArea = space.workArea();
+    const minMargin = Settings.prefs.minimum_margin ?? 0;
+    const hMargin = Settings.prefs.horizontal_margin ?? 0;
+    const maxW = Math.max(200, workArea.width - 2 * minMargin);
+
+    let targetW = metaWindow._targetWidth;
+    let targetH = metaWindow._targetHeight;
+
+    if (!(targetW > 0)) {
+        const frame = metaWindow.get_frame_rect();
+        targetW = frame.width > 0 ? Math.min(frame.width, maxW) : Math.round(maxW * 0.5);
+
+        const pref = metaWindow.preferredWidth ?? Settings.find_winprop(metaWindow)?.preferredWidth;
+        if (pref) {
+            if (pref.unit === '%') {
+                const availW = workArea.width - hMargin * 2 - (Settings.prefs.window_gap ?? 0);
+                targetW = Math.floor(availW * Math.min(pref.value / 100.0, 1.0));
+            } else if (pref.unit === 'px') {
+                targetW = Math.round(pref.value);
+            }
+        }
+        targetW = Math.max(200, Math.min(targetW, maxW));
+    }
+
+    if (!(targetH > 0))
+        targetH = Math.max(200, workArea.height);
+
+    return [Math.round(targetW), Math.round(targetH)];
+}
+
+function computeFinalMonitorPosition(space, metaWindow, clampedW, _clampedH) {
+    const workArea = space.workArea();
+    const min = workArea.x;
+    const max = min + workArea.width;
+    const hMargin = Settings.prefs.horizontal_margin ?? 0;
+    const minMargin = Settings.prefs.minimum_margin ?? 0;
+    const gap = Settings.prefs.window_gap ?? 0;
+    const clone = metaWindow.clone;
+    const index = space.indexOf(metaWindow);
+
+    let relX = clone ? Math.round(clone.targetX) + space.targetX : min + hMargin;
+
+    if (space.length === 1) {
+        relX = min + Math.round((workArea.width - clampedW) / 2);
+    } else if (space.focusMode === Tiling.FocusModes.CENTER) {
+        relX = min + Math.round((workArea.width - clampedW) / 2);
+    } else if (metaWindow.fullscreen) {
+        relX = 0;
+    } else if (space.focusMode === Tiling.FocusModes.EDGE) {
+        if (index === 0 || (Math.abs(relX - min) < Math.abs(relX + clampedW - max) &&
+            index !== space.length - 1))
+            relX = min + hMargin;
+        else
+            relX = max - hMargin - clampedW;
+    } else if (clampedW > workArea.width * 0.9 - 2 * (hMargin + gap)) {
+        relX = min + Math.round((workArea.width - clampedW) / 2);
+    } else if (relX + hMargin + clampedW > max) {
+        relX = max - hMargin - clampedW;
+    } else if (relX < min + hMargin) {
+        relX = min + hMargin;
+    } else if (relX + clampedW === max) {
+        relX = max - minMargin - clampedW;
+    } else if (relX === min) {
+        relX = min + minMargin;
+    }
+
+    const relY = Number.isFinite(clone?.targetY) ? clone.targetY : workArea.y;
+    return {
+        x: Math.round(space.monitor.x + relX),
+        y: Math.round(space.monitor.y + relY),
+    };
+}
+
+function onFirstFrame(rec) {
+    if (rec.firstFrameSeen || rec.revealing)
+        return;
+    rec.firstFrameSeen = true;
+
+    const { metaWindow } = rec;
+
+    // Revalidate after first-frame when Wayland wm_class / transient hints are populated
+    if (!shouldStabilizeWindow(metaWindow)) {
+        cleanupPending(metaWindow, true);
+        Tiling.allocateClone(metaWindow);
+        Tiling.insertWindow(metaWindow, { existing: false });
+        return;
+    }
+
+    Tiling.allocateClone(metaWindow);
+    if (metaWindow.clone)
+        metaWindow.clone.opacity = 0;
+
+    let space = resolveSpaceForWindow(metaWindow);
+    if (!space) {
+        cleanupPending(metaWindow, true);
+        return;
+    }
+
+    if (space.indexOf(metaWindow) === -1)
+        Tiling.insertWindow(metaWindow, { existing: false });
+
+    // Re-resolve after insertWindow (handles workspace redirection / overwriteSpace / Scratch)
+    space = resolveSpaceForWindow(metaWindow);
+    if (!space || space.indexOf(metaWindow) === -1) {
+        cleanupPending(metaWindow, true);
+        return;
+    }
+
+    if (metaWindow.is_maximized() || metaWindow.maximized_horizontally || metaWindow.maximized_vertically)
+        metaWindow.unmaximize();
+
+    const [desiredW, desiredH] = computeTargetColumnSize(space, metaWindow);
+    const [clampedW, clampedH] = clampTargetRect(metaWindow, desiredW, desiredH);
+    const { x: targetX, y: targetY } = computeFinalMonitorPosition(space, metaWindow, clampedW, clampedH);
+
+    rec.targetW = clampedW;
+    rec.targetH = clampedH;
+    rec.targetX = targetX;
+    rec.targetY = targetY;
+    rec.resizeIssued = true;
+
+    metaWindow._targetWidth = clampedW;
+    metaWindow._targetHeight = clampedH;
+
+    const frame = metaWindow.get_frame_rect();
+    const needsResize =
+        Math.abs(frame.width - clampedW) > GEOMETRY_TOLERANCE_PX ||
+        Math.abs(frame.height - clampedH) > GEOMETRY_TOLERANCE_PX;
+    const needsMove =
+        Math.abs(frame.x - targetX) > GEOMETRY_TOLERANCE_PX ||
+        Math.abs(frame.y - targetY) > GEOMETRY_TOLERANCE_PX;
+
+    if (needsResize || needsMove)
+        metaWindow.move_resize_frame(false, targetX, targetY, clampedW, clampedH);
+
+    if (!needsResize)
+        scheduleTwoStageReveal(rec);
+    else
+        checkConvergence(rec);
+}
+
+function checkConvergence(rec) {
+    if (!rec.resizeIssued || rec.revealing)
+        return;
+
+    const frame = rec.metaWindow.get_frame_rect();
+    const converged =
+        Math.abs(frame.width - rec.targetW) <= GEOMETRY_TOLERANCE_PX &&
+        Math.abs(frame.height - rec.targetH) <= GEOMETRY_TOLERANCE_PX;
+
+    if (converged)
+        scheduleTwoStageReveal(rec);
+}
+
+function scheduleTwoStageReveal(rec) {
+    if (rec.revealing)
+        return;
+    rec.revealing = true;
+
+    if (rec.timeoutId) {
+        GLib.Source.remove(rec.timeoutId);
+        rec.timeoutId = 0;
+    }
+
+    const laters = global.compositor.get_laters();
+    rec.laterId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+        rec.laterId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            rec.laterId = 0;
+            revealWindow(rec);
+            return GLib.SOURCE_REMOVE;
+        });
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function revealWindow(rec) {
+    const { metaWindow, actor } = rec;
+    const onStabilized = metaWindow._paperwmOnStabilized;
+    delete metaWindow._paperwmOnStabilized;
+
+    cleanupPending(metaWindow, false);
+
+    if (!actor || actor.is_destroyed() || metaWindow._paperwmUnmanaging)
+        return;
+
+    const space = resolveSpaceForWindow(metaWindow);
+    if (!space || !metaWindow.clone || space.indexOf(metaWindow) === -1) {
+        actor.opacity = 255;
+        actor.set_scale(1.0, 1.0);
+        if (metaWindow.clone)
+            metaWindow.clone.opacity = 255;
+        return;
+    }
+
+    syncCloneCsdOffset(metaWindow);
+    Tiling.allocateClone(metaWindow);
+
+    actor.opacity = 255;
+    actor.set_scale(1.0, 1.0);
+    metaWindow.clone.opacity = 255;
+
+    space.layout(true);
+    if (onStabilized)
+        onStabilized();
+    else
+        Tiling.ensureViewport(metaWindow, space);
+
+    // Stage 2 hook point: NiriOpenCloseEffect ('open') animation will attach here
+
+    if (space._isAnimating) {
+        Tiling.animateWindow(metaWindow);
+        return;
+    }
+
+    if (!actor.is_destroyed()) {
+        if (!metaWindow.fullscreen && !metaWindow.is_maximized()) {
+            const frame = metaWindow.get_frame_rect();
+            const finalX = Math.round(space.monitor.x + space.targetX + metaWindow.clone.targetX);
+            const finalY = Math.round(space.monitor.y + metaWindow.clone.targetY);
+            if (frame.x !== finalX || frame.y !== finalY)
+                metaWindow.move_frame(false, finalX, finalY);
+        }
+        Tiling.showWindow(metaWindow);
+    }
+}
+
+/**
+ * Synchronize the clone child's CSD shadow/border offset (`buffer_rect - frame_rect`)
+ * and outer clone frame dimensions.
+ * @param {Meta.Window} metaWindow
+ */
+export function syncCloneCsdOffset(metaWindow) {
+    const clone = metaWindow?.clone;
+    if (!clone || !clone.cloneActor)
+        return;
+    const frame = metaWindow.get_frame_rect();
+    const buffer = metaWindow.get_buffer_rect();
+    clone.cloneActor.set_position(buffer.x - frame.x, buffer.y - frame.y);
+    clone.cloneActor.set_size(buffer.width, buffer.height);
+    clone.set_size(frame.width, frame.height);
+}
+
+/**
+ * Enable the Wayland window opening stabilizer.
+ */
+export function enable() {
+    enabled = true;
+    signals = new Utils.Signals();
+    signals.connect(global.display, 'window-created', onWindowCreated);
+}
+
+/**
+ * Synchronously disable the stabilizer and restore any pending windows.
+ */
+export function disable() {
+    enabled = false;
+    if (signals) {
+        signals.destroy();
+        signals = null;
+    }
+    for (const metaWindow of [...pendingWindows.keys()])
+        cleanupPending(metaWindow, true);
+    pendingWindows.clear();
+}

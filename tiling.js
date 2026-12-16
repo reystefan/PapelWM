@@ -598,7 +598,7 @@ export class Space extends Array {
                 mw._targetWidth = targetWidth;
                 mw._targetHeight = targetHeight;
 
-                if (!targetReached && hasNewTarget) {
+                if (!mw._paperwmStabilizing && !targetReached && hasNewTarget) {
                     // Explanation for `hasNewTarget` check in commit message
                     mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
                 }
@@ -926,7 +926,7 @@ export class Space extends Array {
          * always positioned correctly (synced with clone position).
          */
         this.signals.connect(metaWindow, 'position-changed', w => {
-            if (inGrab)
+            if (inGrab || w._paperwmStabilizing || w._paperwmResizing)
                 return;
 
             let f = w.get_frame_rect();
@@ -1386,7 +1386,7 @@ export class Space extends Array {
 
             // Guard against races with window teardown: an unmanaging window
             // can crash mutter in meta_window_update_monitor().
-            if (w._paperwmUnmanaging)
+            if (w._paperwmUnmanaging || w._paperwmStabilizing || w._paperwmResizing)
                 return;
 
             let placeable = this.isPlaceable(w);
@@ -1415,7 +1415,7 @@ export class Space extends Array {
         });
 
         this.visible.forEach(w => {
-            if (Easer.isEasing(w.clone))
+            if (w._paperwmStabilizing || w._paperwmResizing || Easer.isEasing(w.clone))
                 return;
             this.applyClipToClone(w);
             showWindow(w);
@@ -3421,6 +3421,9 @@ export const Spaces = class Spaces extends Map {
 
         console.debug('window-created', metaWindow?.title);
         let actor = metaWindow.get_compositor_private();
+        if (metaWindow._paperwmStabilizing && metaWindow.clone) {
+            metaWindow.clone.opacity = 0;
+        }
         animateWindow(metaWindow);
 
         /*
@@ -3431,6 +3434,8 @@ export const Spaces = class Spaces extends Map {
           `wm_class` which can break the users winprop rules.
         */
         signals.connectOneShot(actor, 'first-frame', () => {
+            if (metaWindow._paperwmStabilizing)
+                return;
             allocateClone(metaWindow);
             insertWindow(metaWindow, { existing: false });
         });
@@ -3513,30 +3518,18 @@ export function isScratch(metaWindow) {
 }
 
 export function isMaximized(metaWindow) {
-    if (!metaWindow) {
-        return false;
-    }
-    if (typeof metaWindow.is_maximized === 'function') // GNOME >= 49
-        return metaWindow.is_maximized();
-    return metaWindow.get_maximized() === Meta.MaximizeFlags.BOTH;
+    return Boolean(metaWindow?.is_maximized());
 }
 
 function isMaximizedHorizontal(metaWindow) {
-    if (!metaWindow) {
-        return false;
-    }
-    if (typeof metaWindow.get_maximize_flags === 'function') // GNOME >= 49
-        return metaWindow.get_maximize_flags() === Meta.MaximizeFlags.Horizontal;
-    return metaWindow.get_maximized() === Meta.MaximizeFlags.Horizontal;
+    return Boolean(metaWindow?.maximized_horizontally);
 }
 
-function unmaximize(metaWindow, flags) {
+function unmaximize(metaWindow) {
     if (!metaWindow) {
-        return false;
+        return;
     }
-    if (typeof metaWindow.set_unmaximize_flags === 'function') // GNOME >= 49
-        return metaWindow.set_unmaximize_flags(flags);
-    return metaWindow.unmaximize(flags);
+    metaWindow.unmaximize();
 }
 
 export function is_override_redirect(metaWindow) {
@@ -3614,7 +3607,7 @@ export function registerWindow(metaWindow) {
 
     signals.connect(metaWindow, 'notify::maximized-horizontally', metaWindow => {
         if (Settings.prefs.maximize_within_tiling && isMaximized(metaWindow)) {
-            unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+            unmaximize(metaWindow);
 
             // restore last layout frame
             if (metaWindow._last_layout_frame) {
@@ -3767,6 +3760,9 @@ export function removePaperWMFlags(w) {
     delete w._fullscreen_lock;
     delete w._fullscreen_above;
     delete w._last_layout_frame;
+    delete w._paperwmStabilizing;
+    delete w._paperwmResizing;
+    delete w._paperwmOnStabilized;
 }
 
 export function addPositionHandler(metaWindow) {
@@ -3805,6 +3801,9 @@ export function resizeHandler(metaWindow) {
     }
 
     if (inGrab && inGrab.window === metaWindow)
+        return;
+
+    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing)
         return;
 
     // Reached asynchronously (Meta.LaterType.RESIZE); the window may have
@@ -4095,6 +4094,9 @@ export function add_handler(_ws, metaWindow) {
     if (inGrab && inGrab.window === metaWindow)
         return;
 
+    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing)
+        return;
+
     let actor = metaWindow.get_compositor_private();
     if (actor) {
         // Set position and hookup signals, with `existing` set to true
@@ -4278,7 +4280,7 @@ Opening "${metaWindow?.title}" on current space.`);
 
     metaWindow.unmake_above();
     if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
         toggleMaximizeHorizontally(metaWindow);
     }
 
@@ -4327,6 +4329,19 @@ Opening "${metaWindow?.title}" on current space.`);
         clone.x = clone.targetX;
         clone.y = clone.targetY;
         space.layout();
+
+        if (metaWindow._paperwmStabilizing) {
+            connectSizeChanged(true);
+            metaWindow._paperwmOnStabilized = () => {
+                delete metaWindow.preferredWidth;
+                focus_handler(metaWindow);
+                Main.activateWindow(metaWindow);
+                ensureViewport(space.selectedWindow, space);
+                space.setSpaceTopbarElementsVisible(true);
+                slurpCheck(true);
+            };
+            return;
+        }
 
         // run focus and resize to ensure new window is correctly shown
         focus_handler(metaWindow);
@@ -4865,6 +4880,18 @@ export function minimizeHandler(metaWindow) {
 */
 export function showHandler(actor) {
     let metaWindow = actor.meta_window;
+    if (!metaWindow)
+        return;
+
+    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing) {
+        if (metaWindow._paperwmStabilizing) {
+            actor.opacity = 0;
+            if (metaWindow.clone)
+                metaWindow.clone.opacity = 0;
+        }
+        return;
+    }
+
     let onActive = metaWindow.get_workspace() === workspaceManager.get_active_workspace();
 
     if (!metaWindow.clone.get_parent() && !metaWindow.unmapped)
@@ -4899,6 +4926,12 @@ export function animateWindow(metaWindow) {
     let actor = metaWindow.get_compositor_private();
     if (!actor)
         return false;
+    if (metaWindow._paperwmStabilizing) {
+        actor.opacity = 0;
+        if (metaWindow.clone)
+            metaWindow.clone.opacity = 0;
+        return true;
+    }
     if (metaWindow.clone?.cloneActor) {
         metaWindow.clone.cloneActor.show();
         metaWindow.clone.cloneActor.source = actor;
@@ -4917,7 +4950,7 @@ export function toggleMaximizeHorizontally(metaWindow) {
 
     if (isMaximized(metaWindow)) {
         // ASSUMPTION: MaximizeFlags.HORIZONTALLY is not used
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
         metaWindow.unmaximizedRect = null;
         return;
     }
@@ -4963,7 +4996,7 @@ export function resizeHInc(metaWindow) {
     let targetY = frame.y;
 
     if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
     }
 
     // Space.layout will ensure the window is moved if necessary
@@ -4984,7 +5017,7 @@ export function resizeHDec(metaWindow) {
     let targetY = frame.y;
 
     if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
     }
 
     // Space.layout will ensure the window is moved if necessary
@@ -5004,7 +5037,7 @@ export function resizeWInc(metaWindow) {
     let targetX = frame.x;
 
     if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
     }
 
     // Space.layout will ensure the window is moved if necessary
@@ -5025,7 +5058,7 @@ export function resizeWDec(metaWindow) {
     let targetX = frame.x;
 
     if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
     }
 
     // Space.layout will ensure the window is moved if necessary
@@ -5079,7 +5112,7 @@ export function cycleWindowWidthDirection(metaWindow, direction) {
     }
 
     if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow, Meta.MaximizeFlags.BOTH);
+        unmaximize(metaWindow);
     }
 
     // Space.layout will ensure the window is moved if necessary

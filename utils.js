@@ -450,7 +450,7 @@ export function actor_add_child(parent, child) {
  * Backwards compatible later_add function.
  */
 export function later_add(...args) {
-    global.compositor.get_laters().add(...args);
+    return global.compositor.get_laters().add(...args);
 }
 
 /**

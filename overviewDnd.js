@@ -14,26 +14,22 @@ import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
     clamp,
-    sameDropTarget,
     workspaceToStrip as stripFromWorkspaceCoords,
     stripToWorkspaceRect as workspaceRectFromStrip,
     resolveDropTarget as resolveDropTargetPure,
-    computeNeighborShifts,
 } from './overview/dropTarget.js';
+import { OverviewMinimap } from './overview/overviewMinimap.js';
+import { StripEdgeEffects } from './overview/edgeEffects.js';
+import { StripDragFeedback } from './overview/dragFeedback.js';
 
 const { NIRI_PRESETS } = NiriAnimator;
 
 const OVERVIEW_SCROLL_PROP = '_niri_overview_scroll';
 const OVERVIEW_ZOOM_PROP = '_niri_overview_zoom';
-const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
 const WHEEL_SCROLL_STEP_PX = 140;
 const USER_MIN_ZOOM = 0.35;
 const MAX_ZOOM = 1.0;
 const ZOOM_SCROLL_STEP = 0.10;
-
-const EDGE_TRIGGER_PX = 36;
-const EDGE_DELAY_US = 100_000;      // 100 ms checked inside Clutter.Timeline new-frame tick
-const EDGE_MAX_SPEED = 1500;        // px/s in logical strip coordinates
 
 export { COLUMN_PREVIEW_GAP_PX, STACK_PREVIEW_GAP_PX };
 
@@ -49,23 +45,22 @@ let dragMonitor = null;
 let activeDrag = null;
 let pendingInterDrop = null;
 
-const windowTrackIds = new WeakMap();
-let nextWindowTrackId = 1;
-
 /** @type {Map<Workspace.Workspace, WorkspaceStripState>} */
 let workspaceStates = null;
 
 /** @type {Array<[object, string]>} */
 let installedOverrides = null;
 
-function getGapPropName(metaWindow, axis) {
-    let id = windowTrackIds.get(metaWindow);
-    if (id === undefined) {
-        id = nextWindowTrackId++;
-        windowTrackIds.set(metaWindow, id);
-    }
-    return `${OVERVIEW_GAP_PREFIX}${id}_${axis}`;
-}
+const stripHost = {
+    invalidateStripSlots: (workspace, rebuildTopology = false) => invalidateStripSlots(workspace, rebuildTopology),
+    getSpaceForWorkspace: metaWorkspace => Tiling.spaces?.spaceOf(metaWorkspace) ?? null,
+    laterAdd: (laterType, cb) => Utils.later_add(laterType, cb),
+    isPaperStripLayout: layoutManager => isPaperStripLayout(layoutManager),
+    isDragActive: () => Boolean(activeDrag),
+    getActiveDrag: () => activeDrag,
+    getPointerCoordsAndMods: () => getPointerCoordsAndMods(),
+    onWorkspaceDestroyed: ws => workspaceStates?.delete(ws),
+};
 
 /**
  * Evaluate whether Overview strip animations are permitted under GNOME Shell 51 settings.
@@ -200,65 +195,19 @@ class WorkspaceStripState {
         this.floatingEntries = [];
         this.windowOffsets = new Map();
 
-        // Edge fade shader effects keyed by WindowPreview
-        this._edgeFadeEffects = new Map();
+        this.dragFeedback = new StripDragFeedback(this, stripHost);
+        this.edgeEffects = new StripEdgeEffects(this, stripHost);
+        this.minimap = new OverviewMinimap(this, stripHost);
 
-        // Interactive column minimap overlay
-        this._minimapLayer = null;
-        this._minimapLayerDestroyId = 0;
-        this._minimapTrack = null;
-        this._minimapTrackDestroyId = 0;
-        this._minimapColumnsBox = null;
-        this._minimapViewport = null;
-        this._minimapPanGesture = null;
-        this._minimapDragging = false;
-        this._minimapDragOffsetX = 0;
-        this._minimapTopologyKey = '';
-        this._minimapLaterId = 0;
-        this._minimapLayout = {
-            trackX: 0,
-            trackY: 0,
-            trackW: 0,
-            trackH: 0,
-            padX: 4,
-            padY: 3,
-            innerW: 0,
-            innerH: 0,
-            thumbLeft: 0,
-            thumbW: 0,
-        };
-
-        // DnD target and synthetic neighbor-gap spring tracks
-        this.dropTarget = null;
-        this._activeGapProps = new Set();
-        this._indicatorLayer = null;
-        this._indicatorLayerDestroyId = 0;
-        this.dropIndicator = null;
-        this._indicatorDestroyId = 0;
         this._pendingEnsureWindow = null;
         this._followWindow = null;
         this._followUntilUs = 0;
         this._userScrolled = false;
 
-        // Frame-clock-driven edge auto-scroll (zero GLib.timeout_add)
-        this._edgeTimeline = null;
-        this._edgeFrameId = 0;
-        this._edgeDir = 0;
-        this._edgePenetration = 0;
-        this._edgeEnterUs = 0;
-        this._edgeLastTickUs = 0;
-        this._lastStageX = 0;
-        this._lastStageY = 0;
-
         // Scroll state driven by NiriAnimator.driver
         this.scrollX = 0;
         this._scrollTarget = 0;
         this._panStartScrollX = 0;
-
-        // Container clip state
-        this._clipApplied = false;
-        this._clipDesired = false;
-        this._updatingClip = false;
 
         // Clutter 51 input controllers and signal handles
         this._scrollController = null;
@@ -271,6 +220,14 @@ class WorkspaceStripState {
 
         this._attachControllers();
         this._attachClipSignals();
+    }
+
+    get dropTarget() {
+        return this.dragFeedback.dropTarget;
+    }
+
+    getIndicatorLayer() {
+        return this.dragFeedback.getIndicatorLayer();
     }
 
     _attachControllers() {
@@ -339,7 +296,7 @@ class WorkspaceStripState {
                 if (!this.workspace)
                     return;
                 if (Main.overview.visible && isPaperStripLayout(lm)) {
-                    this._clipDesired = true;
+                    this.edgeEffects.setClipDesired(true);
                     this.applyOverviewClip(container.allocation);
                     if (!lm._layoutFrozen && lm._layout)
                         lm._lastBox = null;
@@ -360,14 +317,12 @@ class WorkspaceStripState {
         });
 
         this._hasClipId = container.connect('notify::has-clip', () => {
-            if (this._updatingClip || !this._clipDesired || !this.workspace)
-                return;
-            if (!container.has_clip &&
-                Main.overview.visible &&
-                isPaperStripLayout(lm)) {
-                this.applyOverviewClip(container.allocation);
-            }
+            this.edgeEffects.handleHasClipChanged();
         });
+    }
+
+    markUserScrolled() {
+        this._markUserScrolled();
     }
 
     _markUserScrolled() {
@@ -394,6 +349,10 @@ class WorkspaceStripState {
 
     canScroll() {
         return (this.maxScrollX - this.minScrollX) > 0.5;
+    }
+
+    getVisibleStripWidth() {
+        return this._getVisibleStripWidth();
     }
 
     _getVisibleStripWidth() {
@@ -748,907 +707,68 @@ class WorkspaceStripState {
         return workspaceRectFromStrip(this, rect);
     }
 
-    _animateNeighborAxis(container, win, st, axis, targetVal) {
-        const prop = getGapPropName(win, axis);
-        const targetKey = axis === 'x' ? 'targetX' : 'targetY';
-        const otherProp = getGapPropName(win, axis === 'x' ? 'y' : 'x');
-
-        if (st[targetKey] === targetVal &&
-            (NiriAnimator.driver.isAnimating(container, prop) || Math.abs(st[axis] - targetVal) <= 0.1)) {
-            if (st.targetX === 0 && st.targetY === 0 &&
-                !NiriAnimator.driver.isAnimating(container, prop) &&
-                !NiriAnimator.driver.isAnimating(container, otherProp)) {
-                this.windowOffsets.delete(win);
-            }
-            return;
-        }
-
-        st[targetKey] = targetVal;
-
-        NiriAnimator.driver.animateSpring(
-            container,
-            prop,
-            targetVal,
-            NIRI_PRESETS.windowMovement,
-            {
-                from: st[axis],
-                onUpdate: val => {
-                    if (!this.workspace)
-                        return;
-                    st[axis] = val;
-                    invalidateStripSlots(this.workspace);
-                },
-                onComplete: () => {
-                    this._activeGapProps.delete(prop);
-                    if (!this.workspace)
-                        return;
-                    st[axis] = targetVal;
-                    if (st.targetX === 0 && st.targetY === 0 &&
-                        !NiriAnimator.driver.isAnimating(container, otherProp)) {
-                        this.windowOffsets.delete(win);
-                    }
-                    invalidateStripSlots(this.workspace);
-                },
-                onStop: () => {
-                    this._activeGapProps.delete(prop);
-                },
-            }
-        );
-
-        // Add after animateSpring because retargeting invokes prevTrack.onStop() synchronously
-        if (NiriAnimator.driver.isAnimating(container, prop))
-            this._activeGapProps.add(prop);
-    }
-
-    _cancelNeighborSprings() {
-        const container = this.workspace?._container;
-        for (const prop of [...this._activeGapProps]) {
-            if (container)
-                NiriAnimator.driver.cancelProperty(container, prop);
-        }
-        this._activeGapProps.clear();
-    }
-
-    setNeighborShiftTargets(targetMap) {
-        const container = this.workspace?._container;
-        if (!container)
-            return;
-
-        const windows = new Set([...this.windowOffsets.keys(), ...targetMap.keys()]);
-
-        if (!shouldAnimate()) {
-            this._cancelNeighborSprings();
-            for (const win of windows) {
-                const next = targetMap.get(win) ?? { x: 0, y: 0 };
-                if (next.x === 0 && next.y === 0) {
-                    this.windowOffsets.delete(win);
-                } else {
-                    this.windowOffsets.set(win, {
-                        x: next.x,
-                        y: next.y,
-                        targetX: next.x,
-                        targetY: next.y,
-                    });
-                }
-            }
-            if (this.workspace)
-                invalidateStripSlots(this.workspace);
-            return;
-        }
-
-        for (const win of windows) {
-            const next = targetMap.get(win) ?? { x: 0, y: 0 };
-            let st = this.windowOffsets.get(win);
-            if (!st) {
-                if (next.x === 0 && next.y === 0)
-                    continue;
-                st = { x: 0, y: 0, targetX: 0, targetY: 0 };
-                this.windowOffsets.set(win, st);
-            }
-            this._animateNeighborAxis(container, win, st, 'x', next.x);
-            this._animateNeighborAxis(container, win, st, 'y', next.y);
-        }
-    }
-
     setDropTarget(target) {
-        if (sameDropTarget(this.dropTarget, target))
-            return;
-
-        this.dropTarget = target;
-        if (!target) {
-            this.hideDropIndicator();
-            this.setNeighborShiftTargets(new Map());
-            return;
-        }
-
-        this._applyNeighborShiftsForTarget(target);
-        this._updateIndicatorGeometry(false);
-    }
-
-    _applyNeighborShiftsForTarget(target) {
-        this.setNeighborShiftTargets(computeNeighborShifts(this.virtualColumns, target));
-    }
-
-    _ensureDropIndicator() {
-        if (this.dropIndicator)
-            return this.dropIndicator;
-
-        const ws = this.workspace;
-        if (!ws)
-            return null;
-
-        // Sibling overlay inside Workspace (BinLayout) because WorkspaceLayout ignores non-slot children in _container
-        if (!this._indicatorLayer) {
-            this._indicatorLayer = new Clutter.Actor({
-                name: 'paperwm-overview-drop-layer',
-                reactive: false,
-                x_expand: true,
-                y_expand: true,
-                clip_to_allocation: true,
-            });
-            this._indicatorLayerDestroyId = this._indicatorLayer.connect('destroy', () => {
-                this._indicatorLayer = null;
-                this._indicatorLayerDestroyId = 0;
-            });
-            ws.add_child(this._indicatorLayer);
-        }
-
-        this.dropIndicator = new St.Widget({
-            name: 'paperwm-overview-drop-indicator',
-            style_class: 'paperwm-overview-drop-indicator',
-            reactive: false,
-            visible: false,
-        });
-        this._indicatorDestroyId = this.dropIndicator.connect('destroy', () => {
-            this.dropIndicator = null;
-            this._indicatorDestroyId = 0;
-        });
-        this._indicatorLayer.add_child(this.dropIndicator);
-        return this.dropIndicator;
+        this.dragFeedback.setDropTarget(target);
     }
 
     _updateIndicatorGeometry(immediate = false) {
-        if (!this.dropTarget) {
-            this.hideDropIndicator();
-            return;
-        }
-        const indicator = this._ensureDropIndicator();
-        if (!indicator)
-            return;
-
-        const rect = this.stripToWorkspaceRect(this.dropTarget.indicatorRect);
-        const minX = this.area.x + 2;
-        const maxX = Math.max(minX, this.area.x + this.area.width - rect.width - 2);
-        const minY = this.area.y + 2;
-        const maxY = Math.max(minY, this.area.y + this.area.height - rect.height - 2);
-        rect.x = clamp(rect.x, minX, maxX);
-        rect.y = clamp(rect.y, minY, maxY);
-
-        indicator.set_style_class_name(
-            this.dropTarget.kind === 'stack'
-                ? 'paperwm-overview-drop-indicator paperwm-overview-drop-stack'
-                : 'paperwm-overview-drop-indicator paperwm-overview-drop-column'
-        );
-
-        if (this._indicatorLayer && this.workspace)
-            this.workspace.set_child_above_sibling(this._indicatorLayer, null);
-
-        if (!indicator.visible || immediate || !shouldAnimate()) {
-            indicator.remove_all_transitions();
-            indicator.set_position(rect.x, rect.y);
-            indicator.set_size(rect.width, rect.height);
-            indicator.opacity = 255;
-            indicator.show();
-        } else {
-            indicator.ease({
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
-                opacity: 255,
-                duration: 110,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
-        }
-    }
-
-    hideDropIndicator() {
-        if (!this.dropIndicator)
-            return;
-        this.dropIndicator.remove_all_transitions();
-        this.dropIndicator.hide();
+        this.dragFeedback.updateIndicatorGeometry(immediate);
     }
 
     updateEdgeAutoScroll(xWs, stageX, stageY) {
-        this._lastStageX = stageX;
-        this._lastStageY = stageY;
-
-        if (!this.canScroll() || this.area.width <= EDGE_TRIGGER_PX * 2) {
-            this.stopEdgeAutoScroll();
-            return;
-        }
-
-        const leftBound = this.area.x + EDGE_TRIGGER_PX;
-        const rightBound = this.area.x + this.area.width - EDGE_TRIGGER_PX;
-
-        let dir = 0;
-        let penetration = 0;
-
-        if (xWs < leftBound && this.scrollX > this.minScrollX) {
-            dir = -1;
-            penetration = clamp((leftBound - xWs) / EDGE_TRIGGER_PX, 0, 1);
-        } else if (xWs > rightBound && this.scrollX < this.maxScrollX) {
-            dir = 1;
-            penetration = clamp((xWs - rightBound) / EDGE_TRIGGER_PX, 0, 1);
-        }
-
-        if (dir === 0 || penetration <= 0) {
-            this.stopEdgeAutoScroll();
-            return;
-        }
-
-        if (this._edgeDir !== dir) {
-            this._edgeDir = dir;
-            this._edgeEnterUs = GLib.get_monotonic_time();
-        }
-        this._edgePenetration = penetration;
-
-        if (!this._edgeTimeline) {
-            this._edgeLastTickUs = GLib.get_monotonic_time();
-            this._edgeTimeline = new Clutter.Timeline({
-                actor: global.stage,
-                duration: 1000,
-                repeat_count: -1,
-            });
-            this._edgeFrameId = this._edgeTimeline.connect('new-frame', () => this._tickEdgeAutoScroll());
-            this._edgeTimeline.start();
-        }
-    }
-
-    _tickEdgeAutoScroll() {
-        if (!activeDrag || !Main.overview.visible || this._edgeDir === 0 || !this.workspace) {
-            this.stopEdgeAutoScroll();
-            return;
-        }
-
-        const nowUs = GLib.get_monotonic_time();
-        if (nowUs - this._edgeEnterUs < EDGE_DELAY_US) {
-            this._edgeLastTickUs = nowUs;
-            return;
-        }
-
-        const dt = Math.min(0.05, Math.max(0.001, (nowUs - this._edgeLastTickUs) / 1_000_000));
-        this._edgeLastTickUs = nowUs;
-
-        const speed = this._edgeDir * this._edgePenetration * EDGE_MAX_SPEED;
-        const nextScroll = clamp(this.scrollX + speed * dt, this.minScrollX, this.maxScrollX);
-
-        if (Math.abs(nextScroll - this.scrollX) < 0.05) {
-            this.stopEdgeAutoScroll();
-            return;
-        }
-
-        this.setScrollImmediate(nextScroll);
-
-        // Re-evaluate drop target even while pointer stays still at the card edge
-        const container = this.workspace?._container;
-        if (container) {
-            const [ok, xWs, yWs] = container.transform_stage_point(
-                this._lastStageX,
-                this._lastStageY
-            );
-            if (ok) {
-                const target = resolveDropTarget(this, xWs, yWs);
-                this.setDropTarget(target);
-            }
-        }
-    }
-
-    stopEdgeAutoScroll() {
-        if (this._edgeTimeline) {
-            if (this._edgeFrameId !== 0) {
-                try {
-                    this._edgeTimeline.disconnect(this._edgeFrameId);
-                } catch (e) {
-                    // Timeline may already be disposed
-                }
-                this._edgeFrameId = 0;
-            }
-            try {
-                this._edgeTimeline.stop();
-            } catch (e) {
-                // Timeline may already be disposed
-            }
-            this._edgeTimeline = null;
-        }
-        this._edgeDir = 0;
-        this._edgePenetration = 0;
-        this._edgeEnterUs = 0;
-        this._edgeLastTickUs = 0;
+        this.dragFeedback.updateEdgeAutoScroll(xWs, stageX, stageY);
     }
 
     clearDragFeedback(immediate = false) {
-        this.stopEdgeAutoScroll();
-        this.dropTarget = null;
-        this.hideDropIndicator();
-        if (immediate) {
-            this._cancelNeighborSprings();
-            this.windowOffsets.clear();
-            if (this.workspace)
-                invalidateStripSlots(this.workspace);
-        } else {
-            this.setNeighborShiftTargets(new Map());
-        }
+        this.dragFeedback.clearDragFeedback(immediate);
     }
 
     applyOverviewClip(box) {
-        const container = this.workspace?._container;
-        if (!container || !box)
-            return;
-        const w = Math.max(0, (box.x2 ?? 0) - (box.x1 ?? 0));
-        const h = Math.max(0, (box.y2 ?? 0) - (box.y1 ?? 0));
-        if (w <= 0 || h <= 0)
-            return;
-
-        const lm = container.layout_manager;
-        const [topOversize, bottomOversize] = lm?._sortedWindows?.[0]?.chromeHeights?.() ?? [0, 0];
-
-        this._clipDesired = true;
-        this._updatingClip = true;
-        try {
-            container.set_clip(0, -topOversize, w, h + topOversize + bottomOversize);
-            this._clipApplied = true;
-        } finally {
-            this._updatingClip = false;
-        }
+        this.edgeEffects.applyOverviewClip(box);
     }
 
     clearOverviewClip() {
-        this._clipDesired = false;
-        const container = this.workspace?._container;
-        if (this._clipApplied && container) {
-            this._updatingClip = true;
-            try {
-                container.remove_clip();
-            } catch (e) {
-                // Container may already be disposed
-            } finally {
-                this._clipApplied = false;
-                this._updatingClip = false;
-            }
-        }
+        this.edgeEffects.clearOverviewClip();
     }
 
     syncOverviewClip(fallbackBox = null) {
-        const container = this.workspace?._container;
-        const lm = container?.layout_manager;
-        if (!container || !lm)
-            return;
-
-        if (isPaperStripLayout(lm) && Main.overview.visible) {
-            const alloc = container.allocation;
-            const allocW = (alloc?.x2 ?? 0) - (alloc?.x1 ?? 0);
-            const allocH = (alloc?.y2 ?? 0) - (alloc?.y1 ?? 0);
-            const box = allocW > 0 && allocH > 0 ? alloc : fallbackBox;
-            if (box)
-                this.applyOverviewClip(box);
-        } else {
-            this.clearOverviewClip();
-        }
+        this.edgeEffects.syncOverviewClip(fallbackBox);
     }
 
     settleMotionNow() {
         this.stopZoom();
         this.setScrollImmediate(this._scrollTarget);
-        this._cancelNeighborSprings();
-        for (const [win, st] of this.windowOffsets) {
-            st.x = st.targetX;
-            st.y = st.targetY;
-            if (st.targetX === 0 && st.targetY === 0)
-                this.windowOffsets.delete(win);
-        }
-        if (this.workspace)
-            invalidateStripSlots(this.workspace);
-        if (this.dropTarget)
-            this._updateIndicatorGeometry(true);
-        else if (this.dropIndicator)
-            this.dropIndicator.remove_all_transitions();
+        this.dragFeedback.settleMotionNow();
         this.syncEdgeFades();
         this.syncMinimap();
     }
 
     clearEdgeFadeForPreview(preview) {
-        const rec = this._edgeFadeEffects.get(preview);
-        if (!rec)
-            return;
-        this._edgeFadeEffects.delete(preview);
-
-        if (rec.destroyId !== 0 && rec.target) {
-            try {
-                rec.target.disconnect(rec.destroyId);
-            } catch (e) {
-                // Target may already be disposed
-            }
-        }
-        if (rec.target && rec.effect) {
-            try {
-                if (rec.effect.get_actor?.() === rec.target)
-                    rec.target.remove_effect(rec.effect);
-            } catch (e) {
-                // Target or effect may already be disposed
-            }
-        }
+        this.edgeEffects.clearEdgeFadeForPreview(preview);
     }
 
     clearAllEdgeFades() {
-        for (const preview of [...this._edgeFadeEffects.keys()])
-            this.clearEdgeFadeForPreview(preview);
+        this.edgeEffects.clearAllEdgeFades();
     }
 
     syncEdgeFades(slots = null) {
-        const lm = this.workspace?._container?.layout_manager;
-        if (Settings.prefs?.overview_edge_fade === false ||
-            !Main.overview.visible ||
-            !isPaperStripLayout(lm) ||
-            this.virtualColumns.length === 0 ||
-            this.area.width <= 1) {
-            this.clearAllEdgeFades();
-            return;
-        }
-
-        const stateAdjValue = lm?._stateAdjustment?.value ?? 1.0;
-        const fadeStrength = clamp((stateAdjValue - 0.15) / 0.85, 0, 1);
-        if (fadeStrength <= 0.01) {
-            this.clearAllEdgeFades();
-            return;
-        }
-
-        const firstCol = this.virtualColumns[0];
-        const lastCol = this.virtualColumns[this.virtualColumns.length - 1];
-        let firstX = firstCol.x;
-        let lastRight = lastCol.x + lastCol.width;
-        for (const item of firstCol.windows) {
-            const ox = this.windowOffsets.get(item.metaWindow)?.x ?? 0;
-            firstX = Math.min(firstX, item.x + ox);
-        }
-        for (const item of lastCol.windows) {
-            const ox = this.windowOffsets.get(item.metaWindow)?.x ?? 0;
-            lastRight = Math.max(lastRight, item.x + ox + item.width);
-        }
-
-        const cardLeft = this.area.x;
-        const cardRight = this.area.x + this.area.width;
-        const stripScreenLeft = this.originX + (firstX - this.scrollX) * this.scale;
-        const stripScreenRight = this.originX + (lastRight - this.scrollX) * this.scale;
-        const hasLeftOverflow = stripScreenLeft < cardLeft - 1.5;
-        const hasRightOverflow = stripScreenRight > cardRight + 1.5;
-
-        if (!hasLeftOverflow && !hasRightOverflow) {
-            this.clearAllEdgeFades();
-            return;
-        }
-
-        const activeSlots = slots ?? lm._windowSlots;
-        if (!Array.isArray(activeSlots) || activeSlots.length === 0) {
-            this.clearAllEdgeFades();
-            return;
-        }
-
-        const slotByPreview = new Map();
-        for (const slot of activeSlots) {
-            const [sx, , sw, , preview] = slot;
-            if (preview)
-                slotByPreview.set(preview, { x: sx, w: sw });
-        }
-
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
-        const fadePx = clamp(this.area.width * 0.08, 40 * scaleFactor, 110 * scaleFactor);
-        const activePreviews = new Set();
-
-        for (const col of this.virtualColumns) {
-            for (const entry of col.windows) {
-                const preview = entry.preview;
-                if (!preview || activeDrag?.preview === preview)
-                    continue;
-                const slot = slotByPreview.get(preview);
-                if (!slot || slot.w <= 1)
-                    continue;
-
-                const slotLeft = slot.x;
-                const slotRight = slot.x + slot.w;
-                const intersectsCard = slotRight > cardLeft + 0.5 && slotLeft < cardRight - 0.5;
-                if (!intersectsCard)
-                    continue;
-
-                const inLeftFade = hasLeftOverflow && slotLeft < cardLeft + fadePx;
-                const inRightFade = hasRightOverflow && slotRight > cardRight - fadePx;
-                if (!inLeftFade && !inRightFade)
-                    continue;
-
-                const target = preview.window_container ?? preview;
-                if (!target)
-                    continue;
-
-                let rec = this._edgeFadeEffects.get(preview);
-                if (rec && rec.target !== target) {
-                    this.clearEdgeFadeForPreview(preview);
-                    rec = null;
-                }
-                if (!rec) {
-                    const effect = new NiriAnimator.NiriOverviewEdgeFadeEffect();
-                    target.add_effect(effect);
-                    const destroyId = target.connect('destroy', () => {
-                        const current = this._edgeFadeEffects.get(preview);
-                        if (current && current.target === target) {
-                            current.destroyId = 0;
-                            this._edgeFadeEffects.delete(preview);
-                        }
-                    });
-                    rec = { target, effect, destroyId };
-                    this._edgeFadeEffects.set(preview, rec);
-                }
-
-                rec.effect.setFade({
-                    leftStart: (cardLeft - slotLeft) / slot.w,
-                    leftEnd: (cardLeft + fadePx - slotLeft) / slot.w,
-                    rightStart: (cardRight - fadePx - slotLeft) / slot.w,
-                    rightEnd: (cardRight - slotLeft) / slot.w,
-                    leftActive: inLeftFade,
-                    rightActive: inRightFade,
-                    strength: fadeStrength,
-                });
-                activePreviews.add(preview);
-            }
-        }
-
-        for (const preview of [...this._edgeFadeEffects.keys()]) {
-            if (!activePreviews.has(preview))
-                this.clearEdgeFadeForPreview(preview);
-        }
+        this.edgeEffects.syncEdgeFades(slots);
     }
 
     _syncMinimapInteractivity() {
-        if (!this._minimapTrack)
-            return;
-        this._minimapTrack.reactive = Boolean(!activeDrag && this._minimapTrack.visible);
-    }
-
-    _applyMinimapPointerX(localX, animate = false) {
-        if (!this.canScroll())
-            return;
-        const { padX, innerW, thumbW } = this._minimapLayout;
-        const travelW = Math.max(1, innerW - thumbW);
-        const desiredThumbLeft = clamp(localX - this._minimapDragOffsetX, padX, padX + travelW);
-        const frac = clamp((desiredThumbLeft - padX) / travelW, 0, 1);
-        const targetScroll = this.minScrollX + frac * (this.maxScrollX - this.minScrollX);
-        if (animate)
-            this.animateScrollTo(targetScroll);
-        else
-            this.setScrollImmediate(targetScroll);
-    }
-
-    _ensureMinimap() {
-        if (this._minimapTrack)
-            return this._minimapTrack;
-
-        const ws = this.workspace;
-        if (!ws)
-            return null;
-
-        if (!this._minimapLayer) {
-            this._minimapLayer = new Clutter.Actor({
-                name: 'paperwm-overview-minimap-layer',
-                reactive: false,
-                x_expand: true,
-                y_expand: true,
-                clip_to_allocation: true,
-            });
-            this._minimapLayerDestroyId = this._minimapLayer.connect('destroy', () => {
-                this._minimapLayer = null;
-                this._minimapLayerDestroyId = 0;
-            });
-            ws.add_child(this._minimapLayer);
-        }
-
-        const track = new St.Widget({
-            name: 'paperwm-overview-minimap',
-            style_class: 'paperwm-overview-minimap',
-            reactive: true,
-            track_hover: true,
-            visible: false,
-        });
-        this._minimapTrackDestroyId = track.connect('destroy', () => {
-            this._minimapTrack = null;
-            this._minimapColumnsBox = null;
-            this._minimapViewport = null;
-            this._minimapPanGesture = null;
-            this._minimapTrackDestroyId = 0;
-            this._minimapTopologyKey = '';
-        });
-
-        this._minimapColumnsBox = new Clutter.Actor({
-            reactive: false,
-        });
-        track.add_child(this._minimapColumnsBox);
-
-        this._minimapViewport = new St.Widget({
-            style_class: 'paperwm-overview-minimap-viewport',
-            reactive: false,
-        });
-        track.add_child(this._minimapViewport);
-
-        if (Clutter.PanGesture) {
-            const gesture = new Clutter.PanGesture({
-                pan_axis: Clutter.PanAxis.X,
-                begin_threshold: 0,
-                required_button: Clutter.BUTTON_PRIMARY ?? 1,
-            });
-            gesture.connect('may-recognize', () => {
-                return Boolean(
-                    Main.overview.visible &&
-                    !activeDrag &&
-                    this.canScroll() &&
-                    this._minimapTrack?.visible &&
-                    isPaperStripLayout(this.workspace?._container?.layout_manager)
-                );
-            });
-            gesture.connect('recognize', () => {
-                this._markUserScrolled();
-                this._minimapDragging = true;
-                this._minimapTrack?.add_style_pseudo_class('active');
-                const coords = gesture.get_centroid();
-                const x = coords?.x ?? 0;
-                const { thumbLeft, thumbW } = this._minimapLayout;
-                if (x >= thumbLeft - 4 && x <= thumbLeft + thumbW + 4) {
-                    this.stopScroll();
-                    this._minimapDragOffsetX = clamp(x - thumbLeft, 0, thumbW);
-                } else {
-                    this._minimapDragOffsetX = thumbW / 2;
-                    this._applyMinimapPointerX(x, true);
-                }
-            });
-            gesture.connect('pan-update', () => {
-                if (!this._minimapDragging)
-                    return;
-                const coords = gesture.get_centroid();
-                if (coords)
-                    this._applyMinimapPointerX(coords.x, false);
-            });
-            const endPan = () => {
-                this._minimapDragging = false;
-                this._minimapTrack?.remove_style_pseudo_class('active');
-            };
-            gesture.connect('end', endPan);
-            gesture.connect('cancel', endPan);
-            track.add_action(gesture);
-            this._minimapPanGesture = gesture;
-        }
-
-        this._minimapLayer.add_child(track);
-        this._minimapTrack = track;
-        return track;
-    }
-
-    _cancelMinimapLater() {
-        if (this._minimapLaterId !== 0) {
-            try {
-                global.compositor.get_laters().remove(this._minimapLaterId);
-            } catch (e) {
-                // Later may already be removed
-            }
-            this._minimapLaterId = 0;
-        }
+        this.minimap.syncInteractivity();
     }
 
     scheduleMinimapSync() {
-        if (!this.workspace || this._minimapLaterId !== 0)
-            return;
-        this._minimapLaterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-            this._minimapLaterId = 0;
-            if (this.workspace)
-                this.syncMinimap();
-            return GLib.SOURCE_REMOVE;
-        });
+        this.minimap.scheduleSync();
     }
 
     hideMinimap() {
-        this._cancelMinimapLater();
-        this._minimapDragging = false;
-        if (this._minimapTrack) {
-            this._minimapTrack.remove_style_pseudo_class('active');
-            this._minimapTrack.reactive = false;
-            this._minimapTrack.hide();
-        }
+        this.minimap.hide();
     }
 
     syncMinimap() {
-        const lm = this.workspace?._container?.layout_manager;
-        if (Settings.prefs?.overview_show_minimap === false ||
-            !Main.overview.visible ||
-            !isPaperStripLayout(lm) ||
-            !this.canScroll() ||
-            this.virtualColumns.length === 0 ||
-            this.area.width <= 80) {
-            this.hideMinimap();
-            return;
-        }
-
-        const stateAdjValue = lm?._stateAdjustment?.value ?? 1.0;
-        const opacity = Math.round(clamp((stateAdjValue - 0.35) / 0.65, 0, 1) * 255);
-        if (opacity <= 0) {
-            this.hideMinimap();
-            return;
-        }
-
-        const track = this._ensureMinimap();
-        if (!track || !this._minimapColumnsBox || !this._minimapViewport)
-            return;
-
-        if (this._minimapLayer && this.workspace) {
-            if (this._indicatorLayer)
-                this.workspace.set_child_below_sibling(this._minimapLayer, this._indicatorLayer);
-            else
-                this.workspace.set_child_above_sibling(this._minimapLayer, null);
-        }
-
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
-        const trackH = Math.round(clamp(this.area.height * 0.085, 16 * scaleFactor, 24 * scaleFactor));
-        const maxTrackW = Math.max(40, this.area.width - 16 * scaleFactor);
-        const trackW = Math.round(clamp(
-            this.area.width * 0.42,
-            Math.min(maxTrackW, 140 * scaleFactor),
-            Math.min(maxTrackW, 420 * scaleFactor)
-        ));
-        const bottomMargin = Math.round(6 * scaleFactor);
-        const trackX = Math.round(this.area.x + (this.area.width - trackW) / 2);
-        const trackY = Math.round(this.area.y + this.area.height - trackH - bottomMargin);
-
-        const padX = Math.round(4 * scaleFactor);
-        const padY = Math.round(3 * scaleFactor);
-        const innerW = Math.max(8, trackW - 2 * padX);
-        const innerH = Math.max(6, trackH - 2 * padY);
-
-        if (this._minimapLayout.trackX !== trackX || this._minimapLayout.trackY !== trackY)
-            track.set_position(trackX, trackY);
-        if (this._minimapLayout.trackW !== trackW || this._minimapLayout.trackH !== trackH) {
-            track.set_size(trackW, trackH);
-            this._minimapColumnsBox.set_position(0, 0);
-            this._minimapColumnsBox.set_size(trackW, trackH);
-        }
-
-        const visW = this._getVisibleStripWidth();
-        const offsetX = this.workAreaOffsetX ?? 0;
-        const spanMin = Math.min(0, this.virtualColumns[0]?.x ?? 0, this.minScrollX + offsetX);
-        const spanMax = Math.max(this.totalStripWidth, this.maxScrollX + offsetX + visW);
-        const totalSpan = Math.max(1, spanMax - spanMin);
-
-        const space = Tiling.spaces?.spaceOf(this.metaWorkspace);
-        const selectedWin = space?.selectedWindow ?? null;
-        const stripTop = this.stripTopY ?? 0;
-        const workH = Math.max(1, this.workAreaHeight || 600);
-
-        const topoKey = `${innerW}:${innerH}:${Math.round(spanMin)}:${Math.round(totalSpan)}:` +
-            this.virtualColumns.map(c =>
-                `${c.spaceColIndex}:${Math.round(c.x)}:${Math.round(c.width)}:${c.windows.map(w =>
-                    `${w.metaWindow === selectedWin ? 1 : 0},${Math.round(w.y)},${Math.round(w.height)}`
-                ).join(';')}`
-            ).join('|');
-
-        if (topoKey !== this._minimapTopologyKey) {
-            this._minimapColumnsBox.destroy_all_children();
-            for (const col of this.virtualColumns) {
-                const colLeft = Math.round(padX + ((col.x - spanMin) / totalSpan) * innerW);
-                const colW = Math.max(3, Math.round((col.width / totalSpan) * innerW));
-                const colActor = new Clutter.Actor({
-                    reactive: false,
-                    x: colLeft,
-                    y: padY,
-                    width: colW,
-                    height: innerH,
-                });
-                // Metadata preserved for optional per-column app icons in future iterations
-                colActor._spaceColIndex = col.spaceColIndex;
-                colActor._metaWindows = col.windows.map(w => w.metaWindow);
-
-                for (const winEntry of col.windows) {
-                    const relY = clamp((winEntry.y - stripTop) / workH, 0, 1);
-                    const winTop = Math.round(relY * innerH);
-                    const winH = Math.max(2, Math.round((winEntry.height / workH) * innerH));
-                    const isSelected = winEntry.metaWindow === selectedWin;
-                    const winWidget = new St.Widget({
-                        style_class: isSelected
-                            ? 'paperwm-overview-minimap-window paperwm-overview-minimap-window-selected'
-                            : 'paperwm-overview-minimap-window',
-                        reactive: false,
-                        x: 0,
-                        y: Math.min(Math.max(0, innerH - 2), winTop),
-                        width: colW,
-                        height: Math.min(innerH - Math.min(Math.max(0, innerH - 2), winTop), winH),
-                    });
-                    colActor.add_child(winWidget);
-                }
-
-                this._minimapColumnsBox.add_child(colActor);
-            }
-            this._minimapTopologyKey = topoKey;
-        }
-
-        const thumbW = clamp((visW / totalSpan) * innerW, 12, innerW);
-        const scrollFrac = clamp(
-            (this.scrollX - this.minScrollX) / Math.max(0.001, this.maxScrollX - this.minScrollX),
-            0,
-            1
-        );
-        const thumbLeft = padX + scrollFrac * Math.max(0, innerW - thumbW);
-
-        this._minimapViewport.set_position(Math.round(thumbLeft), Math.max(1, padY - 1));
-        this._minimapViewport.set_size(Math.max(8, Math.round(thumbW)), innerH + 2);
-
-        this._minimapLayout = {
-            trackX,
-            trackY,
-            trackW,
-            trackH,
-            padX,
-            padY,
-            innerW,
-            innerH,
-            thumbLeft,
-            thumbW,
-        };
-
-        track.opacity = opacity;
-        track.show();
-        this._syncMinimapInteractivity();
-    }
-
-    _destroyMinimap() {
-        this._cancelMinimapLater();
-        this._minimapDragging = false;
-        this._minimapTopologyKey = '';
-        if (this._minimapTrack) {
-            if (this._minimapPanGesture) {
-                try {
-                    if (this._minimapPanGesture.get_actor?.() === this._minimapTrack)
-                        this._minimapTrack.remove_action(this._minimapPanGesture);
-                } catch (e) {
-                    // Track or gesture may already be disposed
-                }
-                this._minimapPanGesture = null;
-            }
-            if (this._minimapTrackDestroyId !== 0) {
-                try {
-                    this._minimapTrack.disconnect(this._minimapTrackDestroyId);
-                } catch (e) {
-                    // Track may already be disposed
-                }
-                this._minimapTrackDestroyId = 0;
-            }
-            try {
-                this._minimapTrack.destroy();
-            } catch (e) {
-                // Track may already be disposed
-            }
-            this._minimapTrack = null;
-            this._minimapColumnsBox = null;
-            this._minimapViewport = null;
-        }
-        if (this._minimapLayer) {
-            if (this._minimapLayerDestroyId !== 0) {
-                try {
-                    this._minimapLayer.disconnect(this._minimapLayerDestroyId);
-                } catch (e) {
-                    // Layer may already be disposed
-                }
-                this._minimapLayerDestroyId = 0;
-            }
-            try {
-                this._minimapLayer.destroy();
-            } catch (e) {
-                // Layer may already be disposed
-            }
-            this._minimapLayer = null;
-        }
+        this.minimap.sync();
     }
 
     _findCenterColumnWindow(space) {
@@ -1677,47 +797,11 @@ class WorkspaceStripState {
     }
 
     destroy(retriggerNativeLayout = false) {
-        this.stopEdgeAutoScroll();
         this.stopScroll();
         this.stopZoom();
-        this._cancelNeighborSprings();
-        this.clearAllEdgeFades();
-        this.clearOverviewClip();
-        this._destroyMinimap();
-
-        if (this.dropIndicator) {
-            if (this._indicatorDestroyId !== 0) {
-                try {
-                    this.dropIndicator.disconnect(this._indicatorDestroyId);
-                } catch (e) {
-                    // Indicator may already be disposed
-                }
-                this._indicatorDestroyId = 0;
-            }
-            try {
-                this.dropIndicator.remove_all_transitions();
-                this.dropIndicator.destroy();
-            } catch (e) {
-                // Indicator may already be disposed
-            }
-            this.dropIndicator = null;
-        }
-        if (this._indicatorLayer) {
-            if (this._indicatorLayerDestroyId !== 0) {
-                try {
-                    this._indicatorLayer.disconnect(this._indicatorLayerDestroyId);
-                } catch (e) {
-                    // Layer may already be disposed
-                }
-                this._indicatorLayerDestroyId = 0;
-            }
-            try {
-                this._indicatorLayer.destroy();
-            } catch (e) {
-                // Layer may already be disposed
-            }
-            this._indicatorLayer = null;
-        }
+        this.dragFeedback.destroy();
+        this.edgeEffects.destroy();
+        this.minimap.destroy();
 
         const container = this.workspace?._container;
         const lm = container?.layout_manager;
@@ -1799,11 +883,9 @@ class WorkspaceStripState {
 
         this._scrollController = null;
         this._panGesture = null;
-        this._activeGapProps.clear();
         this.windowOffsets.clear();
         this.virtualColumns = [];
         this.floatingEntries = [];
-        this.dropTarget = null;
         this.clearFollowWindow();
         this._userScrolled = false;
         this.workspace = null;

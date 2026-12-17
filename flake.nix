@@ -31,8 +31,8 @@
           modules = [
             ./vm.nix
             { nixpkgs.overlays = [
-                # Introduce PaperWM into our extensions
-                (s: super: { paperwm = self.packages.${system}.default; })
+                # Introduce PapelWM into our extensions
+                (s: super: { papelwm = self.packages.${system}.default; })
 
                 # Pull GNOME-specific packages from GNOME staging
                 (s: super: {

@@ -25,18 +25,18 @@ If applicable, add screenshots to help explain your problem.
 
 **System information:**
 Please provide system information:
-- if you installed PaperWM via [extensions.gnome.org](https://extensions.gnome.org) please open PaperWM settings and select the `About` tab (last tab) and click the `Copy to Clipboard` button and paste the information below, or;
+- if you installed PapelWM via [extensions.gnome.org](https://extensions.gnome.org) please open PapelWM settings and select the `About` tab (last tab) and click the `Copy to Clipboard` button and paste the information below, or;
 
-- if you installed via source code, please execute `./gather-system-info.sh` in you PaperWM clone and paste the information below
+- if you installed via source code, please execute `./gather-system-info.sh` in your PapelWM clone and paste the information below
 
 ```
 Example:
-Distribution: Fedora Linux 40 (Workstation Edition)
-GNOME Shell: 46.0
+Distribution: Fedora Linux 44 (Workstation Edition)
+GNOME Shell: 51.0
 Display server: Wayland
-PaperWM version: 46.4.1
+PapelWM version: 51.0.0
 Enabled extensions:
-- paperwm@paperwm.github.com
+- papelwm@reystefan.github.com
 - switcher@landau.fi
 - dash-to-panel@jderose9.github.com
 - appindicatorsupport@rgcjonas.gmail.com

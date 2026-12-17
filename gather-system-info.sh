@@ -18,7 +18,7 @@ main() {
     show_distribution
     show_gnome_version
     show_display_server
-    show_paperwm_version
+    show_papelwm_version
     show_gnome_extensions
 }
 
@@ -42,10 +42,10 @@ show_display_server() {
     fi
 }
 
-show_paperwm_version() {
-    echo -n "PaperWM branch/tag: "
+show_papelwm_version() {
+    echo -n "PapelWM branch/tag: "
     git symbolic-ref --short -q HEAD || git name-rev --tags --name-only --no-undefined "$(git rev-parse HEAD)"
-    echo -n "PaperWM commit: "
+    echo -n "PapelWM commit: "
     git rev-parse HEAD
 
 }

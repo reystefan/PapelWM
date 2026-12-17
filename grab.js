@@ -8,6 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { Settings, Utils, Tiling, Navigator, Scratch, Gestures } from './imports.js';
 import { DispatcherMode, Easer } from './utils.js';
+import * as WindowState from './core/windowState.js';
 
 export let grabbed = false;
 
@@ -70,7 +71,7 @@ function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
                 Utils.timeout_remove(fallbackTimeoutId);
                 fallbackTimeoutId = 0;
             }
-            delete metaWindow._paperwmEndingGrab;
+            WindowState.setEndingGrab(metaWindow, false);
             pendingGrabCleanups.delete(entry);
         },
     };
@@ -90,8 +91,8 @@ function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
         redrawLaterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
             redrawLaterId = 0;
             pendingGrabCleanups.delete(entry);
-            delete metaWindow._paperwmEndingGrab;
-            if (cancelled || metaWindow._paperwmUnmanaging || metaWindow.get_compositor_private() === null)
+            WindowState.setEndingGrab(metaWindow, false);
+            if (cancelled || WindowState.isUnmanaging(metaWindow) || metaWindow.get_compositor_private() === null)
                 return;
             const curSpace = Tiling.spaces?.spaceOfWindow(metaWindow);
             if (curSpace && curSpace.indexOf(metaWindow) !== -1) {
@@ -101,7 +102,7 @@ function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
                 if (typeof tw === 'number' && tw > 0 &&
                     typeof th === 'number' && th > 0 &&
                     !metaWindow.fullscreen && !Tiling.isMaximized(metaWindow) &&
-                    !metaWindow._paperwmStabilizing && !metaWindow._paperwmResizing &&
+                    !WindowState.isStabilizing(metaWindow) && !WindowState.isResizing(metaWindow) &&
                     (f.width !== tw || f.height !== th)) {
                     metaWindow.move_resize_frame(true, f.x, f.y, tw, th);
                 }
@@ -578,7 +579,7 @@ export class MoveGrab {
             )
         );
         if (needsMutterGrabCancel && isTiledDrop) {
-            metaWindow._paperwmEndingGrab = true;
+            WindowState.setEndingGrab(metaWindow, true);
         }
 
         this.zoneActors.forEach(actor => actor.destroy());

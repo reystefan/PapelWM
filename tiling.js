@@ -15,6 +15,7 @@ import { Easer, DispatcherMode } from './utils.js';
 import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
 import { ClickOverlay } from './stackoverlay.js';
 import { WorkspaceSettings } from './workspace.js';
+import * as WindowState from './core/windowState.js';
 
 function getMonitorScaleFactor(monitor) {
     return Main.layoutManager.monitors[monitor?.index]?.geometry_scale || 1.0;
@@ -422,7 +423,7 @@ export class Space extends Array {
         this.signals.connect(Main.overview, 'showing', this.startAnimate.bind(this));
         this.signals.connect(Main.overview, 'hidden', () => {
             if (!spaces.isActiveSpace(this)) {
-                delete this._overviewFocusOverride;
+                WindowState.clearOverviewFocusOverride(this);
                 return;
             }
 
@@ -435,13 +436,11 @@ export class Space extends Array {
                 space?.activateWithFocus(space?.selectedWindow, false, false);
             }
 
-            const focusOverride = space?._overviewFocusOverride ?? null;
-            delete this._overviewFocusOverride;
-            if (space)
-                delete space._overviewFocusOverride;
+            const focusOverride = WindowState.consumeOverviewFocusOverride(space);
+            WindowState.clearOverviewFocusOverride(this);
 
             Utils.later_add(Meta.LaterType.IDLE, () => {
-                if (focusOverride && !focusOverride._paperwmUnmanaging &&
+                if (focusOverride && !WindowState.isUnmanaging(focusOverride) &&
                     space && space.indexOf(focusOverride) >= 0 &&
                     spaces.isActiveSpace(space)) {
                     space.selectedWindow = focusOverride;
@@ -628,7 +627,7 @@ export class Space extends Array {
                 mw._targetWidth = targetWidth;
                 mw._targetHeight = targetHeight;
 
-                if (!mw._paperwmStabilizing && !mw._paperwmResizing && !mw._paperwmEndingGrab &&
+                if (!WindowState.isTransitioning(mw) &&
                     !targetReached && hasNewTarget) {
                     // Explanation for `hasNewTarget` check in commit message
                     mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
@@ -763,7 +762,7 @@ export class Space extends Array {
             const selectedInColumn = i === selectedIndex ? this.selectedWindow : null;
 
             const effectiveWidthOf = w => {
-                if (w._paperwmResizing && w._targetWidth > 0)
+                if (WindowState.isResizing(w) && w._targetWidth > 0)
                     return w._targetWidth;
                 return w?._fullscreen_frame?.tiledWidth ?? w.get_frame_rect().width;
             };
@@ -941,7 +940,7 @@ export class Space extends Array {
             Utils.actor_reparent(metaWindow.clone, this.cloneContainer);
 
         this.selectedWindow = metaWindow;
-        this._overviewFocusOverride = metaWindow;
+        WindowState.setOverviewFocusOverride(this, metaWindow);
 
         const hasCustom = Object.keys(customAllocators).length > 0;
         this.layout(false, hasCustom ? { customAllocators } : undefined);
@@ -1110,7 +1109,7 @@ export class Space extends Array {
          * always positioned correctly (synced with clone position).
          */
         this.signals.connect(metaWindow, 'position-changed', w => {
-            if (inGrab || w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab)
+            if (inGrab || WindowState.isTransitioning(w))
                 return;
 
             let f = w.get_frame_rect();
@@ -1167,7 +1166,7 @@ export class Space extends Array {
         if (index === -1)
             return this.removeFloating(metaWindow);
 
-        if (metaWindow._paperwmUnmanaging)
+        if (WindowState.isUnmanaging(metaWindow))
             NiriTransitions.prepareWindowClose(metaWindow, this);
 
         this.signals.disconnect(metaWindow);
@@ -1569,7 +1568,7 @@ export class Space extends Array {
             if (!actor)
                 return;
 
-            if (w._paperwmUnmanaging || w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab)
+            if (WindowState.isBusy(w))
                 return;
 
             if (!w.clone || w.fullscreen || isMaximized(w))
@@ -1615,7 +1614,7 @@ export class Space extends Array {
 
             // Guard against races with window teardown: an unmanaging window
             // can crash mutter in meta_window_update_monitor().
-            if (w._paperwmUnmanaging || w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab)
+            if (WindowState.isBusy(w))
                 return;
 
             let placeable = this.isPlaceable(w);
@@ -1644,7 +1643,7 @@ export class Space extends Array {
         });
 
         this.visible.forEach(w => {
-            if (w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab || Easer.isEasing(w.clone))
+            if (WindowState.isTransitioning(w) || Easer.isEasing(w.clone))
                 return;
             this.applyClipToClone(w);
             showWindow(w);
@@ -2466,7 +2465,7 @@ border-radius: ${borderWidth}px;
     }
 
     destroy() {
-        delete this._overviewFocusOverride;
+        WindowState.clearOverviewFocusOverride(this);
         this.getWindows().forEach(w => {
             removePaperWMFlags(w);
         });
@@ -2555,7 +2554,7 @@ export const Spaces = class Spaces extends Map {
 
         this.signals.connect(Main.overview, 'showing', () => {
             for (const metaWindow of [...this._pendingCreatedWindows.keys()]) {
-                if (!metaWindow._paperwmStabilizing)
+                if (!WindowState.isStabilizing(metaWindow))
                     this.handleOverviewPendingWindow(metaWindow);
             }
         });
@@ -2568,7 +2567,7 @@ export const Spaces = class Spaces extends Map {
                         laters.remove(rec.laterId);
                         rec.laterId = 0;
                     }
-                    delete metaWindow._paperwmOverviewPending;
+                    WindowState.setOverviewPending(metaWindow, false);
                 }
             }
         });
@@ -3678,7 +3677,7 @@ export const Spaces = class Spaces extends Map {
         if (!rec)
             return;
         this._pendingCreatedWindows.delete(metaWindow);
-        delete metaWindow._paperwmOverviewPending;
+        WindowState.setOverviewPending(metaWindow, false);
 
         if (rec.laterId) {
             try {
@@ -3708,14 +3707,14 @@ export const Spaces = class Spaces extends Map {
 
     handleOverviewPendingWindow(metaWindow) {
         if (!Main.overview.visible || Main.overview.closing ||
-            !metaWindow || metaWindow._paperwmStabilizing || metaWindow._paperwmUnmanaging)
+            !metaWindow || WindowState.isStabilizing(metaWindow) || WindowState.isUnmanaging(metaWindow))
             return;
 
         const rec = this._pendingCreatedWindows.get(metaWindow);
         if (!rec || rec.inserted)
             return;
 
-        metaWindow._paperwmOverviewPending = true;
+        WindowState.setOverviewPending(metaWindow, true);
         const actor = metaWindow.get_compositor_private();
         const frame = metaWindow.get_frame_rect();
         if (actor && !actor.is_destroyed?.() &&
@@ -3730,7 +3729,7 @@ export const Spaces = class Spaces extends Map {
 
         const rec = this._pendingCreatedWindows.get(metaWindow);
         if (!rec || rec.inserted || rec.laterId ||
-            metaWindow._paperwmStabilizing || metaWindow._paperwmUnmanaging)
+            WindowState.isStabilizing(metaWindow) || WindowState.isUnmanaging(metaWindow))
             return;
 
         rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
@@ -3744,7 +3743,7 @@ export const Spaces = class Spaces extends Map {
         const rec = this._pendingCreatedWindows.get(metaWindow);
         if (!rec || rec.inserted)
             return;
-        if (metaWindow._paperwmStabilizing || metaWindow._paperwmUnmanaging)
+        if (WindowState.isStabilizing(metaWindow) || WindowState.isUnmanaging(metaWindow))
             return;
         if (fromOverviewMap && (!Main.overview.visible || Main.overview.closing))
             return;
@@ -3765,7 +3764,7 @@ export const Spaces = class Spaces extends Map {
                 }
                 rec.laterId = 0;
             }
-            delete metaWindow._paperwmOverviewPending;
+            WindowState.setOverviewPending(metaWindow, false);
         } else {
             this.cancelPendingCreation(metaWindow);
         }
@@ -3787,12 +3786,12 @@ export const Spaces = class Spaces extends Map {
 
         console.debug('window-created', metaWindow?.title);
         let actor = metaWindow.get_compositor_private();
-        if (metaWindow._paperwmStabilizing) {
+        if (WindowState.isStabilizing(metaWindow)) {
             if (metaWindow.clone)
                 metaWindow.clone.opacity = 0;
             animateWindow(metaWindow);
         } else if (Main.overview.visible && !Main.overview.closing) {
-            metaWindow._paperwmOverviewPending = true;
+            WindowState.setOverviewPending(metaWindow, true);
         } else {
             animateWindow(metaWindow);
         }
@@ -3818,7 +3817,7 @@ export const Spaces = class Spaces extends Map {
         rec.firstFrameId = actor.connect('first-frame', () => {
             if (rec.inserted) {
                 this.cancelPendingCreation(metaWindow);
-                if (!metaWindow._paperwmUnmanaging && metaWindow.get_compositor_private()) {
+                if (!WindowState.isUnmanaging(metaWindow) && metaWindow.get_compositor_private()) {
                     allocateClone(metaWindow);
                     const sp = spaces?.spaceOfWindow(metaWindow);
                     if (sp && Main.overview.visible)
@@ -3826,14 +3825,14 @@ export const Spaces = class Spaces extends Map {
                 }
                 return;
             }
-            if (metaWindow._paperwmStabilizing)
+            if (WindowState.isStabilizing(metaWindow))
                 return;
             this._completePendingCreation(metaWindow);
         });
         rec.unmanagingId = metaWindow.connect('unmanaging', () => this.cancelPendingCreation(metaWindow));
         rec.destroyId = actor.connect('destroy', () => this.cancelPendingCreation(metaWindow));
 
-        if (Main.overview.visible && !Main.overview.closing && !metaWindow._paperwmStabilizing)
+        if (Main.overview.visible && !Main.overview.closing && !WindowState.isStabilizing(metaWindow))
             this.handleOverviewPendingWindow(metaWindow);
     }
 };
@@ -4024,9 +4023,7 @@ export function registerWindow(metaWindow) {
      * Check when moving window that it's targetHeight is correct.
      */
     signals.connect(actor, 'stage-views-changed', _actor => {
-        if (inGrab || metaWindow._paperwmUnmanaging ||
-            metaWindow._paperwmStabilizing || metaWindow._paperwmResizing ||
-            metaWindow._paperwmEndingGrab ||
+        if (inGrab || WindowState.isBusy(metaWindow) ||
             metaWindow.fullscreen || isMaximized(metaWindow)) {
             return;
         }
@@ -4066,7 +4063,7 @@ export function registerWindow(metaWindow) {
                     // The window may be unmanaging by the time this timeout
                     // fires (e.g. closed during a workspace switch); calling
                     // into mutter on it can segfault.
-                    if (metaWindow._paperwmUnmanaging || metaWindow.get_compositor_private() === null) {
+                    if (WindowState.isUnmanaging(metaWindow) || metaWindow.get_compositor_private() === null) {
                         done(timeout);
                         return false; // stop the timeout
                     }
@@ -4075,9 +4072,7 @@ export function registerWindow(metaWindow) {
                     if (metaWindow._targetHeight !== f.height) {
                         if (typeof metaWindow._targetHeight === 'number' &&
                             metaWindow._targetHeight > 0 &&
-                            !metaWindow._paperwmStabilizing &&
-                            !metaWindow._paperwmResizing &&
-                            !metaWindow._paperwmEndingGrab &&
+                            !WindowState.isTransitioning(metaWindow) &&
                             !metaWindow.fullscreen &&
                             !isMaximized(metaWindow)) {
                             metaWindow.move_resize_frame(
@@ -4102,14 +4097,14 @@ export function registerWindow(metaWindow) {
     // so async callbacks can skip it instead of crashing in mutter
     // (meta_window_update_monitor() dereferences torn-down state).
     signals.connect(metaWindow, 'unmanaging', mw => {
-        mw._paperwmUnmanaging = true;
+        WindowState.markUnmanaging(mw);
     });
     signals.connect(actor, 'destroy', destroyHandler);
     return true;
 }
 
 export function allocateClone(metaWindow) {
-    if (!metaWindow?.clone || metaWindow._paperwmResizing) {
+    if (!metaWindow?.clone || WindowState.isResizing(metaWindow)) {
         return;
     }
 
@@ -4172,11 +4167,7 @@ export function removePaperWMFlags(w) {
     delete w._fullscreen_lock;
     delete w._fullscreen_above;
     delete w._last_layout_frame;
-    delete w._paperwmStabilizing;
-    delete w._paperwmResizing;
-    delete w._paperwmEndingGrab;
-    delete w._paperwmOnStabilized;
-    delete w._paperwmOverviewPending;
+    WindowState.clearTransientFlags(w);
 }
 
 export function addPositionHandler(metaWindow) {
@@ -4217,12 +4208,12 @@ export function resizeHandler(metaWindow) {
     if (inGrab && inGrab.window === metaWindow)
         return;
 
-    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing || metaWindow._paperwmEndingGrab)
+    if (WindowState.isTransitioning(metaWindow))
         return;
 
     // Reached asynchronously (Meta.LaterType.RESIZE); the window may have
     // started unmanaging in the meantime.
-    if (metaWindow._paperwmUnmanaging || metaWindow.get_compositor_private() === null) {
+    if (WindowState.isUnmanaging(metaWindow) || metaWindow.get_compositor_private() === null) {
         return;
     }
 
@@ -4510,7 +4501,7 @@ export function add_handler(ws, metaWindow) {
     if (inGrab && inGrab.window === metaWindow)
         return;
 
-    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing || metaWindow._paperwmOverviewPending)
+    if (WindowState.isStabilizing(metaWindow) || WindowState.isResizing(metaWindow) || WindowState.isOverviewPending(metaWindow))
         return;
 
     let actor = metaWindow.get_compositor_private();
@@ -4629,7 +4620,7 @@ export function insertWindow(metaWindow, options = {}) {
             animateWindow(metaWindow);
             callbackOnActorShow(actor, () => {
                 fullscreenStartTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
-                    if (Main.overview.visible || metaWindow._paperwmUnmanaging ||
+                    if (Main.overview.visible || WindowState.isUnmanaging(metaWindow) ||
                         !metaWindow.get_compositor_private()) {
                         fullscreenStartTimeout = null;
                         return false;
@@ -4764,16 +4755,16 @@ Opening "${metaWindow?.title}" on current space.`);
         clone.y = clone.targetY;
         space.layout(!Main.overview.visible);
 
-        if (metaWindow._paperwmStabilizing) {
+        if (WindowState.isStabilizing(metaWindow)) {
             connectSizeChanged(true);
-            metaWindow._paperwmOnStabilized = () => {
+            WindowState.setOnStabilized(metaWindow, () => {
                 delete metaWindow.preferredWidth;
                 focus_handler(metaWindow);
                 Main.activateWindow(metaWindow);
                 ensureViewport(space.selectedWindow, space);
                 space.setSpaceTopbarElementsVisible(true);
                 slurpCheck(true);
-            };
+            });
             return;
         }
 
@@ -4781,7 +4772,7 @@ Opening "${metaWindow?.title}" on current space.`);
             focus_handler(metaWindow);
             connectSizeChanged(true);
             delete metaWindow.preferredWidth;
-            space._overviewFocusOverride = metaWindow;
+            WindowState.setOverviewFocusOverride(space, metaWindow);
             space.setSpaceTopbarElementsVisible(true);
             slurpCheck(false);
             ensureViewport(metaWindow, space, { force: true, animate: false });
@@ -4887,7 +4878,7 @@ export function ensuredX(meta_window, space) {
     let monitor = space.monitor;
     let frame = meta_window.get_frame_rect();
     let clone = meta_window.clone;
-    const width = (meta_window._paperwmResizing && meta_window._targetWidth > 0)
+    const width = (WindowState.isResizing(meta_window) && meta_window._targetWidth > 0)
         ? meta_window._targetWidth
         : frame.width;
 
@@ -5359,13 +5350,13 @@ export function showHandler(actor) {
     if (!metaWindow)
         return;
 
-    if (metaWindow._paperwmStabilizing) {
+    if (WindowState.isStabilizing(metaWindow)) {
         actor.opacity = 0;
         if (metaWindow.clone)
             metaWindow.clone.opacity = 0;
         return;
     }
-    if (metaWindow._paperwmResizing) {
+    if (WindowState.isResizing(metaWindow)) {
         actor.hide();
         return;
     }
@@ -5404,7 +5395,7 @@ export function animateWindow(metaWindow) {
     let actor = metaWindow.get_compositor_private();
     if (!actor)
         return false;
-    if (metaWindow._paperwmStabilizing) {
+    if (WindowState.isStabilizing(metaWindow)) {
         actor.opacity = 0;
         if (metaWindow.clone)
             metaWindow.clone.opacity = 0;
@@ -5742,7 +5733,7 @@ export function centerWindow(metaWindow, horizontal = true, vertical = false, pr
     const space = spaces.spaceOfWindow(metaWindow);
     const monitor = space.monitor;
     const workArea = space.workArea();
-    const width = (metaWindow._paperwmResizing && metaWindow._targetWidth > 0)
+    const width = (WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0)
         ? metaWindow._targetWidth
         : frame.width;
 

@@ -6,6 +6,7 @@ import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
 import { OverviewDnd, Settings, Tiling } from './imports.js';
+import * as WindowState from './core/windowState.js';
 
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported.  Hence, we recreate this class
@@ -354,10 +355,10 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                 for (let i = 0; i < activeWins.length; i++) {
                     const { metaWindow, preview } = activeWins[i];
                     const frame = metaWindow.get_frame_rect();
-                    const entryW = metaWindow._paperwmResizing && metaWindow._targetWidth > 0
+                    const entryW = WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
                         ? metaWindow._targetWidth
                         : (metaWindow?._fullscreen_frame?.tiledWidth ?? frame.width);
-                    const entryH = metaWindow._paperwmResizing && metaWindow._targetHeight > 0
+                    const entryH = WindowState.isResizing(metaWindow) && metaWindow._targetHeight > 0
                         ? metaWindow._targetHeight
                         : frame.height;
                     winEntries.push({
@@ -383,7 +384,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             } else {
                 const rawMaxW = Math.max(
                     ...activeWins.map(({ metaWindow }) => (
-                        metaWindow._paperwmResizing && metaWindow._targetWidth > 0
+                        WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
                             ? metaWindow._targetWidth
                             : (metaWindow?._fullscreen_frame?.tiledWidth ??
                                metaWindow.get_frame_rect().width)

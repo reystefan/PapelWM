@@ -12,6 +12,7 @@ import {
     animationsAllowed,
 } from './niriAnimator.js';
 import { syncCloneCsdOffset, clampTargetRect } from './windowStabilizer.js';
+import * as WindowState from './core/windowState.js';
 
 const MIN_ANIMATED_RESIZE_PX = 10;
 const RESIZE_BUFFER_WAIT_MS = 48;
@@ -386,7 +387,7 @@ function finishResizeState(metaWindow, showRealWindow = true, { fromDisable = fa
         return;
 
     activeResizes.delete(metaWindow);
-    delete metaWindow._paperwmResizing;
+    WindowState.setResizing(metaWindow, false);
 
     if (state.waitTimerId) {
         GLib.Source.remove(state.waitTimerId);
@@ -407,14 +408,14 @@ function finishResizeState(metaWindow, showRealWindow = true, { fromDisable = fa
     }
 
     const clone = metaWindow.clone;
-    if (!skipCloneRestore && !state.cloneDestroyed && !metaWindow._paperwmUnmanaging &&
+    if (!skipCloneRestore && !state.cloneDestroyed && !WindowState.isUnmanaging(metaWindow) &&
         clone && clone.cloneActor) {
         clone.cloneActor.opacity = 255;
         syncCloneCsdOffset(metaWindow);
         Tiling.allocateClone(metaWindow);
     }
 
-    if (showRealWindow && !metaWindow._paperwmUnmanaging && state.actor && !state.actor.is_destroyed()) {
+    if (showRealWindow && !WindowState.isUnmanaging(metaWindow) && state.actor && !state.actor.is_destroyed()) {
         if (fromDisable) {
             Tiling.showWindow(metaWindow);
             return;
@@ -535,7 +536,7 @@ export function animateManualResize(metaWindow, space, targetW, targetH, options
             return false;
         }
 
-        metaWindow._paperwmResizing = true;
+        WindowState.setResizing(metaWindow, true);
 
         const overlay = new Clutter.Actor({
             x: 0,

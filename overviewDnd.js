@@ -9,6 +9,7 @@ import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js'
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
 import { NiriAnimator, OverviewLayout, Patches, Scratch, Settings, Tiling, Utils } from './imports.js';
+import * as WindowState from './core/windowState.js';
 
 const { NIRI_PRESETS } = NiriAnimator;
 
@@ -2102,7 +2103,7 @@ function collectOverviewContainers() {
  * @param {Meta.Window} metaWindow
  */
 export function syncWindowAddedToOverview(space, metaWindow) {
-    if (!Main.overview.visible || Main.overview.closing || !metaWindow || metaWindow._paperwmUnmanaging)
+    if (!Main.overview.visible || Main.overview.closing || !metaWindow || WindowState.isUnmanaging(metaWindow))
         return;
 
     const metaWorkspace = space?.workspace ?? metaWindow.get_workspace();
@@ -2438,7 +2439,7 @@ export function enable(_extension) {
         const metaWindow = clone?.metaWindow;
         const space = metaWindow ? Tiling.spaces?.spaceOfWindow(metaWindow) : null;
         if (space && !Scratch.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
-            delete space._overviewFocusOverride;
+            WindowState.clearOverviewFocusOverride(space);
             const state = workspaceStates.get(this);
             state?.stopZoom();
             if (state && state.zoomFactor >= 0.999) {
@@ -2501,12 +2502,12 @@ export function enable(_extension) {
                                 space.selectedWindow = best;
                         }
                         if (space.selectedWindow)
-                            space._overviewFocusOverride = space.selectedWindow;
+                            WindowState.setOverviewFocusOverride(space, space.selectedWindow);
                     } else {
                         const best = state._findCenterColumnWindow(space);
                         if (best) {
                             space.selectedWindow = best;
-                            space._overviewFocusOverride = best;
+                            WindowState.setOverviewFocusOverride(space, best);
                             Tiling.ensureViewport(best, space, { force: true, animate: false });
                         }
                     }

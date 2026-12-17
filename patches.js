@@ -17,6 +17,7 @@ import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js'
 import * as Screenshot from 'resource:///org/gnome/shell/ui/screenshot.js';
 
 import { Utils, Tiling, Scratch, Settings, OverviewLayout, WindowStabilizer, NiriTransitions } from './imports.js';
+import * as WindowState from './core/windowState.js';
 
 /**
   Some of Gnome Shell's default behavior is really sub-optimal when using
@@ -48,7 +49,7 @@ export function enable(extension) {
 
     signals.connect(global.window_manager, 'map', (_wm, actor) => {
         const metaWindow = actor?.get_meta_window?.();
-        if (metaWindow && (metaWindow._paperwmStabilizing || WindowStabilizer.isWindowStabilizing(metaWindow))) {
+        if (metaWindow && (WindowState.isStabilizing(metaWindow) || WindowStabilizer.isWindowStabilizing(metaWindow))) {
             actor.remove_all_transitions();
             actor.opacity = 0;
             actor.set_scale(1.0, 1.0);
@@ -503,10 +504,10 @@ export function setupOverrides() {
             const metaWindow = actor?.get_meta_window?.();
             if (metaWindow) {
                 const stabilizing = Boolean(
-                    metaWindow._paperwmStabilizing || WindowStabilizer.isWindowStabilizing(metaWindow)
+                    WindowState.isStabilizing(metaWindow) || WindowStabilizer.isWindowStabilizing(metaWindow)
                 );
                 const resizing = Boolean(
-                    metaWindow._paperwmResizing || NiriTransitions.isWindowResizing(metaWindow)
+                    WindowState.isResizing(metaWindow) || NiriTransitions.isWindowResizing(metaWindow)
                 );
                 if (stabilizing || resizing) {
                     actor.remove_all_transitions();

@@ -5,6 +5,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { Navigator, OverviewDnd, Settings, Scratch, Tiling, Utils } from './imports.js';
+import * as WindowState from './core/windowState.js';
 import {
     driver as NiriDriver,
     NIRI_PRESETS,
@@ -120,7 +121,7 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
         return;
 
     pendingWindows.delete(metaWindow);
-    delete metaWindow._paperwmStabilizing;
+    WindowState.setStabilizing(metaWindow, false);
 
     if (rec.timeoutId) {
         GLib.Source.remove(rec.timeoutId);
@@ -140,7 +141,7 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
     rec.signalIds.length = 0;
 
     if (restoreOpacity) {
-        delete metaWindow._paperwmOnStabilized;
+        WindowState.setOnStabilized(metaWindow, null);
         if (rec.actor && !rec.actor.is_destroyed()) {
             rec.actor.opacity = 255;
             rec.actor.set_scale(1.0, 1.0);
@@ -160,7 +161,7 @@ function onWindowCreated(_display, metaWindow) {
     if (!actor || actor.is_destroyed())
         return;
 
-    metaWindow._paperwmStabilizing = true;
+    WindowState.setStabilizing(metaWindow, true);
 
     // Opacity 0 blocks flashes while keeping first-frame and xdg_toplevel.configure active.
     // Never call actor.freeze(), inhibit_mapped(), or actor.hide() here.
@@ -404,12 +405,11 @@ function scheduleTwoStageReveal(rec) {
 
 function revealWindow(rec) {
     const { metaWindow, actor } = rec;
-    const onStabilized = metaWindow._paperwmOnStabilized;
-    delete metaWindow._paperwmOnStabilized;
+    const onStabilized = WindowState.consumeOnStabilized(metaWindow);
 
     cleanupPending(metaWindow, false);
 
-    if (!actor || actor.is_destroyed() || metaWindow._paperwmUnmanaging)
+    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
         return;
 
     const space = resolveSpaceForWindow(metaWindow);
@@ -484,7 +484,7 @@ function revealWindow(rec) {
             if (cloneNow && cloneNow.get_effect(OPEN_EFFECT_NAME))
                 cloneNow.remove_effect_by_name(OPEN_EFFECT_NAME);
 
-            if (metaWindow._paperwmUnmanaging ||
+            if (WindowState.isUnmanaging(metaWindow) ||
                 !actor || actor.is_destroyed() ||
                 !cloneNow ||
                 !metaWindow.get_compositor_private() ||
@@ -540,7 +540,7 @@ export function syncCloneCsdOffset(metaWindow) {
 
 function finalizeWindowForOverview(metaWindow) {
     const actor = metaWindow?.get_compositor_private?.();
-    if (!actor || actor.is_destroyed() || metaWindow._paperwmUnmanaging)
+    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
         return;
 
     actor.opacity = 255;
@@ -555,7 +555,7 @@ function finalizeWindowForOverview(metaWindow) {
         syncCloneCsdOffset(metaWindow);
         Tiling.allocateClone(metaWindow);
         Tiling.animateWindow(metaWindow);
-        space._overviewFocusOverride = metaWindow;
+        WindowState.setOverviewFocusOverride(space, metaWindow);
         space.layout(false);
         Tiling.ensureViewport(space.selectedWindow, space, { force: true, animate: false });
         Tiling.spaces?.cancelPendingCreation?.(metaWindow);
@@ -579,7 +579,7 @@ export function enable() {
             const wasFirstFrameSeen = rec.firstFrameSeen;
             const actor = rec.actor;
             cleanupPending(metaWindow, true);
-            if (!actor || actor.is_destroyed() || metaWindow._paperwmUnmanaging)
+            if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
                 continue;
 
             if (!wasFirstFrameSeen)

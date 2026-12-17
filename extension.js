@@ -10,6 +10,7 @@ import {
     Stackoverlay, Scratch, Workspace, Tiling, Topbar, Patches, App, Grab,
     NiriAnimator, WindowStabilizer, NiriTransitions, OverviewDnd,
 } from './imports.js';
+import * as WindowState from './core/windowState.js';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -48,7 +49,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class PaperWM extends Extension {
     modules = [
-        Utils, Settings, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
+        Utils, Settings, WindowState, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
         Workspace, Tiling, Topbar, App, Grab, OverviewDnd,
     ];
@@ -59,6 +60,20 @@ export default class PaperWM extends Extension {
         console.log(`#PaperWM enabled`);
         this.enableUserConfig();
         this.enableUserStylesheet();
+
+        WindowState.setPurgeScheduler(callback => {
+            let id = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+                id = 0;
+                callback();
+                return GLib.SOURCE_REMOVE;
+            });
+            return () => {
+                if (id) {
+                    GLib.Source.remove(id);
+                    id = 0;
+                }
+            };
+        });
 
         // run enable method (with extension argument on all modules)
         this.modules.forEach(m => {

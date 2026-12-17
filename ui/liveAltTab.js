@@ -34,7 +34,9 @@ export function liveAltTabScratch(meta_window, space, { _display, _screen, bindi
     tabPopup.show(binding.is_reversed(), binding.get_name(), binding.get_mask());
 }
 
-export const LiveAltTab = GObject.registerClass(
+export const LiveAltTab = GObject.registerClass({
+    GTypeName: 'PaperWMLiveAltTab',
+},
     class LiveAltTab extends AltTab.WindowSwitcherPopup {
         _init(reverse, scratchOnly) {
             this.reverse = reverse;

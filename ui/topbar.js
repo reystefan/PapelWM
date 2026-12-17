@@ -231,7 +231,9 @@ export function createButton(icon_name, accessible_name) {
 }
 
 // registerClass, breaking our somewhat lame registerClass polyfill.
-export const PopupMenuEntry = GObject.registerClass(
+export const PopupMenuEntry = GObject.registerClass({
+    GTypeName: 'PaperWMPopupMenuEntry',
+},
     class PopupMenuEntry extends popupMenu.PopupBaseMenuItem {
         _init(text) {
             super._init({
@@ -340,7 +342,9 @@ export const PopupMenuEntry = GObject.registerClass(
 //     }
 // }
 
-const BaseIcon = GObject.registerClass(
+const BaseIcon = GObject.registerClass({
+    GTypeName: 'PaperWMBaseIcon',
+},
     class BaseIcon extends St.Icon {
         _init(
             props = {},
@@ -457,7 +461,9 @@ const BaseIcon = GObject.registerClass(
     }
 );
 
-export const FocusIcon = GObject.registerClass(
+export const FocusIcon = GObject.registerClass({
+    GTypeName: 'PaperWMFocusIcon',
+},
     class FocusIcon extends BaseIcon {
         _init(
             props = {},
@@ -518,7 +524,9 @@ ${this.getKeybindString('switch-focus-mode')}`);
     }
 );
 
-export const FocusButton = GObject.registerClass(
+export const FocusButton = GObject.registerClass({
+    GTypeName: 'PaperWMFocusButton',
+},
     class FocusButton extends panelMenu.Button {
         _init() {
             super._init(0.0, 'FocusMode', true);
@@ -560,7 +568,9 @@ export const FocusButton = GObject.registerClass(
     }
 );
 
-export const OpenPositionIcon = GObject.registerClass(
+export const OpenPositionIcon = GObject.registerClass({
+    GTypeName: 'PaperWMOpenPositionIcon',
+},
     class OpenPositionIcon extends BaseIcon {
         _init(
             props = {},
@@ -682,7 +692,9 @@ export function setOpenPositionMode(mode) {
     gsettings.set_int('open-window-position', mode);
 }
 
-export const OpenPositionButton = GObject.registerClass(
+export const OpenPositionButton = GObject.registerClass({
+    GTypeName: 'PaperWMOpenPositionButton',
+},
     class OpenPositionButton extends panelMenu.Button {
         _init() {
             super._init(0.0, 'OpenPosition', true);
@@ -714,7 +726,9 @@ export const OpenPositionButton = GObject.registerClass(
     }
 );
 
-export const WorkspaceMenu = GObject.registerClass(
+export const WorkspaceMenu = GObject.registerClass({
+    GTypeName: 'PaperWMWorkspaceMenu',
+},
     class WorkspaceMenu extends panelMenu.Button {
         _init() {
             super._init(0.5, 'Workspace', false);

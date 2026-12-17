@@ -299,6 +299,7 @@ function getBackgroundTextureCache() {
 }
 
 export const Background = GObject.registerClass({
+    GTypeName: 'PaperWMBackground',
     Signals: { 'loaded': {}, 'bg-changed': {} },
 }, class Background extends Meta.Background {
     _init(params) {
@@ -757,8 +758,9 @@ class BackgroundSource {
     }
 }
 
-const Animation = GObject.registerClass(
-class Animation extends GnomeBG.BGSlideShow {
+const Animation = GObject.registerClass({
+    GTypeName: 'PaperWMBackgroundAnimation',
+}, class Animation extends GnomeBG.BGSlideShow {
     _init(params) {
         super._init(params);
 

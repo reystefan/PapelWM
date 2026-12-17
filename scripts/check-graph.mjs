@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { SCHEMA_ID } from '../shared/schema.js';
+
 const ROOT = process.cwd();
 
 const EXCLUDED_DIRS = new Set([
@@ -443,8 +445,27 @@ function validateMetadata(errors) {
     }
 
     if ('settings-schema' in meta) {
-        if (typeof meta['settings-schema'] !== 'string' || meta['settings-schema'].trim() === '')
+        if (typeof meta['settings-schema'] !== 'string' || meta['settings-schema'].trim() === '') {
             errors.push('metadata.json "settings-schema" must be a non-empty string');
+        } else {
+            const schemaId = meta['settings-schema'];
+            if (schemaId !== SCHEMA_ID) {
+                errors.push(
+                    `metadata.json "settings-schema" ("${schemaId}") does not match shared/schema.js SCHEMA_ID ("${SCHEMA_ID}")`
+                );
+            }
+            const gschemaPath = path.join(ROOT, 'schemas', `${schemaId}.gschema.xml`);
+            if (!fs.existsSync(gschemaPath)) {
+                errors.push(`Missing GSettings XML file for "${schemaId}": schemas/${schemaId}.gschema.xml`);
+            } else {
+                const xml = fs.readFileSync(gschemaPath, 'utf8');
+                if (!xml.includes(`id="${schemaId}"`) && !xml.includes(`id='${schemaId}'`)) {
+                    errors.push(`schemas/${schemaId}.gschema.xml does not declare schema id="${schemaId}"`);
+                }
+            }
+        }
+    } else {
+        errors.push('metadata.json missing "settings-schema" field');
     }
 
     if (!Array.isArray(meta['shell-version']) || meta['shell-version'].length === 0) {
@@ -556,7 +577,15 @@ function main() {
         }
     }
 
-    // 4c. metadata.json validation
+    // 4c. Ensure shared/schema.js stays pure JS (zero GI/resource imports)
+    const schemaExternals = externalImports.get('shared/schema.js') || [];
+    if (schemaExternals.length > 0) {
+        errors.push(
+            `shared/schema.js must remain pure JS with zero external imports (found: ${schemaExternals.join(', ')})`
+        );
+    }
+
+    // 4d. metadata.json & GSettings schema cross-validation
     const meta = validateMetadata(errors);
 
     if (errors.length > 0) {

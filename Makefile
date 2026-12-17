@@ -22,7 +22,9 @@ RELEASE_FILES = $(JS_FILES) $(UI_FILES) $(RESOURCE_FILES) \
 				stylesheet.css \
 				LICENSE
 
-ZIP         := zip
+PACK_SOURCES = shared core tiling niri overview ui shell prefs resources config LICENSE
+PACK_FLAGS   = --force --schema=$(GSCHEMA_FILES) $(addprefix --extra-source=,$(PACK_SOURCES))
+BUNDLE       = $(EXT_ID).shell-extension.zip
 
 ifneq (,$(shell command -v gnome-extensions))
 GNOME_EXT_DISABLE := gnome-extensions disable
@@ -75,7 +77,7 @@ uninstall:
 	@if [ -L $(TARGET) ];                                     \
 	then                                                   \
 		$(call rich_echo,"RM", "$(TARGET)")                   \
-		rm $(EXT);                                         \
+		rm $(TARGET);                                         \
 	else                                                   \
 		read -p "Remove $(TARGET)? (y/N): " -n 1 -r           \
 		echo                                               \
@@ -83,13 +85,13 @@ uninstall:
 	fi
 
 
-## Generate a release zip for review on GNOME Extensions
-release: $(EXT_ID).zip
+## Generate a release bundle for review on GNOME Extensions
+release: $(BUNDLE)
 
 
-$(EXT_ID).zip: $(RELEASE_FILES)
-	@$(call rich_echo,"ZIP","$@")
-	@$(ZIP) -r $@ $^
+$(BUNDLE): $(RELEASE_FILES)
+	@$(call rich_echo,"PACK","$@")
+	@gnome-extensions pack $(PACK_FLAGS) .
 
 schemas/gschemas.compiled: $(GSCHEMA_FILES)
 	@$(call rich_echo,"MAKE","$@")

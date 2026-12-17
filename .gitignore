@@ -1,8 +1,9 @@
 .config
 TAGS
 
-# any generated extension zip
-paperwm@paperwm.github.com.zip
+# any generated extension zip / bundle
+*.shell-extension.zip
+*.zip
 
 # eslint support files
 node_modules/

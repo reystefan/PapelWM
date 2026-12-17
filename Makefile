@@ -11,7 +11,7 @@ TARGET      := $(EXT_DIR)/$(EXT_ID)
 
 CONFIG_FILES   = config/user.js config/user.css
 GSCHEMA_FILES  = schemas/org.gnome.shell.extensions.paperwm.gschema.xml
-JS_FILES       = $(wildcard *.js) $(wildcard niri/*.js) $(wildcard core/*.js)
+JS_FILES       = $(wildcard *.js) $(wildcard niri/*.js) $(wildcard overview/*.js) $(wildcard core/*.js)
 UI_FILES       = $(wildcard *.ui)
 RESOURCE_FILES = $(wildcard resources/*)
 

@@ -10,6 +10,16 @@ import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
 import { NiriAnimator, OverviewLayout, Patches, Scratch, Settings, Tiling, Utils } from './imports.js';
 import * as WindowState from './core/windowState.js';
+import {
+    COLUMN_PREVIEW_GAP_PX,
+    STACK_PREVIEW_GAP_PX,
+    clamp,
+    sameDropTarget,
+    workspaceToStrip as stripFromWorkspaceCoords,
+    stripToWorkspaceRect as workspaceRectFromStrip,
+    resolveDropTarget as resolveDropTargetPure,
+    computeNeighborShifts,
+} from './overview/dropTarget.js';
 
 const { NIRI_PRESETS } = NiriAnimator;
 
@@ -25,13 +35,7 @@ const EDGE_TRIGGER_PX = 36;
 const EDGE_DELAY_US = 100_000;      // 100 ms checked inside Clutter.Timeline new-frame tick
 const EDGE_MAX_SPEED = 1500;        // px/s in logical strip coordinates
 
-const COL_EDGE_FRACTION = 0.22;
-const COL_EDGE_MIN_PX = 48;
-const COL_EDGE_MAX_PX = 140;
-const ZONE_HYSTERESIS_PX = 12;
-
-export const COLUMN_PREVIEW_GAP_PX = 88;
-export const STACK_PREVIEW_GAP_PX = 56;
+export { COLUMN_PREVIEW_GAP_PX, STACK_PREVIEW_GAP_PX };
 
 const PENDING_INTER_DROP_TTL_US = 1_500_000; // 1.5 s lazy expiration via GLib.get_monotonic_time()
 const FOLLOW_RESIZE_WINDOW_MS = 500;
@@ -53,10 +57,6 @@ let workspaceStates = null;
 
 /** @type {Array<[object, string]>} */
 let installedOverrides = null;
-
-function clamp(v, min, max) {
-    return Math.max(min, Math.min(max, v));
-}
 
 function getGapPropName(metaWindow, axis) {
     let id = windowTrackIds.get(metaWindow);
@@ -164,18 +164,6 @@ function clearAllDragStates(immediate = false) {
     }
     if (prevSourceWs)
         invalidateStripSlots(prevSourceWs, true);
-}
-
-function computeAdaptiveEdge(columnWidth) {
-    return clamp(columnWidth * COL_EDGE_FRACTION, COL_EDGE_MIN_PX, COL_EDGE_MAX_PX);
-}
-
-function sameDropTarget(a, b) {
-    if (a === b)
-        return true;
-    if (!a || !b)
-        return false;
-    return a.kind === b.kind && a.col === b.col && a.row === b.row;
 }
 
 /**
@@ -753,20 +741,11 @@ class WorkspaceStripState {
     }
 
     workspaceToStrip(xWs, yWs) {
-        const safeScale = Math.max(0.05, this.scale);
-        return [
-            (xWs - this.originX) / safeScale + this.scrollX,
-            (yWs - this.originY) / safeScale,
-        ];
+        return stripFromWorkspaceCoords(this, xWs, yWs);
     }
 
     stripToWorkspaceRect(rect) {
-        return {
-            x: Math.round(this.originX + (rect.x - this.scrollX) * this.scale),
-            y: Math.round(this.originY + rect.y * this.scale),
-            width: Math.max(6, Math.round(rect.width * this.scale)),
-            height: Math.max(6, Math.round(rect.height * this.scale)),
-        };
+        return workspaceRectFromStrip(this, rect);
     }
 
     _animateNeighborAxis(container, win, st, axis, targetVal) {
@@ -887,27 +866,7 @@ class WorkspaceStripState {
     }
 
     _applyNeighborShiftsForTarget(target) {
-        const shifts = new Map();
-        const halfColShift = COLUMN_PREVIEW_GAP_PX / 2;
-        const halfRowShift = STACK_PREVIEW_GAP_PX / 2;
-
-        if (target.kind === 'column') {
-            for (let j = 0; j < this.virtualColumns.length; j++) {
-                const dir = j < target.col ? -halfColShift : halfColShift;
-                for (const item of this.virtualColumns[j].windows)
-                    shifts.set(item.metaWindow, { x: dir, y: 0 });
-            }
-        } else if (target.kind === 'stack') {
-            const col = this.virtualColumns[target.col];
-            if (col) {
-                for (let i = 0; i < col.windows.length; i++) {
-                    const dy = i < target.row ? -halfRowShift : halfRowShift;
-                    shifts.set(col.windows[i].metaWindow, { x: 0, y: dy });
-                }
-            }
-        }
-
-        this.setNeighborShiftTargets(shifts);
+        this.setNeighborShiftTargets(computeNeighborShifts(this.virtualColumns, target));
     }
 
     _ensureDropIndicator() {
@@ -1856,146 +1815,10 @@ class WorkspaceStripState {
  * or vertical-stack drop target with 12 px spatial hysteresis and anchor window references.
  */
 export function resolveDropTarget(state, xWs, yWs) {
-    const [sx, sy] = state.workspaceToStrip(xWs, yWs);
-    const cols = state.virtualColumns;
-    const gap = Settings.prefs?.window_gap ?? 16;
-    const stripHeight = Math.max(120, state.workAreaHeight || 600);
-    const stripTop = state.stripTopY ?? (Settings.prefs?.vertical_margin ?? 0);
-
-    // Case 1: Empty Space (or only contained the dragged window)
-    if (!cols || cols.length === 0) {
-        const slotW = Math.min(360, Math.max(180, (state.area.width / Math.max(0.2, state.scale)) * 0.4));
-        return {
-            kind: 'column',
-            col: 0,
-            row: 0,
-            beforeWindow: null,
-            anchorWindow: null,
-            indicatorRect: { x: 0, y: stripTop, width: slotW, height: stripHeight },
-        };
-    }
-
-    // Case 2: Left edge before the core of the first column
-    const first = cols[0];
-    const firstEdge = computeAdaptiveEdge(first.width);
-    const prev = state.dropTarget;
-    const firstThreshold = first.x + firstEdge +
-        (prev?.kind === 'column' && prev.col === 0 ? ZONE_HYSTERESIS_PX : 0);
-
-    if (sx <= firstThreshold) {
-        const barW = Math.max(14, gap + 12);
-        return {
-            kind: 'column',
-            col: 0,
-            row: 0,
-            beforeWindow: first.windows[0]?.metaWindow ?? null,
-            anchorWindow: null,
-            indicatorRect: {
-                x: first.x - barW - gap / 2,
-                y: stripTop,
-                width: barW,
-                height: stripHeight,
-            },
-        };
-    }
-
-    // Case 3: Right edge after the core of the last column
-    const last = cols[cols.length - 1];
-    const lastEdge = computeAdaptiveEdge(last.width);
-    const lastThreshold = last.x + last.width - lastEdge -
-        (prev?.kind === 'column' && prev.col === cols.length ? ZONE_HYSTERESIS_PX : 0);
-
-    if (sx >= lastThreshold) {
-        const barW = Math.max(14, gap + 12);
-        return {
-            kind: 'column',
-            col: cols.length,
-            row: 0,
-            beforeWindow: null,
-            anchorWindow: null,
-            indicatorRect: {
-                x: last.x + last.width + gap / 2,
-                y: stripTop,
-                width: barW,
-                height: stripHeight,
-            },
-        };
-    }
-
-    // Case 4: Gaps between columns and vertical cores within each column
-    for (let j = 0; j < cols.length; j++) {
-        const col = cols[j];
-        const edge = computeAdaptiveEdge(col.width);
-        const colLeft = col.x;
-        const colRight = col.x + col.width;
-
-        if (j > 0) {
-            const prevCol = cols[j - 1];
-            const prevRight = prevCol.x + prevCol.width;
-            const prevEdge = computeAdaptiveEdge(prevCol.width);
-            const hyst = prev?.kind === 'column' && prev.col === j ? ZONE_HYSTERESIS_PX : 0;
-            if (sx >= prevRight - prevEdge - hyst && sx <= colLeft + edge + hyst) {
-                const center = (prevRight + colLeft) / 2;
-                const barW = Math.max(14, gap + 12);
-                return {
-                    kind: 'column',
-                    col: j,
-                    row: 0,
-                    beforeWindow: col.windows[0]?.metaWindow ?? null,
-                    anchorWindow: null,
-                    indicatorRect: {
-                        x: center - barW / 2,
-                        y: stripTop,
-                        width: barW,
-                        height: stripHeight,
-                    },
-                };
-            }
-        }
-
-        // Interior core of column j -> vertical stack
-        if (sx >= colLeft + edge && sx <= colRight - edge) {
-            const wins = col.windows;
-            let insertRow = wins.length;
-            let indY = stripTop + stripHeight - 16;
-
-            for (let i = 0; i < wins.length; i++) {
-                const wRect = wins[i];
-                const midY = wRect.y + wRect.height / 2;
-                const hyst = prev?.kind === 'stack' && prev.col === j && prev.row === i
-                    ? ZONE_HYSTERESIS_PX
-                    : 0;
-                if (sy < midY + hyst) {
-                    insertRow = i;
-                    indY = i === 0
-                        ? Math.max(stripTop, wRect.y - 6)
-                        : (wins[i - 1].y + wins[i - 1].height + wRect.y) / 2 - 7;
-                    break;
-                }
-            }
-
-            if (insertRow === wins.length && wins.length > 0) {
-                const bottomWin = wins[wins.length - 1];
-                indY = bottomWin.y + bottomWin.height - 8;
-            }
-
-            return {
-                kind: 'stack',
-                col: j,
-                row: insertRow,
-                beforeWindow: null,
-                anchorWindow: wins[0]?.metaWindow ?? null,
-                indicatorRect: {
-                    x: colLeft + 4,
-                    y: indY,
-                    width: Math.max(24, col.width - 8),
-                    height: 14,
-                },
-            };
-        }
-    }
-
-    return null;
+    return resolveDropTargetPure(state, xWs, yWs, {
+        windowGap: Settings.prefs?.window_gap ?? 16,
+        verticalMargin: Settings.prefs?.vertical_margin ?? 0,
+    });
 }
 
 export function getOrCreateWorkspaceState(workspace) {

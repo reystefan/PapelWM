@@ -1,38 +1,82 @@
-# History / Admins
+# Contributing
 
-PaperWM was originally written by [@hedning] and [@olejorgenb]. However, they became busy with other things and stepped away from active development. They may return some day, and you might see them around every couple months, but don't ping them and expect a response.
+Thank you for contributing to this GNOME Shell 51 (Wayland) fork of PaperWM!
 
-[@smichel17] [joined](https://github.com/paperwm/PaperWM/issues/407) to facilitate transitioning PaperWM to a community project. Unfortunately, he's *also* too busy (and doesn't know Gnome Shell's code base well enough) to take over development directly. So, his role is basically to be a trustworthy person (he hopes!) to manage adding more maintainers. Including writing this document (👋).
+## Architecture Overview
 
-[@jtaala] stepped into PaperWM development in late 2022, having discovered PaperWM around that time. He came from i3wm and quickly fell in love with PaperWM and the concept of scrollable tiling window managers. Jay's a PaperWM maintainer, but is currently [stepping back](https://github.com/paperwm/PaperWM/issues/980). He has been keeping PaperWM up to date (including releases and maintaining/submitting PaperWM's [EGO](https://extensions.gnome.org/extension/6099/paperwm/) versions), fixing issues, developing & implementing requested features, and just trying to make PaperWM a reliable window manager that stays awesome and is loved by its users.  He was active until about November 2024.
+The extension uses pure ESModules (zero legacy `imports.*`) split by responsibility:
 
-[@thesola10] joined PaperWM development in early 2023. Like Jay, he was quickly enamored by the scrollable tiling paradigm. He started contributing features related to touch screens and multiple displays, as this matches his current workflow. Karim is a PaperWM maintainer, focused on keeping PaperWM up to date, and handling pull requests.
+- **Entrypoints**: `extension.js` (GNOME Shell process) and `prefs.js` (GTK4/Adwaita preferences process), plus `metadata.json` and `stylesheet.css`.
+- **`shared/`**: Data/GSettings helpers shared by both `extension.js` and `prefs.js` (must not import Shell/Clutter/Meta/St or Gtk/Adw):
+  - `shared/schema.js` — pure-JS centralized extension slug, GSettings schema IDs, DConf paths, config dir name, and workspace IPC filename.
+  - `shared/settings.js`, `shared/workspace.js`, `shared/acceleratorparse.js`, `shared/lib.js`.
+- **`core/`**: Pure-JS state/signal primitives and window lifecycle helpers:
+  - `core/windowState.js`, `core/signals.js`, `core/utils.js`, `core/windowStabilizer.js`.
+- **`niri/`**: Analytical spring motion engine, GPU shaders, and close/resize transitions:
+  - `niri/math.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/windowClose.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
+- **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, interactive mini-minimap, and DnD:
+  - `overview/dropTarget.js` (pure JS), `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`, `overview/stripState.js`, `overview/overviewDnd.js`, `overview/overviewLayout.js`.
+- **`tiling/`**: Core scrollable tiling engine, scratch layer, move/grab handling, navigator, and app launchers.
+- **`ui/`**: Topbar menu/workspace pill, tiling minimap, edge stack overlays, live Alt-Tab, and workspace backgrounds.
+- **`shell/`**: Reversible Shell/Mutter monkey patches (`shell/patches.js` with scope tracking), keybindings, gestures, and local pointer watcher.
+- **`prefs/`**: GTK4/Adwaita preferences panes and `.ui` templates.
+- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`niri/math.js`, `core/windowState.js`, `core/signals.js`, `overview/dropTarget.js`, `shared/schema.js`).
+- **`scripts/`**: Static verification (`scripts/check.sh`, `scripts/check-graph.mjs`).
 
-## Community Transition
+## Development & Verification Workflow
 
-### Concerns
+Run the full check suite before every commit:
 
-- **Focus** — without one person to enforce the vision of what the software should be, it's easy for it to try and be many different things. End result: software that is inconsistent and difficult to use.
-    - Same thing for the code base. End result: difficult to maintain.
-- **Trust** — obviously we only want to give permissions to people who we trust not to push malicious (or otherwise bad) code. However, it's difficult for someone to prove they are trustworthy without trusting them first.
-- **Momentum** — trying to avoid pitfalls in the first two areas can lead to no actual development progress. For example, long deliberation trying to reach consensus, or a cumbersome contribution process that drives away potential maintainers.
+```bash
+make check
+```
 
-### Plan
+`make check` runs 6 gates:
+1. `node --check` syntax validation on all runtime `.js` files.
+2. `glib-compile-schemas --strict --dry-run` and `xmllint` on `schemas/*.gschema.xml`.
+3. `xmllint` (and `gtk4-builder-tool validate` when a display is available) on `prefs/*.ui`.
+4. `node scripts/check-graph.mjs`:
+   - Dependency cycle ratchet (Tarjan SCC; **0 cycles** permitted in `shared/`, `core/`, `niri/`, `overview/`).
+   - Strict process isolation (`prefs.js` cannot transitively import `Meta`/`Shell`/`Clutter`/`St`/`Cogl` or `resource:///org/gnome/shell/`; `extension.js` cannot transitively import `Gtk`/`Gdk`/`Adw`).
+   - EGO compliance checks (no `eval(`, `new Function`, `Mainloop`, `ByteArray`, `ExtensionUtils`, or legacy `imports`).
+   - Cross-check between `shared/schema.js`, `metadata.json`, and `schemas/*.gschema.xml`.
+5. `gnome-extensions pack` dry-run validating that required runtime files are bundled and dev/test files or `gschemas.compiled` are excluded.
+6. `node --test tests/unit/*.test.mjs`.
 
-To balance those issues, the plan is something like this (details may change):
+To test runtime changes in an isolated GNOME Shell 51 Wayland session:
 
-- Give out write access to the repo fairly easily. If someone makes a number of small contributions, or 1-2 large contributions, invite them as a Collaborator.
-- Require all contributions to be via PR. That way it's difficult for anyone to sneak changes in without others noticing.
-- Protect branches\*. Require 2 Collaborators to approve a PR before it's merged (so one person can't unilaterally push changes).
-    - \*[`develop`](https://github.com/paperwm/PaperWM/tree/develop), [`release`](https://github.com/paperwm/PaperWM/tree/release), and any branch referenced in the README. Also all tags.
-    - If there are not enough active maintainers, maybe relax the 2-person requirement.
+```bash
+make install
+dbus-run-session gnome-shell --devkit --wayland
+```
 
-### Governance
+To build a clean `.shell-extension.zip` bundle for EGO:
 
-If it's not clear who will make a decision, it's the current maintainer's decision.
+```bash
+make release
+```
 
-[@hedning]: https://github.com/hedning
-[@olejorgenb]: https://github.com/olejorgenb
-[@smichel17]: https://github.com/smichel17
-[@jtaala]: https://github.com/jtaala
-[@thesola10]: https://github.com/thesola10
+## EGO Compliance Rules
+
+- Keep `disable()` **100% synchronous** (`async disable()` is rejected by GNOME Shell).
+- Never create timers, signals, `Gio.Settings` instances, actors, or `global.*` hooks at module top-level or in `Extension`/`ExtensionPreferences` constructors.
+- Clean up every `GLib.timeout_add`/`idle_add`, `Meta.Later` (`later_add`), signal handler, Clutter timeline/effect, and prototype override in `disable()`.
+- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `niri/math.js`, `overview/dropTarget.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
+
+## Pre-EGO Final Rebrand Checklist
+
+Before uploading the fork to `extensions.gnome.org`:
+
+1. Update `EXTENSION_SLUG` in `shared/schema.js` to the fork's unique slug.
+2. Rename `schemas/org.gnome.shell.extensions.paperwm.gschema.xml` to match `org.gnome.shell.extensions.<slug>.gschema.xml`, and update its internal `id=`, `path=`, and `<child schema=...>` attributes.
+3. Update `metadata.json` (`uuid`, `name`, `description`, `url`, `settings-schema`, `version-name`).
+4. Update `EXT_ID` and `GSCHEMA_FILES` in `Makefile`.
+5. Prefix all **11 `GTypeName`s** with the fork's namespace so GType registration cannot collide if upstream PaperWM is installed:
+   - `niri/shaders.js`: `PaperWMNiriOpenCloseEffect`, `PaperWMNiriResizeCropEffect`, `PaperWMNiriOverviewEdgeFadeEffect`
+   - `prefs/prefsKeybinding.js`: `Combo`, `Keybinding`, `KeybindingsModel`, `ComboRow`, `KeybindingsRow`, `KeybindingsPane`
+   - `prefs/winpropsPane.js`: `WinpropsPane`, `WinpropsRow`
+6. Re-run `make check` and `make release`, then inspect `<uuid>.shell-extension.zip` with `unzip -l`.
+
+## Upstream History & Credits
+
+PaperWM was originally created by [@hedning](https://github.com/hedning) and [@olejorgenb](https://github.com/olejorgenb), with community maintenance led by [@smichel17](https://github.com/smichel17), [@jtaala](https://github.com/jtaala), [@thesola10](https://github.com/thesola10), and contributors.

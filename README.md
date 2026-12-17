@@ -1,75 +1,65 @@
-# PaperWM #
+# PaperWM (GNOME 51 / Niri Fork) #
 
-[![project chat](https://img.shields.io/badge/PaperWM_Discussions-join_chat-brightgreen)](https://github.com/paperwm/PaperWM/discussions)
+Scrollable window tiling for **GNOME Shell 51 (Wayland)**, forked from [PaperWM](https://github.com/paperwm/PaperWM) and licensed under **GPLv3** ([LICENSE](LICENSE)).
 
-PaperWM is a [GNOME Shell](https://www.gnome.org/) extension which provides scrollable tiling of windows and per monitor workspaces. It's inspired by paper notebooks and tiling window managers.
+While technically a [GNOME Shell extension](https://extensions.gnome.org/about/), PaperWM builds a full scrollable tiling desktop workflow on top of GNOME Shell and Mutter.
 
-While technically an [extension](https://extensions.gnome.org/about/) it's to a large extent built on top of the Gnome desktop rather than merely extending it.
+### Highlights in this fork
+- **Niri-inspired motion & GPU shaders**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, plus `Clutter.ShaderEffect` open, close, and manual resize transitions respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
+- **Wayland open stabilizer**: eliminates pre-frame visual flashes, CSD offset jumps, and async `move_resize_frame` geometry glitches when opening Wayland/GTK4 and XWayland windows.
+- **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom (`Ctrl + scroll` cursor-anchored), GPU edge-fade shader, interactive column mini-minimap, and full intra/inter-workspace drag-and-drop.
+- **Modular ESModule architecture**: pure-JS shared schema/state/math primitives, strict `extension.js` vs `prefs.js` process isolation, automated `gnome-extensions pack` bundling, and native `node --test` unit coverage.
 
-PaperWM aims to continually support [current stable](https://release.gnome.org/calendar/#branches) GNOME Shell versions (currently GNOME 47-51).  Older versions of PaperWM can generally be installed on older GNOME Shell versions (see [Install via Source](#install-via-source) for more information on targeting an older/EOL Gnome version).
-
-New features and fixes aren't generally backported to older Gnome shell versions.  [Pull requests](https://github.com/paperwm/PaperWM/pulls) for fixes to older PaperWM versions (that run on previous Gnome versions) will be accepted if the submitter can help test and update related documentation.
-
-Have questions or comments?  Please ask on our [Github Discussions](https://github.com/paperwm/PaperWM/discussions) board.
+> **Note**: Final fork branding (display name, EGO UUID, GSettings schema slug, and repository URL) is intentionally deferred until live-session validation is complete. See [CONTRIBUTING.md](CONTRIBUTING.md) for the pre-EGO rebrand checklist.
 
 ## Installation
 
-### Install via [extensions.gnome.org](https://extensions.gnome.org/extension/6099/paperwm/) (recommended)
-
-[<img alt="Install it on extensions.gnome.org" src="media/get-it-on-ego.svg" width="150px">](https://extensions.gnome.org/extension/6099/paperwm/)
+### Requirements
+- **GNOME Shell 51** (Wayland session)
+- Build & validation tools (for source installs/packaging): `make`, `glib-compile-schemas`, `gnome-extensions`, `unzip`, `xmllint`, and `node` (for `make check`)
 
 ### Install via Source
 
-Clone the repo and check out the branch for the GNOME Shell version you're running:
+Clone the repository and run `make install` to compile the local GSettings schema (for dev symlink loading) and link the repository into `~/.local/share/gnome-shell/extensions`:
 
-- 45-51 (currently developed/supported): https://github.com/paperwm/PaperWM/tree/release
-- 42-44 ([EOL](https://release.gnome.org/calendar/#releases)): https://github.com/paperwm/PaperWM/tree/gnome-44
-- 40-41 ([EOL](https://release.gnome.org/calendar/#releases)): https://github.com/paperwm/PaperWM/tree/gnome-40
-- 3.28-3.38 ([EOL](https://release.gnome.org/calendar/#releases)): https://github.com/paperwm/PaperWM/tree/gnome-3.38
-
-then run the [`make install`](https://github.com/paperwm/PaperWM/blob/release/install.sh) 
-from the repository. The installer will create a link to the repo in
-`~/.local/share/gnome-shell/extensions`. It will then ask if you want to enable PaperWM.
 ```bash
-make install # install, load and enable paperwm
+make install
 ```
 
-Running the extension will automatically install a user config file as described in [User configuration & development](#user-configuration--development).
+Then log out and log back in to start a fresh GNOME Shell 51 Wayland session, and enable the extension via the **Extensions** app or from a terminal:
 
-> #### ➡️ You'll need to restart GNOME Shell after installing PaperWM, e.g. logout then login, or restart in place with an `alt-F2` and entering `r` (X11 only).
->
-> After logging back in, you can then enable PaperWM via the `Extensions` application, or by running the following command from the command-line:
->
-> `/usr/bin/gnome-extensions enable paperwm@paperwm.github.com`
->
-
-> if you have run into issues, delete any older `paperwm@...` symlinks from `~/.local/share/gnome-shell/extensions` and re-run the `install.sh` script.
-
-#### Uninstall PaperWM (if installed via source)
-
-To uninstall simply run `make uninstall`.
-
-### Try without installing
-
-This repo provides a lightweight VM based on [NixOS](https://nixos.org) to try PaperWM and aid with development. You can launch it if [Nix](https://nixos.org/nix) is installed on your system using this command:
-
-```sh
-nix run .\#vm
+```bash
+gnome-extensions enable paperwm@paperwm.github.com
 ```
 
-Alternatively, the VM can also be launched with GPU acceleration, by installing [NixGL](https://github.com/nix-community/nixgl) first:
+> If you previously installed another `paperwm@...` copy in `~/.local/share/gnome-shell/extensions`, remove it before running `make install`.
 
-```sh
-nixGLIntel nix run .\#vm -- -device virtio-gpu-gl -display gtk,gl=on
-# or nixGLNvidia depending on your host GPU
+#### Build a release bundle & run checks
+
+```bash
+make check    # syntax, GSettings schemas, .ui XML, dependency graph/EGO checks, pack dry-run, and unit tests
+make release  # builds <uuid>.shell-extension.zip via gnome-extensions pack
+```
+
+#### Uninstall (if installed via source)
+
+```bash
+make uninstall
+```
+
+### Testing in an isolated Wayland session
+
+You can test the extension in a nested GNOME Shell 51 Wayland devkit session without restarting your host session:
+
+```bash
+dbus-run-session gnome-shell --devkit --wayland
 ```
 
 ## Contributing
-Users are encouraged to submit [issues](https://github.com/paperwm/PaperWM/issues/new/choose) and [Pull Requests](https://github.com/paperwm/PaperWM/pulls)!
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the repository architecture, development workflow, `make check` gates, and EGO submission guidelines.
 
-> #### ➡️ Please ensure pull requests are based off, and submitted to, [develop](https://github.com/paperwm/PaperWM/tree/develop) branch.
-> 
-> Pull requests submitted to the `release` branch will not be accepted (but don't worry, if you accidentally submit a PR to the `release` branch, the target branch will automatically be changed to `develop` branch).
+## Upstream Credits & License
+This project is a permanent fork of **[PaperWM](https://github.com/paperwm/PaperWM)**, originally created by [@hedning](https://github.com/hedning) and [@olejorgenb](https://github.com/olejorgenb) and maintained by the PaperWM community. Distributed under the GNU General Public License v3.0 — see [LICENSE](LICENSE) for details.
 
 ## Usage ##
 
@@ -328,9 +318,9 @@ https://github.com/paperwm/PaperWM/assets/30424662/c7c50471-f352-4693-a936-2e711
 
 ## User configuration & development ##
 
-You can supply a custom `user.css` in `~/.config/paperwm/`. This user stylesheet can override the default styles of paperwm (e.g. from `~/.local/share/gnome-shell/extensions/paperwm@paperwm.github.com/user.css` or `/usr/share/gnome-shell/extensions/paperwm@paperwm.github.com/user.css`), gnome or even other extensions. The same rules as for CSS in the browser apply (i.e. CSS rules are additive). 
+You can supply a custom `user.css` in `~/.config/paperwm/` (or `~/.config/<slug>/` once rebranded; a default template is created on first enable). This user stylesheet can override the default styles of PaperWM, GNOME, or other extensions. The same additive rules as CSS in the browser apply.
 
-You can reload the `user.css` by disabling (turning off) PaperWM and then re-enabling PaperWM (turning on), e.g via `Extensions` app, or by running `Main.loadTheme()` in looking glass (i.e. <kbd>Alt</kbd><kbd>F2</kbd> `lg` <kbd>Return</kbd>). Note that the latter approach will reload all other .css files (e.g. from other extensions) and `user.css` needs to already be loaded for this to work. So after initially creating the file you'll need to disable then enable PaperWM (or restart Gnome).
+You can reload `user.css` by disabling and re-enabling the extension via the **Extensions** app or `gnome-extensions disable` / `gnome-extensions enable`.
 
 ### Using PaperWM extension settings (UI) to modify settings
 PaperWM provides an extension settings UI to modify many of PaperWM's more prevalent settings.  This is available in the `gnome-extensions` application.

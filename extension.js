@@ -2,11 +2,9 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
-import * as Utils from './core/utils.js';
 import * as WindowState from './core/windowState.js';
 import * as WindowStabilizer from './core/windowStabilizer.js';
+import { CONFIG_DIR_NAME } from './shared/schema.js';
 import * as Settings from './shared/settings.js';
 import * as Workspace from './shared/workspace.js';
 import * as Patches from './shell/patches.js';
@@ -143,7 +141,7 @@ export default class PaperWM extends Extension {
     }
 
     getConfigDir() {
-        return Gio.file_new_for_path(`${GLib.get_user_config_dir()}/paperwm`);
+        return Gio.file_new_for_path(`${GLib.get_user_config_dir()}/${CONFIG_DIR_NAME}`);
     }
 
     configDirExists() {
@@ -155,11 +153,8 @@ export default class PaperWM extends Extension {
     }
 
     /**
-     * Update the metadata.json in user config dir to always keep it up to date.
-     * We copy metadata.json to the config directory so gnome-shell-mode
-     * knows which extension the files belong to (ideally we'd symlink, but
-     * that trips up the importer: Extension.imports.<complete> in
-     * gnome-shell-mode crashes gnome-shell..)
+     * Install the default `user.css` template into the user configuration directory
+     * if it does not already exist.
      */
     updateUserConfigFiles() {
         if (!this.configDirExists()) {
@@ -167,19 +162,12 @@ export default class PaperWM extends Extension {
         }
         const configDir = this.getConfigDir();
 
-        try {
-            const metadata = this.dir.get_child("metadata.json");
-            metadata.copy(configDir.get_child("metadata.json"), Gio.FileCopyFlags.OVERWRITE, null, null);
-        } catch (error) {
-            console.error('PaperWM', `could not update user config metadata.json: ${error}`);
-        }
-
         if (!this.hasUserStyleFile()) {
             try {
                 const user = this.dir.get_child("config/user.css");
                 user.copy(configDir.get_child("user.css"), Gio.FileCopyFlags.NONE, null, null);
             } catch (error) {
-                console.error('PaperWM', `could not update user config metadata.json: ${error}`);
+                console.error('PaperWM', `could not install user.css: ${error}`);
             }
         }
     }
@@ -196,11 +184,8 @@ export default class PaperWM extends Extension {
         if (!this.configDirExists()) {
             try {
                 this.installConfig();
-
-                const configDir = this.getConfigDir().get_path();
-                Main.notify("PaperWM", `Created user configuration folder: ${configDir}`);
             } catch (e) {
-                Main.notifyError("PaperWM", `Failed create user configuration folder: ${e.message}`);
+                console.error('PaperWM', `Failed to create user configuration folder: ${e.message}`);
             }
         }
 
@@ -208,7 +193,7 @@ export default class PaperWM extends Extension {
     }
 
     /**
-     * Reloads user.css styles (if user.css present in ~/.config/paperwm).
+     * Reloads user.css styles (if user.css is present in `~/.config/<slug>/`).
      */
     enableUserStylesheet() {
         this.#userStylesheet = this.getConfigDir().get_child("user.css");
@@ -219,7 +204,7 @@ export default class PaperWM extends Extension {
     }
 
     /**
-     * Unloads user.css styles (if user.css present in ~/.config/paperwm).
+     * Unloads user.css styles (if user.css is present in `~/.config/<slug>/`).
      */
     disableUserStylesheet() {
         if (this.#userStylesheet) {

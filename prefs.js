@@ -6,6 +6,7 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import * as Settings from './shared/settings.js';
+import { WORKSPACE_IPC_FILENAME } from './shared/schema.js';
 import { WorkspaceSettings } from './shared/workspace.js';
 // eslint-disable-next-line no-unused-vars
 import * as KeybindingsPane from './prefs/prefsKeybinding.js';
@@ -26,7 +27,7 @@ export default class PaperWMPrefs extends ExtensionPreferences {
 
         let selectedWorkspace = null;
         try {
-            const tempFile = Gio.File.new_for_path(GLib.get_tmp_dir()).get_child('paperwm.workspace');
+            const tempFile = Gio.File.new_for_path(GLib.get_tmp_dir()).get_child(WORKSPACE_IPC_FILENAME);
             let [, contents] = tempFile.load_contents(null);
             const decoder = new TextDecoder('utf-8');
             const contentsString = decoder.decode(contents);

@@ -5,10 +5,9 @@ import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
 import { AcceleratorParse } from '../shared/acceleratorparse.js';
+import { KEYBINDINGS_SCHEMA_ID } from '../shared/schema.js';
 
 const _ = s => s;
-
-const KEYBINDINGS_KEY = 'org.gnome.shell.extensions.paperwm.keybindings';
 
 const sections = {
     windows: 'Windows',
@@ -1024,7 +1023,7 @@ export const KeybindingsPane = GObject.registerClass({
     }
 
     init(extension) {
-        this._settings = extension.getSettings(KEYBINDINGS_KEY);
+        this._settings = extension.getSettings(KEYBINDINGS_SCHEMA_ID);
         this.acceleratorParse = new AcceleratorParse();
         this._model = new KeybindingsModel({}, this.acceleratorParse);
 

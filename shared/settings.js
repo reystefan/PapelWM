@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import { AcceleratorParse } from './acceleratorparse.js';
+import { KEYBINDINGS_SCHEMA_ID } from './schema.js';
 
 /**
     Settings utility shared between the running extension and the preference UI.
@@ -9,7 +10,6 @@ import { AcceleratorParse } from './acceleratorparse.js';
     at the top).
  */
 
-const KEYBINDINGS_KEY = 'org.gnome.shell.extensions.paperwm.keybindings';
 const RESTORE_KEYBINDS_KEY = 'restore-keybinds';
 
 // This is the value mutter uses for the keyvalue of above_tab
@@ -27,7 +27,7 @@ let acceleratorParse;
 let gsettingsSignalIds = [];
 export function enable(extension) {
     gsettings = extension.getSettings();
-    keybindSettings = extension.getSettings(KEYBINDINGS_KEY);
+    keybindSettings = extension.getSettings(KEYBINDINGS_SCHEMA_ID);
     winprops = [];
     gsettingsSignalIds = [];
 

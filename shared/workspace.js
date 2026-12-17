@@ -2,12 +2,15 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import * as Lib from './lib.js';
+import {
+    WORKSPACE_LIST_SCHEMA_ID,
+    WORKSPACE_SCHEMA_ID,
+    workspaceSettingsPath,
+} from './schema.js';
 
 /**
  * Workspace related utility functions used by other modules.
  */
-const WORKSPACE_LIST_KEY = 'org.gnome.shell.extensions.paperwm.workspacelist';
-const WORKSPACE_KEY = 'org.gnome.shell.extensions.paperwm.workspace';
 
 export class WorkspaceSettings {
     constructor(extension) {
@@ -19,7 +22,7 @@ export class WorkspaceSettings {
         );
 
         this.workspaceList = new Gio.Settings({
-            settings_schema: this.getSchemaSource().lookup(WORKSPACE_LIST_KEY, true),
+            settings_schema: this.getSchemaSource().lookup(WORKSPACE_LIST_SCHEMA_ID, true),
         });
     }
 
@@ -70,8 +73,8 @@ export class WorkspaceSettings {
     getWorkspaceSettingsByUUID(uuid) {
         if (!this.workspaceSettingsCache[uuid]) {
             let settings = new Gio.Settings({
-                settings_schema: this.getSchemaSource().lookup(WORKSPACE_KEY, true),
-                path: `/org/gnome/shell/extensions/paperwm/workspaces/${uuid}/`,
+                settings_schema: this.getSchemaSource().lookup(WORKSPACE_SCHEMA_ID, true),
+                path: workspaceSettingsPath(uuid),
             });
             this.workspaceSettingsCache[uuid] = settings;
         }

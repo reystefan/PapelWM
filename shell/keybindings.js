@@ -5,6 +5,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
+import { KEYBINDINGS_SCHEMA_ID } from '../shared/schema.js';
 import * as Utils from '../core/utils.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Navigator from '../tiling/navigator.js';
@@ -13,18 +14,17 @@ import * as Scratch from '../tiling/scratch.js';
 import * as LiveAltTab from '../ui/liveAltTab.js';
 import * as Topbar from '../ui/topbar.js';
 
-const Seat = (global.stage.get_context?.().get_backend() ??
-    Clutter.get_default_backend()).get_default_seat();
 const display = global.display;
 
-const KEYBINDINGS_KEY = 'org.gnome.shell.extensions.paperwm.keybindings';
-
+let Seat = null;
 let keybindSettings;
 export function enable(extension) {
+    Seat = (global.stage.get_context?.().get_backend() ??
+        Clutter.get_default_backend()).get_default_seat();
     // restore previous keybinds (in case failed to restore last time, e.g. gnome crash etc)
     Settings.updateOverrides();
 
-    keybindSettings = extension.getSettings(KEYBINDINGS_KEY);
+    keybindSettings = extension.getSettings(KEYBINDINGS_SCHEMA_ID);
     setupActions(keybindSettings);
     signals.connect(display, 'accelerator-activated', (display, actionId, deviceId, timestamp) => {
         handleAccelerator(display, actionId, deviceId, timestamp);
@@ -32,7 +32,7 @@ export function enable(extension) {
     actions.forEach(enableAction);
     Settings.overrideConflicts();
 
-    let schemas = [...Settings.getConflictSettings(), extension.getSettings(KEYBINDINGS_KEY)];
+    let schemas = [...Settings.getConflictSettings(), extension.getSettings(KEYBINDINGS_SCHEMA_ID)];
     schemas.forEach(schema => {
         signals.connect(schema, 'changed', (settings, key) => {
             const numConflicts = Settings.conflictKeyChanged(settings, key);
@@ -52,6 +52,7 @@ export function disable() {
     Settings.restoreConflicts();
 
     keybindSettings = null;
+    Seat = null;
     actions = null;
     nameMap = null;
     actionIdMap = null;
@@ -506,7 +507,9 @@ export function unbindkey(actionIdOrKeystr) {
 }
 
 export function devirtualizeMask(gdkVirtualMask) {
-    const keymap = Seat.get_keymap();
+    const seat = Seat ?? (global.stage.get_context?.().get_backend() ??
+        Clutter.get_default_backend()).get_default_seat();
+    const keymap = seat.get_keymap();
     let [success, rawMask] = keymap.map_virtual_modifiers(gdkVirtualMask);
     if (!success)
         throw new Error(`Couldn't devirtualize mask ${gdkVirtualMask}`);

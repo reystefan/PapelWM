@@ -12,6 +12,7 @@ import * as panelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as popupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import * as Settings from '../shared/settings.js';
+import { WORKSPACE_IPC_FILENAME } from '../shared/schema.js';
 import * as Utils from '../core/utils.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Navigator from '../tiling/navigator.js';
@@ -769,7 +770,7 @@ export const WorkspaceMenu = GObject.registerClass(
             this._prefItem.connect('activate', () => {
                 this.menu.close(true);
                 let wi = workspaceManager.get_active_workspace_index();
-                let temp_file = Gio.File.new_for_path(GLib.get_tmp_dir()).get_child('paperwm.workspace');
+                let temp_file = Gio.File.new_for_path(GLib.get_tmp_dir()).get_child(WORKSPACE_IPC_FILENAME);
                 temp_file.replace_contents(wi.toString(), null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
                 openPrefs();
             });

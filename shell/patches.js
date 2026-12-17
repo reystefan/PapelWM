@@ -526,6 +526,25 @@ export function setupOverrides() {
         saved.call(this, instantly);
     });
 
+    /**
+     * Suppress/replace GNOME Shell's built-in map/destroy/resize actor animations
+     * for windows managed by PaperWM's stabilizer and Niri transitions.
+     *
+     * Why `_shouldAnimateActor` (with stack inspection) is required on GNOME Shell 51:
+     * 1. `WindowManager` connects `this._shellwm.connect('map', this._mapWindow.bind(this))`
+     *    and `'destroy', this._destroyWindow.bind(this)` at shell startup (`ui/windowManager.js`),
+     *    so prototype overrides on `_mapWindow`/`_destroyWindow` are never invoked, and
+     *    extension listeners on `global.window_manager` run after `WindowManager` has already
+     *    queried `_shouldAnimateActor` and started its animation / `await _waitForOverviewToHide()`.
+     * 2. `_shouldAnimate()` returns `true` during `Main.overview.visible && Main.overview.closing`,
+     *    which would otherwise enter `_waitForOverviewToHide()` on map.
+     * 3. `_mapWindow`, `_destroyWindow`, `_minimizeWindow`, and `_unminimizeWindow` all pass
+     *    the exact same `[NORMAL, DIALOG, MODAL_DIALOG]` `types` array, so `types` alone cannot
+     *    distinguish map vs. destroy vs. minimize without interfering with minimize/unminimize.
+     * 4. Calling `Main.wm.skipNextEffect(actor)` speculatively before `destroy` is non-deterministic
+     *    because `workspace::window-removed` has no guaranteed order relative to `destroy` and can
+     *    consume an unrelated `size-change` or `minimize` transition.
+     */
     const WindowManagerClass = WindowManager.WindowManager ?? Main.wm?.constructor;
     if (typeof WindowManagerClass?.prototype?._shouldAnimateActor === 'function') {
         registerOverridePrototype(WindowManagerClass, '_shouldAnimateActor', function (actor, types) {

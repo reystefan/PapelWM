@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+import * as Utils from './core/utils.js';
 import * as WindowState from './core/windowState.js';
 import * as WindowStabilizer from './core/windowStabilizer.js';
 import { CONFIG_DIR_NAME } from './shared/schema.js';

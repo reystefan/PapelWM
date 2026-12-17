@@ -419,6 +419,110 @@ function getLineNumber(text, index) {
     return line;
 }
 
+/**
+ * Extract a balanced `{ ... }` block starting at `openIndex` in comment-free JS,
+ * keeping only depth-1 content so nested subobjects cannot spoof top-level keys.
+ */
+function extractTopLevelObjectText(src, openIndex) {
+    let i = openIndex;
+    let depth = 0;
+    let topLevel = '';
+    const n = src.length;
+
+    while (i < n) {
+        const ch = src[i];
+        if (ch === "'" || ch === '"' || ch === '`') {
+            const quote = ch;
+            let lit = ch;
+            i++;
+            while (i < n && src[i] !== quote) {
+                if (src[i] === '\\' && i + 1 < n) {
+                    lit += src[i] + src[i + 1];
+                    i += 2;
+                } else {
+                    lit += src[i++];
+                }
+            }
+            if (i < n)
+                lit += src[i++];
+            if (depth === 1)
+                topLevel += lit;
+            continue;
+        }
+
+        if (ch === '{') {
+            depth++;
+            if (depth === 1)
+                topLevel += ch;
+            i++;
+            continue;
+        }
+
+        if (ch === '}') {
+            if (depth === 1) {
+                topLevel += ch;
+                return { topLevel, closed: true };
+            }
+            depth--;
+            i++;
+            continue;
+        }
+
+        if (depth === 1)
+            topLevel += ch;
+        i++;
+    }
+
+    return { topLevel, closed: false };
+}
+
+/**
+ * Enforce explicit, valid, unique `GTypeName` on every `GObject.registerClass` call.
+ */
+function validateGObjectGTypeNames(file, noComments, seenGTypeNames, errors) {
+    const registerRe = /\bGObject\s*\.\s*registerClass\s*\(/g;
+    let match;
+    while ((match = registerRe.exec(noComments)) !== null) {
+        const line = getLineNumber(noComments, match.index);
+        let idx = match.index + match[0].length;
+        while (idx < noComments.length && /\s/.test(noComments[idx]))
+            idx++;
+
+        if (noComments[idx] !== '{') {
+            errors.push(`${file}:${line}: GObject.registerClass(...) must pass an explicit metadata object with GTypeName`);
+            continue;
+        }
+
+        const { topLevel, closed } = extractTopLevelObjectText(noComments, idx);
+        if (!closed) {
+            errors.push(`${file}:${line}: Unterminated metadata object in GObject.registerClass(...)`);
+            continue;
+        }
+
+        const gtypeMatch = /(?:^|[{,\s])GTypeName\s*:\s*(['"])([^'"]*)\1/.exec(topLevel);
+        if (!gtypeMatch) {
+            errors.push(`${file}:${line}: GObject.registerClass(...) is missing an explicit GTypeName string literal`);
+            continue;
+        }
+
+        const gtypeName = gtypeMatch[2];
+        if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(gtypeName)) {
+            errors.push(`${file}:${line}: Invalid GTypeName "${gtypeName}"`);
+            continue;
+        }
+
+        const location = `${file}:${line}`;
+        if (seenGTypeNames.has(gtypeName)) {
+            errors.push(
+                `${location}: Duplicate GTypeName "${gtypeName}" (already declared at ${seenGTypeNames.get(gtypeName)})`
+            );
+            continue;
+        }
+
+        seenGTypeNames.set(gtypeName, location);
+    }
+}
+
 function validateMetadata(errors) {
     const metadataPath = path.join(ROOT, 'metadata.json');
     if (!fs.existsSync(metadataPath)) {
@@ -494,6 +598,7 @@ function main() {
 
     const graph = new Map();
     const externalImports = new Map();
+    const seenGTypeNames = new Map();
 
     for (const file of runtimeFiles) {
         const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -522,6 +627,9 @@ function main() {
             const line = getLineNumber(codeOnly, lm.index);
             errors.push(`Disallowed legacy "imports" usage in ${file}:${line} (${lm[0].trim()})`);
         }
+
+        // 4c. Explicit and unique GTypeName on every GObject.registerClass
+        validateGObjectGTypeNames(file, noComments, seenGTypeNames, errors);
     }
 
     // 2. Cycle detection & ratchet
@@ -601,6 +709,7 @@ function main() {
         `(nodes=${totalNodes}/${CYCLE_BASELINE.maxNodes}, edges=${internalEdges}/${CYCLE_BASELINE.maxEdges}) | ` +
         `protected-cycles=${protectedCycleNodes} | ` +
         `prefs-graph=${prefsInfo.visitedCount} files, ext-graph=${extInfo.visitedCount} files | ` +
+        `gtypes=${seenGTypeNames.size} | ` +
         `legacy-imports=0 | ` +
         `metadata.json shell-version=[${meta['shell-version'].join(', ')}]`
     );

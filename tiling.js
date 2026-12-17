@@ -612,7 +612,8 @@ export class Space extends Array {
                 mw._targetWidth = targetWidth;
                 mw._targetHeight = targetHeight;
 
-                if (!mw._paperwmStabilizing && !mw._paperwmResizing && !targetReached && hasNewTarget) {
+                if (!mw._paperwmStabilizing && !mw._paperwmResizing && !mw._paperwmEndingGrab &&
+                    !targetReached && hasNewTarget) {
                     // Explanation for `hasNewTarget` check in commit message
                     mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
                 }
@@ -1039,7 +1040,7 @@ export class Space extends Array {
          * always positioned correctly (synced with clone position).
          */
         this.signals.connect(metaWindow, 'position-changed', w => {
-            if (inGrab || w._paperwmStabilizing || w._paperwmResizing)
+            if (inGrab || w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab)
                 return;
 
             let f = w.get_frame_rect();
@@ -1502,7 +1503,7 @@ export class Space extends Array {
 
             // Guard against races with window teardown: an unmanaging window
             // can crash mutter in meta_window_update_monitor().
-            if (w._paperwmUnmanaging || w._paperwmStabilizing || w._paperwmResizing)
+            if (w._paperwmUnmanaging || w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab)
                 return;
 
             let placeable = this.isPlaceable(w);
@@ -1531,7 +1532,7 @@ export class Space extends Array {
         });
 
         this.visible.forEach(w => {
-            if (w._paperwmStabilizing || w._paperwmResizing || Easer.isEasing(w.clone))
+            if (w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab || Easer.isEasing(w.clone))
                 return;
             this.applyClipToClone(w);
             showWindow(w);
@@ -3748,9 +3749,19 @@ export function registerWindow(metaWindow) {
      * Check when moving window that it's targetHeight is correct.
      */
     signals.connect(actor, 'stage-views-changed', _actor => {
+        if (inGrab || metaWindow._paperwmUnmanaging ||
+            metaWindow._paperwmStabilizing || metaWindow._paperwmResizing ||
+            metaWindow._paperwmEndingGrab ||
+            metaWindow.fullscreen || isMaximized(metaWindow)) {
+            return;
+        }
         const f = metaWindow.get_frame_rect();
-        if (metaWindow._targetHeight !== f.height) {
-            resizeHandler(metaWindow);
+        const targetH = metaWindow._targetHeight;
+        if (typeof targetH === 'number' && targetH > 0 && targetH !== f.height) {
+            const targetW = (typeof metaWindow._targetWidth === 'number' && metaWindow._targetWidth > 0)
+                ? metaWindow._targetWidth
+                : f.width;
+            metaWindow.move_resize_frame(true, f.x, f.y, targetW, targetH);
         }
     });
 
@@ -3787,7 +3798,13 @@ export function registerWindow(metaWindow) {
 
                     const f = metaWindow.get_frame_rect();
                     if (metaWindow._targetHeight !== f.height) {
-                        if (!isNaN(metaWindow._targetHeight)) {
+                        if (typeof metaWindow._targetHeight === 'number' &&
+                            metaWindow._targetHeight > 0 &&
+                            !metaWindow._paperwmStabilizing &&
+                            !metaWindow._paperwmResizing &&
+                            !metaWindow._paperwmEndingGrab &&
+                            !metaWindow.fullscreen &&
+                            !isMaximized(metaWindow)) {
                             metaWindow.move_resize_frame(
                                 true,
                                 f.x,
@@ -3882,6 +3899,7 @@ export function removePaperWMFlags(w) {
     delete w._last_layout_frame;
     delete w._paperwmStabilizing;
     delete w._paperwmResizing;
+    delete w._paperwmEndingGrab;
     delete w._paperwmOnStabilized;
 }
 
@@ -3923,7 +3941,7 @@ export function resizeHandler(metaWindow) {
     if (inGrab && inGrab.window === metaWindow)
         return;
 
-    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing)
+    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing || metaWindow._paperwmEndingGrab)
         return;
 
     // Reached asynchronously (Meta.LaterType.RESIZE); the window may have
@@ -3938,6 +3956,8 @@ export function resizeHandler(metaWindow) {
     }
 
     const f = metaWindow.get_frame_rect();
+    const targetWidth = metaWindow._targetWidth;
+    const targetHeight = metaWindow._targetHeight;
     metaWindow._targetWidth = null;
     metaWindow._targetHeight = null;
 
@@ -3953,7 +3973,7 @@ export function resizeHandler(metaWindow) {
 
     let needLayout = false;
     // if target width differs ==> layout
-    if (metaWindow._targetWidth !== f.width || metaWindow._targetHeight !== f.height) {
+    if (targetWidth !== f.width || targetHeight !== f.height) {
         needLayout = true;
     }
 

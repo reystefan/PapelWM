@@ -25,11 +25,124 @@ function setCursorGrabbing(cursorType) {
 }
 
 let dragDriftTimeout;
+const pendingGrabCleanups = new Set();
+
+function cancelPendingGrabCleanups(targetWindow = null) {
+    for (const entry of [...pendingGrabCleanups]) {
+        if (targetWindow === null || entry.metaWindow === targetWindow) {
+            entry.cancel();
+        }
+    }
+}
+
+/**
+ * Cancels Mutter's suspended Wayland grab via virtual Escape and, for tiled drops,
+ * defers applying target dimensions until after Mutter's grab-op-end revert settles.
+ */
+function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
+    let idleLaterId = 0;
+    let grabEndSignalId = 0;
+    let fallbackTimeoutId = 0;
+    let redrawLaterId = 0;
+    let cancelled = false;
+    let triggered = false;
+
+    const entry = {
+        metaWindow,
+        cancel() {
+            if (cancelled)
+                return;
+            cancelled = true;
+            const laters = global.compositor.get_laters();
+            if (idleLaterId) {
+                laters.remove(idleLaterId);
+                idleLaterId = 0;
+            }
+            if (redrawLaterId) {
+                laters.remove(redrawLaterId);
+                redrawLaterId = 0;
+            }
+            if (grabEndSignalId) {
+                global.display.disconnect(grabEndSignalId);
+                grabEndSignalId = 0;
+            }
+            if (fallbackTimeoutId) {
+                Utils.timeout_remove(fallbackTimeoutId);
+                fallbackTimeoutId = 0;
+            }
+            delete metaWindow._paperwmEndingGrab;
+            pendingGrabCleanups.delete(entry);
+        },
+    };
+
+    const onGrabEnded = () => {
+        if (cancelled || triggered)
+            return;
+        triggered = true;
+        if (grabEndSignalId) {
+            global.display.disconnect(grabEndSignalId);
+            grabEndSignalId = 0;
+        }
+        if (fallbackTimeoutId) {
+            Utils.timeout_remove(fallbackTimeoutId);
+            fallbackTimeoutId = 0;
+        }
+        redrawLaterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+            redrawLaterId = 0;
+            pendingGrabCleanups.delete(entry);
+            delete metaWindow._paperwmEndingGrab;
+            if (cancelled || metaWindow._paperwmUnmanaging || metaWindow.get_compositor_private() === null)
+                return;
+            const curSpace = Tiling.spaces?.spaceOfWindow(metaWindow);
+            if (curSpace && curSpace.indexOf(metaWindow) !== -1) {
+                const f = metaWindow.get_frame_rect();
+                const tw = metaWindow._targetWidth;
+                const th = metaWindow._targetHeight;
+                if (typeof tw === 'number' && tw > 0 &&
+                    typeof th === 'number' && th > 0 &&
+                    !metaWindow.fullscreen && !Tiling.isMaximized(metaWindow) &&
+                    !metaWindow._paperwmStabilizing && !metaWindow._paperwmResizing &&
+                    (f.width !== tw || f.height !== th)) {
+                    metaWindow.move_resize_frame(true, f.x, f.y, tw, th);
+                }
+                curSpace.moveDone();
+            }
+        });
+    };
+
+    pendingGrabCleanups.add(entry);
+    idleLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+        idleLaterId = 0;
+        if (cancelled)
+            return;
+
+        if (isTiledDrop) {
+            grabEndSignalId = global.display.connect('grab-op-end', (_display, w) => {
+                if (w === metaWindow)
+                    onGrabEnded();
+            });
+            fallbackTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+                fallbackTimeoutId = 0;
+                onGrabEnded();
+                return GLib.SOURCE_REMOVE;
+            });
+        } else {
+            pendingGrabCleanups.delete(entry);
+        }
+
+        let time = Clutter.get_current_event_time();
+        // Fakes an 'Escape' keypress to break Mutter's Wayland grab (works for both Touch and Pointer)
+        getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
+        getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
+    });
+}
+
 export function enable() {
 
 }
 
 export function disable() {
+    cancelPendingGrabCleanups();
     grabbed = null;
     Utils.timeout_remove(dragDriftTimeout);
     dragDriftTimeout = null;
@@ -68,6 +181,7 @@ export class MoveGrab {
             Scratch.isScratchWindow(metaWindow));
 
         this.dndTargets = [];
+        this._mutterGrabActive = false;
     }
 
     begin({ center } = {}) {
@@ -77,7 +191,9 @@ export class MoveGrab {
         if (grabbed)
             return;
 
+        cancelPendingGrabCleanups(this.window);
         grabbed = true;
+        this._mutterGrabActive = true;
         global.display.end_grab_op?.(global.get_current_time());
         setCursorGrabbing(true);
         this.dispatcher = new Navigator.getActionDispatcher(DispatcherMode.POINTER);
@@ -125,6 +241,11 @@ export class MoveGrab {
         this.signals.connect(global.display, "window-entered-monitor",
             this.beginDnD.bind(this)
         );
+        this.signals.connect(global.display, "grab-op-end", (_display, w) => {
+            if (w === this.window) {
+                this._mutterGrabActive = false;
+            }
+        });
 
         this.scrollAnchor = x;
         space.startAnimate();
@@ -438,6 +559,10 @@ export class MoveGrab {
         grabbed = null;
         Utils.timeout_remove(dragDriftTimeout);
         console.debug("#grab", "end");
+        const needsMutterGrabCancel = !global.display.end_grab_op &&
+            this.wasTiled &&
+            this._mutterGrabActive;
+        this._mutterGrabActive = false;
         this.signals.destroy();
         this.signals = null;
 
@@ -445,6 +570,16 @@ export class MoveGrab {
         let actor = metaWindow.get_compositor_private();
         let clone = metaWindow.clone;
         let [gx, gy] = global.get_pointer();
+
+        const isTiledDrop = Boolean(
+            clone && (
+                (this.dnd && this.dndTarget) ||
+                (!this.dnd && this.initialSpace.indexOf(metaWindow) !== -1)
+            )
+        );
+        if (needsMutterGrabCancel && isTiledDrop) {
+            metaWindow._paperwmEndingGrab = true;
+        }
 
         this.zoneActors.forEach(actor => actor.destroy());
         let params = {
@@ -549,7 +684,9 @@ export class MoveGrab {
         // and layout will work correctly etc.
         this.window = null;
 
-        this.initialSpace.layout();
+        if (!this.dnd || !this.dndTarget || this.dndTarget.space !== this.initialSpace) {
+            this.initialSpace.layout();
+        }
         // ensure window is properly activated after layout/ensureViewport tweens
         Utils.later_add(Meta.LaterType.IDLE, () => {
             metaWindow?.get_workspace() && Main.activateWindow(metaWindow);
@@ -571,15 +708,9 @@ export class MoveGrab {
          * may still be in progress, which is okay, but won't be ended
          * until we "click out".  We do this here if needed.
          */
-        Utils.later_add(Meta.LaterType.IDLE, () => {
-            if (!global.display.end_grab_op && this.wasTiled) {
-                let time = Clutter.get_current_event_time();
-                
-                // Fakes an 'Escape' keypress to break Mutter's Wayland grab (works for both Touch and Pointer)
-                getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
-                getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
-            }
-        });
+        if (needsMutterGrabCancel) {
+            scheduleMutterGrabCancel(metaWindow, isTiledDrop);
+        }
     }
 
     activateDndTarget(zone, first) {

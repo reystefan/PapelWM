@@ -175,7 +175,7 @@ function isEmptyBinding(combo) {
 }
 
 const Combo = GObject.registerClass({
-    GTypeName: 'Combo',
+    GTypeName: 'PapelWMCombo',
     Properties: {
         keycode: GObject.ParamSpec.uint(
             'keycode',
@@ -279,7 +279,7 @@ const Combo = GObject.registerClass({
 });
 
 const Keybinding = GObject.registerClass({
-    GTypeName: 'Keybinding',
+    GTypeName: 'PapelWMKeybinding',
     Implements: [Gio.ListModel],
     Properties: {
         section: GObject.ParamSpec.string(
@@ -495,7 +495,7 @@ const Keybinding = GObject.registerClass({
 });
 
 export const KeybindingsModel = GObject.registerClass({
-    GTypeName: 'KeybindingsModel',
+    GTypeName: 'PapelWMKeybindingsModel',
     Implements: [Gio.ListModel],
     Signals: {
         'collisions-changed': {
@@ -607,7 +607,7 @@ export const KeybindingsModel = GObject.registerClass({
 });
 
 const ComboRow = GObject.registerClass({
-    GTypeName: 'ComboRow',
+    GTypeName: 'PapelWMComboRow',
     Template: GLib.uri_resolve_relative(import.meta.url, './KeybindingsComboRow.ui', GLib.UriFlags.NONE),
     InternalChildren: [
         'stack',
@@ -841,7 +841,7 @@ const ComboRow = GObject.registerClass({
 });
 
 const KeybindingsRow = GObject.registerClass({
-    GTypeName: 'KeybindingsRow',
+    GTypeName: 'PapelWMKeybindingsRow',
     Template: GLib.uri_resolve_relative(import.meta.url, './KeybindingsRow.ui', GLib.UriFlags.NONE),
     InternalChildren: [
         'header',
@@ -1011,7 +1011,7 @@ const KeybindingsRow = GObject.registerClass({
 });
 
 export const KeybindingsPane = GObject.registerClass({
-    GTypeName: 'KeybindingsPane',
+    GTypeName: 'PapelWMKeybindingsPane',
     Template: GLib.uri_resolve_relative(import.meta.url, './KeybindingsPane.ui', GLib.UriFlags.NONE),
     InternalChildren: [
         'search',

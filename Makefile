@@ -5,12 +5,12 @@ XDG_DATA_HOME := ${HOME}/.local/share
 endif
 
 SOURCE      := $$PWD
-EXT_ID      := paperwm@paperwm.github.com
+EXT_ID      := papelwm@reystefan.github.com
 EXT_DIR     := $(XDG_DATA_HOME)/gnome-shell/extensions
 TARGET      := $(EXT_DIR)/$(EXT_ID)
 
 CONFIG_FILES   = config/user.css
-GSCHEMA_FILES  = schemas/org.gnome.shell.extensions.paperwm.gschema.xml
+GSCHEMA_FILES  = schemas/org.gnome.shell.extensions.papelwm.gschema.xml
 JS_FILES       = $(wildcard *.js) $(wildcard shared/*.js) $(wildcard core/*.js) $(wildcard niri/*.js) $(wildcard overview/*.js) $(wildcard tiling/*.js) $(wildcard ui/*.js) $(wildcard shell/*.js) $(wildcard prefs/*.js)
 UI_FILES       = $(wildcard prefs/*.ui)
 RESOURCE_FILES = $(wildcard resources/*)
@@ -37,14 +37,14 @@ SHELL=/bin/bash
 ## Update compiled files
 all: $(RELEASE_FILES)
 
-## Install PaperWM on this system
+## Install PapelWM on this system
 install: schemas/gschemas.compiled
 	@if [[ ! -L "$(TARGET)" && -d "$(TARGET)" ]]; \
 	then                                    \
 		echo;                               \
 		echo "INSTALL FAILED:";             \
 		echo;                               \
-		echo "A previous (non-symlinked) installation of PaperWM already exists at:"; \
+		echo "A previous (non-symlinked) installation of PapelWM already exists at:"; \
 		echo "'$(TARGET)'.";                   \
 		echo;                               \
 		echo "Please remove the installed version from that path and re-run this install script."; \
@@ -58,14 +58,14 @@ install: schemas/gschemas.compiled
 	@echo
 	@echo "INSTALL SUCCESSFUL:"
 	@echo
-	@echo "If this is the first time installing PaperWM, then please logout/login"
-	@echo "and enable the PaperWM extension, either with the GNOME Extensions application,"
+	@echo "If this is the first time installing PapelWM, then please logout/login"
+	@echo "and enable the PapelWM extension, either with the GNOME Extensions application,"
 	@echo "or manually by executing the following command from a terminal:"
 	@echo
 	@echo "gnome-extensions enable $(EXT_ID)"
 	@echo
 
-## Uninstall PaperWM from this system
+## Uninstall PapelWM from this system
 uninstall:
 	@$(call rich_echo,"GNOME_EXT_DISABLE", "$(EXT_ID)")
 	@$(GNOME_EXT_DISABLE) $(EXT_ID)

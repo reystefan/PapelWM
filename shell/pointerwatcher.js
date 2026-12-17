@@ -83,7 +83,7 @@ class PointerWatcher {
                 return GLib.SOURCE_CONTINUE;
             });
         GLib.Source.set_name_by_id(
-            this._timeoutId, '[paperwm] pointer watcher');
+            this._timeoutId, '[papelwm] pointer watcher');
     }
 
     _removeSource() {

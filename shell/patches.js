@@ -86,7 +86,7 @@ export function registerOverrideProp(obj, name, override, warn = true, scope = '
     // check if prop exists
     const exists = obj?.[name];
     if (!exists && warn) {
-        console.warn(`#PaperWM: attempt to override prop for '${name}' failed: is null or undefined`);
+        console.warn(`#PapelWM: attempt to override prop for '${name}' failed: is null or undefined`);
     }
 
     let props = savedProps.get(obj);
@@ -109,7 +109,7 @@ export function registerOverridePrototype(obj, name, override, scope = 'default'
     // check if method for prototype exists
     const exists = obj?.prototype?.[name];
     if (!exists) {
-        console.warn(`#PaperWM: attempt to override prototype for '${name}' failed: is null or undefined`);
+        console.warn(`#PapelWM: attempt to override prototype for '${name}' failed: is null or undefined`);
     }
 
     registerOverrideProp(obj.prototype, name, override, true, scope);
@@ -744,8 +744,8 @@ export function _checkWorkspaces() {
 
         if (created > 0) {
             Main.notify(
-                `PaperWM (created ${created} workspaces)`,
-                `PaperWM requires a minimum of ${minimum} workspaces for you monitor configuration.`
+                `PapelWM (created ${created} workspaces)`,
+                `PapelWM requires a minimum of ${minimum} workspaces for you monitor configuration.`
             );
         }
 

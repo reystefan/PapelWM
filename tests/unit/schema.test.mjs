@@ -20,6 +20,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 describe('shared/schema', () => {
     it('exports consistent EGO-compliant schema IDs, paths, and filenames', () => {
+        assert.equal(EXTENSION_SLUG, 'papelwm');
         assert.match(EXTENSION_SLUG, /^[a-z0-9-]+$/);
         assert.equal(SCHEMA_ID, `org.gnome.shell.extensions.${EXTENSION_SLUG}`);
         assert.equal(KEYBINDINGS_SCHEMA_ID, `${SCHEMA_ID}.keybindings`);

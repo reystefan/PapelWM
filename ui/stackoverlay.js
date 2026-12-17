@@ -108,13 +108,13 @@ export function enableMultimonitorSupport() {
             // Forcing PaperWM's selected window here can leave input focus stale.
             space?.activate(false, false);
         });
-    console.debug('paperwm multimonitor support is ENABLED');
+    console.debug('papelwm multimonitor support is ENABLED');
 }
 
 export function disableMultimonitorSupport() {
     pointerWatch?.remove();
     pointerWatch = null;
-    console.debug('paperwm multimonitor support is DISABLED');
+    console.debug('papelwm multimonitor support is DISABLED');
 }
 
 export function createAppIcon(metaWindow, size) {

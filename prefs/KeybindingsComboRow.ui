@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <requires lib="gtk" version="4.0" />
-  <template class="ComboRow" parent="GtkListBoxRow">
+  <template class="PapelWMComboRow" parent="GtkListBoxRow">
     <property name="selectable">False</property>
     <property name="activatable">True</property>
     <property name="focusable">True</property>

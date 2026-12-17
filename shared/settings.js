@@ -460,7 +460,7 @@ export function defwinprop(spec) {
 
 /**
  * Adds user-defined winprops from gsettings (as defined in
- * org.gnome.shell.extensions.paperwm.winprops) to the winprops array.
+ * org.gnome.shell.extensions.papelwm.winprops) to the winprops array.
  */
 export function addWinpropsFromGSettings() {
     // add gsetting (user config) winprops
@@ -498,7 +498,7 @@ export function removeGSettingWinpropsFromArray() {
  * Effectively reloads winprops from gsettings.
  * This is a convenience function which removes gsetting winprops from winprops
  * array and then adds the currently defined
- * org.gnome.shell.extensions.paperwm.winprops winprops.
+ * org.gnome.shell.extensions.papelwm.winprops winprops.
  */
 export function reloadWinpropsFromGSettings() {
     removeGSettingWinpropsFromArray();

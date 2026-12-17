@@ -232,7 +232,7 @@ export function createButton(icon_name, accessible_name) {
 
 // registerClass, breaking our somewhat lame registerClass polyfill.
 export const PopupMenuEntry = GObject.registerClass({
-    GTypeName: 'PaperWMPopupMenuEntry',
+    GTypeName: 'PapelWMPopupMenuEntry',
 },
     class PopupMenuEntry extends popupMenu.PopupBaseMenuItem {
         _init(text) {
@@ -343,7 +343,7 @@ export const PopupMenuEntry = GObject.registerClass({
 // }
 
 const BaseIcon = GObject.registerClass({
-    GTypeName: 'PaperWMBaseIcon',
+    GTypeName: 'PapelWMBaseIcon',
 },
     class BaseIcon extends St.Icon {
         _init(
@@ -462,7 +462,7 @@ const BaseIcon = GObject.registerClass({
 );
 
 export const FocusIcon = GObject.registerClass({
-    GTypeName: 'PaperWMFocusIcon',
+    GTypeName: 'PapelWMFocusIcon',
 },
     class FocusIcon extends BaseIcon {
         _init(
@@ -525,7 +525,7 @@ ${this.getKeybindString('switch-focus-mode')}`);
 );
 
 export const FocusButton = GObject.registerClass({
-    GTypeName: 'PaperWMFocusButton',
+    GTypeName: 'PapelWMFocusButton',
 },
     class FocusButton extends panelMenu.Button {
         _init() {
@@ -569,7 +569,7 @@ export const FocusButton = GObject.registerClass({
 );
 
 export const OpenPositionIcon = GObject.registerClass({
-    GTypeName: 'PaperWMOpenPositionIcon',
+    GTypeName: 'PapelWMOpenPositionIcon',
 },
     class OpenPositionIcon extends BaseIcon {
         _init(
@@ -693,7 +693,7 @@ export function setOpenPositionMode(mode) {
 }
 
 export const OpenPositionButton = GObject.registerClass({
-    GTypeName: 'PaperWMOpenPositionButton',
+    GTypeName: 'PapelWMOpenPositionButton',
 },
     class OpenPositionButton extends panelMenu.Button {
         _init() {
@@ -727,7 +727,7 @@ export const OpenPositionButton = GObject.registerClass({
 );
 
 export const WorkspaceMenu = GObject.registerClass({
-    GTypeName: 'PaperWMWorkspaceMenu',
+    GTypeName: 'PapelWMWorkspaceMenu',
 },
     class WorkspaceMenu extends panelMenu.Button {
         _init() {

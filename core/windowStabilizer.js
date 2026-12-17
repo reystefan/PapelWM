@@ -21,7 +21,7 @@ import * as OverviewDnd from '../overview/overviewDnd.js';
 const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
 const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;
 const GEOMETRY_TOLERANCE_PX = 2;
-const OPEN_EFFECT_NAME = 'paperwm-niri-open';
+const OPEN_EFFECT_NAME = 'papelwm-niri-open';
 
 const pendingWindows = new Map();
 const activeOpenClones = new Set();

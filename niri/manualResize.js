@@ -12,7 +12,7 @@ import { captureWindowSnapshot, disconnectSignalList } from './windowClose.js';
 
 const MIN_ANIMATED_RESIZE_PX = 10;
 const RESIZE_BUFFER_WAIT_MS = 48;
-const RESIZE_CROP_EFFECT_NAME = 'paperwm-niri-resize-crop';
+const RESIZE_CROP_EFFECT_NAME = 'papelwm-niri-resize-crop';
 
 const activeResizes = new Map();
 let bridge = null;

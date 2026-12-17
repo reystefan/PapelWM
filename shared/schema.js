@@ -6,7 +6,7 @@
  * safely across `extension.js`, `prefs.js`, runtime modules, and `node --test`.
  */
 
-export const EXTENSION_SLUG = 'paperwm';
+export const EXTENSION_SLUG = 'papelwm';
 
 export const SCHEMA_ID = `org.gnome.shell.extensions.${EXTENSION_SLUG}`;
 export const KEYBINDINGS_SCHEMA_ID = `${SCHEMA_ID}.keybindings`;

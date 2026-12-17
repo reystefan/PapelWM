@@ -1,8 +1,8 @@
 /*
-Users may override the default PaperWM styles to suit their preferences.
+Users may override the default PapelWM styles to suit their preferences.
 Added custom styling in this `user.css` file.
 
-`Disable` and then `enable` PaperWM extension to apply these styles 
+`Disable` and then `enable` PapelWM extension to apply these styles 
 (users do NOT need to logout / login).
 
 DEFAULT STYLES ARE PROVIDED BELOW FOR REFERENCE:
@@ -63,47 +63,47 @@ DEFAULT STYLES ARE PROVIDED BELOW FOR REFERENCE:
     icon-size: 16px;
 }
 
-.paperwm-minimap-selection {
+.papelwm-minimap-selection {
     border-radius: 8px;
 }
 
-.paperwm-clone-shade {
+.papelwm-clone-shade {
     background-color: rgba(0, 0, 0, 0.7);
     border-radius: 7px 7px 0px 0px;
 }
 
-.paperwm-window-position-bar-backdrop {
+.papelwm-window-position-bar-backdrop {
     background-color: rgba(0, 0, 0, 0.35);
 }
 
-.paperwm-window-position-bar {
+.papelwm-window-position-bar {
     border: 0;
     border-radius: 1px;
 }
 
-.paperwm-overview-minimap {
+.papelwm-overview-minimap {
     background-color: rgba(20, 20, 24, 0.65);
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 999px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
-.paperwm-overview-minimap:hover,
-.paperwm-overview-minimap:active {
+.papelwm-overview-minimap:hover,
+.papelwm-overview-minimap:active {
     background-color: rgba(26, 26, 32, 0.82);
     border-color: rgba(255, 255, 255, 0.28);
 }
 
-.paperwm-overview-minimap-window {
+.papelwm-overview-minimap-window {
     background-color: rgba(255, 255, 255, 0.28);
     border-radius: 2px;
 }
 
-.paperwm-overview-minimap-window-selected {
+.papelwm-overview-minimap-window-selected {
     background-color: rgba(53, 132, 228, 0.85);
 }
 
-.paperwm-overview-minimap-viewport {
+.papelwm-overview-minimap-viewport {
     border: 1.5px solid rgba(255, 255, 255, 0.85);
     background-color: rgba(255, 255, 255, 0.14);
     border-radius: 4px;

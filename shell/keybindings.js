@@ -38,8 +38,8 @@ export function enable(extension) {
             const numConflicts = Settings.conflictKeyChanged(settings, key);
             if (numConflicts > 0) {
                 Main.notifyError(
-                    `PaperWM: overriding '${key}' keybind`,
-                    `this Gnome Keybind will be restored when PaperWM is disabled`);
+                    `PapelWM: overriding '${key}' keybind`,
+                    `this Gnome Keybind will be restored when PapelWM is disabled`);
             }
         });
     });
@@ -468,7 +468,7 @@ export function bindkey(keystr, actionName = null, handler = null, options = {})
         let message;
         let boundAction = keycomboMap[keycombo];
         if (boundAction) {
-            message = `${keystr} already bound to paperwm action: ${boundAction.name}`;
+            message = `${keystr} already bound to papelwm action: ${boundAction.name}`;
         } else {
             let boundId = getBoundActionId(keystr);
             if (boundId !== Meta.KeyBindingAction.NONE) {
@@ -487,7 +487,7 @@ export function bindkey(keystr, actionName = null, handler = null, options = {})
         }
 
         Main.notifyError(
-            "PaperWM (user.js): Could not enable keybinding",
+            "PapelWM: Could not enable keybinding",
             `Tried to bind ${keystr} to ${actionName}\n${message}`);
     }
 

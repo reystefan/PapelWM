@@ -193,7 +193,7 @@ export class StripDragFeedback {
         // Sibling overlay inside Workspace (BinLayout) because WorkspaceLayout ignores non-slot children in _container
         if (!this._indicatorLayer) {
             this._indicatorLayer = new Clutter.Actor({
-                name: 'paperwm-overview-drop-layer',
+                name: 'papelwm-overview-drop-layer',
                 reactive: false,
                 x_expand: true,
                 y_expand: true,
@@ -207,8 +207,8 @@ export class StripDragFeedback {
         }
 
         this.dropIndicator = new St.Widget({
-            name: 'paperwm-overview-drop-indicator',
-            style_class: 'paperwm-overview-drop-indicator',
+            name: 'papelwm-overview-drop-indicator',
+            style_class: 'papelwm-overview-drop-indicator',
             reactive: false,
             visible: false,
         });
@@ -240,8 +240,8 @@ export class StripDragFeedback {
 
         indicator.set_style_class_name(
             this.dropTarget.kind === 'stack'
-                ? 'paperwm-overview-drop-indicator paperwm-overview-drop-stack'
-                : 'paperwm-overview-drop-indicator paperwm-overview-drop-column'
+                ? 'papelwm-overview-drop-indicator papelwm-overview-drop-stack'
+                : 'papelwm-overview-drop-indicator papelwm-overview-drop-column'
         );
 
         if (this._indicatorLayer && this._state.workspace)

@@ -46,7 +46,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
        to create custom new window handlers.
 
      - Patches is used for monkey patching gnome shell behavior which simply
-       doesn't fit paperwm.
+       doesn't fit PapelWM.
 
      - topbar adds the workspace name to the topbar and styles it.
 
@@ -54,11 +54,11 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
      Notes of ordering:
         - several modules import settings, so settings should be before them;
-          - settings.js should not depend on other paperwm modules;
+          - settings.js should not depend on other PapelWM modules;
         - Settings should be before Patches (for reverse order disable);
  */
 
-export default class PaperWM extends Extension {
+export default class PapelWM extends Extension {
     modules = [
         Utils, Settings, WindowState, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
@@ -68,7 +68,7 @@ export default class PaperWM extends Extension {
     #userStylesheet = null;
 
     enable() {
-        console.debug('#PaperWM enabled');
+        console.debug('#PapelWM enabled');
         this.enableUserConfig();
         this.enableUserStylesheet();
 
@@ -118,7 +118,7 @@ export default class PaperWM extends Extension {
     }
 
     disable() {
-        console.debug('#PaperWM disabled');
+        console.debug('#PapelWM disabled');
         this.prepareForDisable();
         [...this.modules].reverse().forEach(m => {
             if (m['disable']) {
@@ -130,12 +130,12 @@ export default class PaperWM extends Extension {
     }
 
     /**
-     * Prepares PaperWM for disable across modules.
+     * Prepares PapelWM for disable across modules.
      */
     prepareForDisable() {
         /**
          * Finish any navigation (e.g. workspace switch view).
-         * Can put PaperWM in a breakable state of lock/disable
+         * Can put PapelWM in a breakable state of lock/disable
          * while navigating.
          */
         Navigator.finishNavigation();
@@ -168,7 +168,7 @@ export default class PaperWM extends Extension {
                 const user = this.dir.get_child("config/user.css");
                 user.copy(configDir.get_child("user.css"), Gio.FileCopyFlags.NONE, null, null);
             } catch (error) {
-                console.error('PaperWM', `could not install user.css: ${error}`);
+                console.error('PapelWM', `could not install user.css: ${error}`);
             }
         }
     }
@@ -186,7 +186,7 @@ export default class PaperWM extends Extension {
             try {
                 this.installConfig();
             } catch (e) {
-                console.error('PaperWM', `Failed to create user configuration folder: ${e.message}`);
+                console.error('PapelWM', `Failed to create user configuration folder: ${e.message}`);
             }
         }
 

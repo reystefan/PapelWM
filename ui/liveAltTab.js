@@ -35,7 +35,7 @@ export function liveAltTabScratch(meta_window, space, { _display, _screen, bindi
 }
 
 export const LiveAltTab = GObject.registerClass({
-    GTypeName: 'PaperWMLiveAltTab',
+    GTypeName: 'PapelWMLiveAltTab',
 },
     class LiveAltTab extends AltTab.WindowSwitcherPopup {
         _init(reverse, scratchOnly) {

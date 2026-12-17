@@ -8,7 +8,7 @@ import { NiriOpenCloseEffect } from './shaders.js';
 import { driver as NiriDriver, animationsAllowed } from './driver.js';
 
 const PENDING_CLOSE_TTL_MS = 250;
-const CLOSE_EFFECT_NAME = 'paperwm-niri-close';
+const CLOSE_EFFECT_NAME = 'papelwm-niri-close';
 
 const activeClosingActors = new Map();
 const pendingCloses = new Map();

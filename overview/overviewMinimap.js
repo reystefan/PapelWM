@@ -72,7 +72,7 @@ export class OverviewMinimap {
 
         if (!this._minimapLayer) {
             this._minimapLayer = new Clutter.Actor({
-                name: 'paperwm-overview-minimap-layer',
+                name: 'papelwm-overview-minimap-layer',
                 reactive: false,
                 x_expand: true,
                 y_expand: true,
@@ -86,8 +86,8 @@ export class OverviewMinimap {
         }
 
         const track = new St.Widget({
-            name: 'paperwm-overview-minimap',
-            style_class: 'paperwm-overview-minimap',
+            name: 'papelwm-overview-minimap',
+            style_class: 'papelwm-overview-minimap',
             reactive: true,
             track_hover: true,
             visible: false,
@@ -107,7 +107,7 @@ export class OverviewMinimap {
         track.add_child(this._minimapColumnsBox);
 
         this._minimapViewport = new St.Widget({
-            style_class: 'paperwm-overview-minimap-viewport',
+            style_class: 'papelwm-overview-minimap-viewport',
             reactive: false,
         });
         track.add_child(this._minimapViewport);
@@ -295,8 +295,8 @@ export class OverviewMinimap {
                     const isSelected = winEntry.metaWindow === selectedWin;
                     const winWidget = new St.Widget({
                         style_class: isSelected
-                            ? 'paperwm-overview-minimap-window paperwm-overview-minimap-window-selected'
-                            : 'paperwm-overview-minimap-window',
+                            ? 'papelwm-overview-minimap-window papelwm-overview-minimap-window-selected'
+                            : 'papelwm-overview-minimap-window',
                         reactive: false,
                         x: 0,
                         y: Math.min(Math.max(0, innerH - 2), winTop),

@@ -1,9 +1,9 @@
 {
-  "uuid": "paperwm@paperwm.github.com",
-  "name": "PaperWM",
-  "description": "Tiling window manager with a twist",
-  "url": "https://github.com/paperwm/PaperWM",
-  "settings-schema": "org.gnome.shell.extensions.paperwm",
+  "uuid": "papelwm@reystefan.github.com",
+  "name": "PapelWM — Niri Style Animated Tiling",
+  "description": "Independent fork of PaperWM (GPLv3) for GNOME Shell 51 (Wayland) featuring Niri-inspired analytical spring animations and GPU shaders, a Wayland window open stabilizer, and a 1:1 scrollable Overview with adaptive zoom, interactive mini-minimap, and drag-and-drop.",
+  "url": "https://github.com/reystefan/PapelWM",
+  "settings-schema": "org.gnome.shell.extensions.papelwm",
   "shell-version": [ "51" ],
   "version-name": "51.0.0"
 }

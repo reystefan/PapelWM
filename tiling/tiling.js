@@ -344,7 +344,7 @@ export class Space extends Array {
 
         const selection = new St.Widget({
             name: 'selection',
-            style_class: 'paperwm-selection tile-preview',
+            style_class: 'papelwm-selection tile-preview',
         });
         this.selection = selection;
         // initial state is shown (unless border-size is 0)
@@ -384,7 +384,7 @@ export class Space extends Array {
 
         this.windowPositionBarBackdrop = new St.Widget({
             name: 'windowPositionBarBackdrop',
-            style_class: 'paperwm-window-position-bar-backdrop',
+            style_class: 'papelwm-window-position-bar-backdrop',
             reactive: true,
         });
         signals.connect(this.windowPositionBarBackdrop, 'scroll-event', (_actor, event) => {
@@ -392,7 +392,7 @@ export class Space extends Array {
         });
         this.windowPositionBar = new St.Widget({
             name: 'windowPositionBar',
-            style_class: 'paperwm-window-position-bar tile-preview',
+            style_class: 'papelwm-window-position-bar tile-preview',
         });
         this.windowPositionBar.hide(); // default on empty space
         Utils.actor_raise(this.windowPositionBar);
@@ -1786,7 +1786,7 @@ export class Space extends Array {
         if (Settings.prefs.selection_border_size <= 0) {
             return;
         }
-        this.selection.set_style_class_name('paperwm-selection tile-preview');
+        this.selection.set_style_class_name('papelwm-selection tile-preview');
     }
 
     setSelectionActive() {
@@ -2990,7 +2990,7 @@ export const Spaces = class Spaces extends Map {
 
         if (this.lteSpacesThanMonitors(
             (s, m) => Main.notify(
-                `PaperWM (cannot move workspace)`,
+                `PapelWM (cannot move workspace)`,
                 `You need at least ${m + 1} workspaces to complete this operation.`
             )
         )) {
@@ -3042,7 +3042,7 @@ export const Spaces = class Spaces extends Map {
 
         if (this.lteSpacesThanMonitors(
             (s, m) => Main.notify(
-                `PaperWM (cannot swap workspaces)`,
+                `PapelWM (cannot swap workspaces)`,
                 `You need at least ${m + 1} workspaces to complete this operation.`
             )
         )) {
@@ -4003,7 +4003,7 @@ export function registerWindow(metaWindow) {
     clone.add_child(cloneActor);
 
     // create shade
-    const shade = new St.Widget({ style_class: 'paperwm-clone-shade' });
+    const shade = new St.Widget({ style_class: 'papelwm-clone-shade' });
     // default opacity
     clone.add_child(shade);
     Utils.actor_raise(shade);
@@ -4707,7 +4707,7 @@ export function insertWindow(metaWindow, options = {}) {
         const newspace = spaces.spaceOfIndex(overwriteSpace);
         if (!newspace) {
             Main.notify(
-                `PaperWM [winprop]: cannot open window on workspace ${overwriteSpace} (index)`,
+                `PapelWM [winprop]: cannot open window on workspace ${overwriteSpace} (index)`,
                 `"${metaWindow?.title}" cannot be opened on workspace with index ${overwriteSpace} 
 (workspace not found). Opening on current workspace instead.`
             );

@@ -3,7 +3,7 @@ import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
 export const WinpropsPane = GObject.registerClass({
-    GTypeName: 'WinpropsPane',
+    GTypeName: 'PapelWMWinpropsPane',
     Template: GLib.uri_resolve_relative(import.meta.url, './WinpropsPane.ui', GLib.UriFlags.NONE),
     InternalChildren: [
         'search',
@@ -94,7 +94,7 @@ export const WinpropsPane = GObject.registerClass({
 });
 
 export const WinpropsRow = GObject.registerClass({
-    GTypeName: 'WinpropsRow',
+    GTypeName: 'PapelWMWinpropsRow',
     Template: GLib.uri_resolve_relative(import.meta.url, './WinpropsRow.ui', GLib.UriFlags.NONE),
     InternalChildren: [
         'header',

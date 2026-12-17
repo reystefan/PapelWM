@@ -20,7 +20,7 @@ export function setIntUniform(effect, name, val) {
  * Niri-style window open/close fragment shader via Clutter.ShaderEffect + Cogl.Snippet.
  */
 export const NiriOpenCloseEffect = GObject.registerClass({
-    GTypeName: 'PaperWMNiriOpenCloseEffect',
+    GTypeName: 'PapelWMNiriOpenCloseEffect',
 }, class NiriOpenCloseEffect extends Clutter.ShaderEffect {
     _init(mode = 'open') {
         super._init();
@@ -79,7 +79,7 @@ export const NiriOpenCloseEffect = GObject.registerClass({
  * Progressive crop-on-grow / crossfade-on-shrink shader via Clutter.ShaderEffect + Cogl.Snippet.
  */
 export const NiriResizeCropEffect = GObject.registerClass({
-    GTypeName: 'PaperWMNiriResizeCropEffect',
+    GTypeName: 'PapelWMNiriResizeCropEffect',
 }, class NiriResizeCropEffect extends Clutter.ShaderEffect {
     _init() {
         super._init();
@@ -139,7 +139,7 @@ export const NiriResizeCropEffect = GObject.registerClass({
  * Horizontal edge-fade shader for overflowing Overview window previews via Clutter.ShaderEffect + Cogl.Snippet.
  */
 export const NiriOverviewEdgeFadeEffect = GObject.registerClass({
-    GTypeName: 'PaperWMNiriOverviewEdgeFadeEffect',
+    GTypeName: 'PapelWMNiriOverviewEdgeFadeEffect',
 }, class NiriOverviewEdgeFadeEffect extends Clutter.ShaderEffect {
     _init() {
         super._init();

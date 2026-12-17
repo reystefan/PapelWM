@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <interface>
   <requires lib="gtk" version="4.0"/>
-  <template class="KeybindingsPane" parent="GtkBox">
+  <template class="PapelWMKeybindingsPane" parent="GtkBox">
     <property name="focusable">False</property>
     <property name="orientation">vertical</property>
     <property name="width_request">580</property>

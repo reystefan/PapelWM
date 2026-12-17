@@ -1,3 +1,5 @@
+import St from 'gi://St';
+
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
@@ -468,45 +470,85 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
     }
 
     computeWindowSlots(layout, area) {
-        const scale = area.width / Math.max(1, layout.workArea.width);
-        const originX = area.x + (this._monitor.x - layout.workArea.x) * scale;
-        const originY = area.y;
+        const baseScale = area.width / Math.max(1, layout.workArea.width);
+        const adaptiveEnabled = Settings.prefs?.overview_adaptive_zoom !== false;
+        const minZoom = Math.max(0.35, Math.min(1.0, Settings.prefs?.overview_min_zoom ?? 0.55));
+        let targetAutoZoom = 1.0;
+        if (adaptiveEnabled &&
+            layout.columns.length > 1 &&
+            layout.totalStripWidth > layout.workArea.width) {
+            targetAutoZoom = Math.max(
+                minZoom,
+                Math.min(1.0, layout.workArea.width / layout.totalStripWidth)
+            );
+        }
 
         const state = OverviewDnd.getStateForLayout(this._layoutManager);
+        const zoomFactor = state ? state.syncZoomFactor(targetAutoZoom) : targetAutoZoom;
+        const scale = baseScale * zoomFactor;
+        const visibleStripWidth = layout.workArea.width / Math.max(0.1, zoomFactor);
+        const originX = area.x + (this._monitor.x - layout.workArea.x) * scale;
         const currentSpaceScrollX = -(this._space?.targetX ?? 0);
 
         let minScrollX;
         let maxScrollX;
-        if (layout.totalStripWidth <= layout.workArea.width) {
-            minScrollX = currentSpaceScrollX;
-            maxScrollX = currentSpaceScrollX;
+        if (layout.totalStripWidth <= visibleStripWidth) {
+            if (zoomFactor >= 0.999) {
+                minScrollX = currentSpaceScrollX;
+                maxScrollX = currentSpaceScrollX;
+            } else {
+                const centeredScrollX =
+                    (layout.totalStripWidth - visibleStripWidth) / 2 - layout.workAreaOffsetX;
+                minScrollX = centeredScrollX;
+                maxScrollX = centeredScrollX;
+            }
         } else {
             minScrollX = -layout.workAreaOffsetX;
-            maxScrollX = layout.totalStripWidth - layout.workArea.width - layout.workAreaOffsetX;
-            if (this._space?.focusMode === Tiling.FocusModes.CENTER && layout.columns.length > 0) {
-                const firstCol = layout.columns[0];
-                const lastCol = layout.columns[layout.columns.length - 1];
-                const firstCentered = firstCol.x -
-                    Math.round((layout.workArea.width - firstCol.width) / 2) -
-                    layout.workAreaOffsetX;
-                const lastCentered = lastCol.x -
-                    Math.round((layout.workArea.width - lastCol.width) / 2) -
-                    layout.workAreaOffsetX;
-                minScrollX = Math.min(minScrollX, firstCentered);
-                maxScrollX = Math.max(maxScrollX, lastCentered);
+            maxScrollX = layout.totalStripWidth - visibleStripWidth - layout.workAreaOffsetX;
+            if (zoomFactor >= 0.999) {
+                if (this._space?.focusMode === Tiling.FocusModes.CENTER && layout.columns.length > 0) {
+                    const firstCol = layout.columns[0];
+                    const lastCol = layout.columns[layout.columns.length - 1];
+                    const firstCentered = firstCol.x -
+                        Math.round((layout.workArea.width - firstCol.width) / 2) -
+                        layout.workAreaOffsetX;
+                    const lastCentered = lastCol.x -
+                        Math.round((layout.workArea.width - lastCol.width) / 2) -
+                        layout.workAreaOffsetX;
+                    minScrollX = Math.min(minScrollX, firstCentered);
+                    maxScrollX = Math.max(maxScrollX, lastCentered);
+                }
+                if (!state?._userScrolled) {
+                    minScrollX = Math.min(minScrollX, currentSpaceScrollX);
+                    maxScrollX = Math.max(maxScrollX, currentSpaceScrollX);
+                }
             }
-            if (!state?._userScrolled) {
-                minScrollX = Math.min(minScrollX, currentSpaceScrollX);
-                maxScrollX = Math.max(maxScrollX, currentSpaceScrollX);
-            }
+        }
+
+        let originY = area.y;
+        if (zoomFactor < 0.999) {
+            const willShowMinimap =
+                Settings.prefs?.overview_show_minimap !== false &&
+                (maxScrollX - minScrollX) > 0.5;
+            const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+            const bottomReserve = willShowMinimap
+                ? Math.min(area.height * 0.14, 30 * scaleFactor)
+                : 0;
+            originY = area.y + Math.max(
+                0,
+                (area.height - bottomReserve - layout.workArea.height * scale) / 2
+            );
         }
 
         let scrollX = currentSpaceScrollX;
         if (state) {
             state.area = { x: area.x, y: area.y, width: area.width, height: area.height };
+            state.baseScale = baseScale;
             state.scale = scale;
+            state.zoomFactor = zoomFactor;
             state.originX = originX;
             state.originY = originY;
+            state.workAreaWidth = layout.workArea.width;
             state.workAreaOffsetX = layout.workAreaOffsetX;
             state.stripTopY = layout.stripTopY;
             state.totalStripWidth = layout.totalStripWidth;
@@ -558,10 +600,10 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
         }
         for (const entry of layout.floatingEntries) {
             slots.push([
-                area.x + entry.x * scale,
-                area.y + entry.y * scale,
-                Math.max(1, entry.width * scale),
-                Math.max(1, entry.height * scale),
+                area.x + entry.x * baseScale,
+                area.y + entry.y * baseScale,
+                Math.max(1, entry.width * baseScale),
+                Math.max(1, entry.height * baseScale),
                 entry.preview,
             ]);
         }

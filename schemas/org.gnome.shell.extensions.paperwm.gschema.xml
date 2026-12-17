@@ -748,6 +748,26 @@
         <summary>Sets the animation when exiting GNOME overview and ensuring selected window is in view. 0:NONE, 1:TRANSLATE, 2:FADE</summary>
     </key>
 
+    <key type="b" name="overview-adaptive-zoom">
+        <default>true</default>
+        <summary>Enable adaptive strip zoom in GNOME Overview when columns overflow</summary>
+    </key>
+
+    <key type="d" name="overview-min-zoom">
+        <default>0.55</default>
+        <summary>Minimum adaptive strip zoom factor in GNOME Overview (0.35 to 1.0)</summary>
+    </key>
+
+    <key type="b" name="overview-edge-fade">
+        <default>true</default>
+        <summary>Enable smooth shader fade on overflowing edge previews in GNOME Overview</summary>
+    </key>
+
+    <key type="b" name="overview-show-minimap">
+        <default>true</default>
+        <summary>Show interactive strip minimap in GNOME Overview when scrollable</summary>
+    </key>
+
     <key type="as" name="winprops">
         <default><![CDATA[[]]]></default>
         <summary>Array of winprops as (JSON) string objects</summary>

@@ -13,8 +13,12 @@ import { NiriAnimator, OverviewLayout, Patches, Scratch, Settings, Tiling, Utils
 const { NIRI_PRESETS } = NiriAnimator;
 
 const OVERVIEW_SCROLL_PROP = '_niri_overview_scroll';
+const OVERVIEW_ZOOM_PROP = '_niri_overview_zoom';
 const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
 const WHEEL_SCROLL_STEP_PX = 140;
+const USER_MIN_ZOOM = 0.35;
+const MAX_ZOOM = 1.0;
+const ZOOM_SCROLL_STEP = 0.10;
 
 const EDGE_TRIGGER_PX = 36;
 const EDGE_DELAY_US = 100_000;      // 100 ms checked inside Clutter.Timeline new-frame tick
@@ -148,12 +152,15 @@ function restoreWindowPreviewToContainer(workspace, source, actor) {
 }
 
 function clearAllDragStates(immediate = false) {
-    if (workspaceStates) {
-        for (const state of workspaceStates.values())
-            state.clearDragFeedback(immediate);
-    }
     const prevSourceWs = activeDrag?.sourceWorkspace ?? null;
     activeDrag = null;
+    if (workspaceStates) {
+        for (const state of workspaceStates.values()) {
+            state._zoomFrozenValue = null;
+            state.clearDragFeedback(immediate);
+            state._syncMinimapInteractivity();
+        }
+    }
     if (prevSourceWs)
         invalidateStripSlots(prevSourceWs, true);
 }
@@ -182,9 +189,17 @@ class WorkspaceStripState {
 
         // Geometry populated by StripLayoutStrategy.computeWindowSlots()
         this.area = { x: 0, y: 0, width: 0, height: 0 };
+        this.baseScale = 1.0;
         this.scale = 1.0;
+        this.zoomFactor = 1.0;
+        this._zoomTarget = 1.0;
+        this._autoZoom = 1.0;
+        this._userZoom = null;
+        this._zoomInitialized = false;
+        this._zoomFrozenValue = null;
         this.originX = 0;
         this.originY = 0;
+        this.workAreaWidth = 0;
         this.workAreaOffsetX = 0;
         this.stripTopY = 0;
         this.totalStripWidth = 0;
@@ -195,6 +210,34 @@ class WorkspaceStripState {
         this.virtualColumns = [];
         this.floatingEntries = [];
         this.windowOffsets = new Map();
+
+        // Edge fade shader effects keyed by WindowPreview
+        this._edgeFadeEffects = new Map();
+
+        // Interactive column minimap overlay
+        this._minimapLayer = null;
+        this._minimapLayerDestroyId = 0;
+        this._minimapTrack = null;
+        this._minimapTrackDestroyId = 0;
+        this._minimapColumnsBox = null;
+        this._minimapViewport = null;
+        this._minimapPanGesture = null;
+        this._minimapDragging = false;
+        this._minimapDragOffsetX = 0;
+        this._minimapTopologyKey = '';
+        this._minimapLaterId = 0;
+        this._minimapLayout = {
+            trackX: 0,
+            trackY: 0,
+            trackW: 0,
+            trackH: 0,
+            padX: 4,
+            padY: 3,
+            innerW: 0,
+            innerH: 0,
+            thumbLeft: 0,
+            thumbW: 0,
+        };
 
         // DnD target and synthetic neighbor-gap spring tracks
         this.dropTarget = null;
@@ -311,8 +354,12 @@ class WorkspaceStripState {
                     this.applyOverviewClip(container.allocation);
                     if (!lm._layoutFrozen && lm._layout)
                         lm._lastBox = null;
+                    this.syncEdgeFades();
+                    this.scheduleMinimapSync();
                 } else {
                     this.clearOverviewClip();
+                    this.clearAllEdgeFades();
+                    this.hideMinimap();
                 }
             });
         }
@@ -397,12 +444,57 @@ class WorkspaceStripState {
 
     _onScrollEvent(event) {
         if (!Main.overview.visible ||
-            !this.canScroll() ||
             !isPaperStripLayout(this.workspace?._container?.layout_manager))
             return Clutter.EVENT_PROPAGATE;
 
         const direction = event.get_scroll_direction();
-        const shiftHeld = (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+        const mods = event.get_state();
+        const ctrlHeld = (mods & Clutter.ModifierType.CONTROL_MASK) !== 0;
+
+        if (ctrlHeld) {
+            let zoomDelta = 0;
+            if (direction === Clutter.ScrollDirection.UP) {
+                zoomDelta = ZOOM_SCROLL_STEP;
+            } else if (direction === Clutter.ScrollDirection.DOWN) {
+                zoomDelta = -ZOOM_SCROLL_STEP;
+            } else if (direction === Clutter.ScrollDirection.SMOOTH) {
+                const [, dy] = event.get_scroll_delta();
+                if (Math.abs(dy) > 0.001) {
+                    if (event.get_scroll_source?.() !== Clutter.ScrollSource.WHEEL)
+                        zoomDelta = -dy * ZOOM_SCROLL_STEP;
+                    else
+                        return Clutter.EVENT_STOP;
+                }
+            }
+
+            if (Math.abs(zoomDelta) > 0.0001) {
+                const baseZoom = this._zoomTarget ?? this.zoomFactor;
+                const nextZoom = clamp(baseZoom + zoomDelta, USER_MIN_ZOOM, MAX_ZOOM);
+                let anchor = null;
+                const container = this.workspace?._container;
+                if (container && this.area.width > 0) {
+                    const [stageX, stageY] = getPointerCoordsAndMods();
+                    const [ok, xWs] = container.transform_stage_point(stageX, stageY);
+                    if (ok) {
+                        const fracX = clamp((xWs - this.area.x) / this.area.width, 0, 1);
+                        const stripX = this.scrollX + (this.workAreaOffsetX ?? 0) + fracX * this._getVisibleStripWidth();
+                        anchor = { stripX, fracX };
+                    }
+                }
+                this._userZoom = nextZoom;
+                if (anchor) {
+                    this._markUserScrolled();
+                    this.stopScroll();
+                }
+                this.animateZoomTo(nextZoom, anchor);
+                return Clutter.EVENT_STOP;
+            }
+        }
+
+        if (!this.canScroll())
+            return Clutter.EVENT_PROPAGATE;
+
+        const shiftHeld = (mods & Clutter.ModifierType.SHIFT_MASK) !== 0;
 
         if (direction === Clutter.ScrollDirection.LEFT) {
             this._markUserScrolled();
@@ -484,6 +576,73 @@ class WorkspaceStripState {
         this._scrollTarget = this.scrollX;
     }
 
+    syncZoomFactor(targetAutoZoom) {
+        if (activeDrag && this._zoomFrozenValue !== null)
+            return this._zoomFrozenValue;
+
+        this._autoZoom = clamp(targetAutoZoom, USER_MIN_ZOOM, MAX_ZOOM);
+        const desired = this._userZoom !== null ? this._userZoom : this._autoZoom;
+        const container = this.workspace?._container;
+
+        if (!this._zoomInitialized || Main.overview.animationInProgress || !shouldAnimate() || !container) {
+            if (container)
+                NiriAnimator.driver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
+            this.zoomFactor = desired;
+            this._zoomTarget = desired;
+            if (!Main.overview.animationInProgress)
+                this._zoomInitialized = true;
+            return this.zoomFactor;
+        }
+
+        if (Math.abs(desired - this._zoomTarget) > 0.002)
+            this.animateZoomTo(desired);
+
+        return this.zoomFactor;
+    }
+
+    animateZoomTo(targetZoom, anchor = null) {
+        const container = this.workspace?._container;
+        if (!container)
+            return;
+
+        const clamped = clamp(targetZoom, USER_MIN_ZOOM, MAX_ZOOM);
+        this._zoomTarget = clamped;
+
+        const applyZoomStep = z => {
+            if (!this.workspace)
+                return;
+            this.zoomFactor = clamp(z, USER_MIN_ZOOM, MAX_ZOOM);
+            if (anchor) {
+                const deskW = this.workAreaWidth || (this.area.width / Math.max(0.1, this.baseScale));
+                const visW = deskW / Math.max(0.1, this.zoomFactor);
+                this.scrollX = anchor.stripX - anchor.fracX * visW - (this.workAreaOffsetX ?? 0);
+                this._scrollTarget = this.scrollX;
+            }
+            invalidateStripSlots(this.workspace, false);
+            if (this.dropTarget && activeDrag?.currentWorkspace === this.workspace)
+                this._updateIndicatorGeometry(true);
+        };
+
+        NiriAnimator.driver.animateSpring(
+            container,
+            OVERVIEW_ZOOM_PROP,
+            clamped,
+            NIRI_PRESETS.overviewOpenClose,
+            {
+                from: this.zoomFactor,
+                onUpdate: val => applyZoomStep(val),
+                onComplete: () => applyZoomStep(this._zoomTarget),
+            }
+        );
+    }
+
+    stopZoom() {
+        const container = this.workspace?._container;
+        if (container)
+            NiriAnimator.driver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
+        this._zoomTarget = this.zoomFactor;
+    }
+
     setScrollImmediate(x) {
         const clamped = clamp(x, this.minScrollX, this.maxScrollX);
         const container = this.workspace?._container;
@@ -509,8 +668,11 @@ class WorkspaceStripState {
     syncInitialScrollFromSpace(space) {
         if (this.scrollInitialized || this._userScrolled || !space)
             return;
-        // In PaperWM, state.scrollX is unified 1:1 with -space.targetX
-        const desiredX = -(space.targetX ?? 0);
+        // Center the active desktop viewport inside the currently zoomed strip viewport
+        const visW = this._getVisibleStripWidth();
+        const deskW = this.workAreaWidth || visW;
+        const desktopCenterX = -(space.targetX ?? 0) + (this.workAreaOffsetX ?? 0) + deskW / 2;
+        const desiredX = desktopCenterX - visW / 2 - (this.workAreaOffsetX ?? 0);
         const initialX = clamp(desiredX, this.minScrollX, this.maxScrollX);
         if (!Main.overview.animationInProgress)
             this.scrollInitialized = true;
@@ -1016,6 +1178,7 @@ class WorkspaceStripState {
     }
 
     settleMotionNow() {
+        this.stopZoom();
         this.setScrollImmediate(this._scrollTarget);
         this._cancelNeighborSprings();
         for (const [win, st] of this.windowOffsets) {
@@ -1030,13 +1193,537 @@ class WorkspaceStripState {
             this._updateIndicatorGeometry(true);
         else if (this.dropIndicator)
             this.dropIndicator.remove_all_transitions();
+        this.syncEdgeFades();
+        this.syncMinimap();
+    }
+
+    clearEdgeFadeForPreview(preview) {
+        const rec = this._edgeFadeEffects.get(preview);
+        if (!rec)
+            return;
+        this._edgeFadeEffects.delete(preview);
+
+        if (rec.destroyId !== 0 && rec.target) {
+            try {
+                rec.target.disconnect(rec.destroyId);
+            } catch (e) {
+                // Target may already be disposed
+            }
+        }
+        if (rec.target && rec.effect) {
+            try {
+                if (rec.effect.get_actor?.() === rec.target)
+                    rec.target.remove_effect(rec.effect);
+            } catch (e) {
+                // Target or effect may already be disposed
+            }
+        }
+    }
+
+    clearAllEdgeFades() {
+        for (const preview of [...this._edgeFadeEffects.keys()])
+            this.clearEdgeFadeForPreview(preview);
+    }
+
+    syncEdgeFades(slots = null) {
+        const lm = this.workspace?._container?.layout_manager;
+        if (Settings.prefs?.overview_edge_fade === false ||
+            !Main.overview.visible ||
+            !isPaperStripLayout(lm) ||
+            this.virtualColumns.length === 0 ||
+            this.area.width <= 1) {
+            this.clearAllEdgeFades();
+            return;
+        }
+
+        const stateAdjValue = lm?._stateAdjustment?.value ?? 1.0;
+        const fadeStrength = clamp((stateAdjValue - 0.15) / 0.85, 0, 1);
+        if (fadeStrength <= 0.01) {
+            this.clearAllEdgeFades();
+            return;
+        }
+
+        const firstCol = this.virtualColumns[0];
+        const lastCol = this.virtualColumns[this.virtualColumns.length - 1];
+        let firstX = firstCol.x;
+        let lastRight = lastCol.x + lastCol.width;
+        for (const item of firstCol.windows) {
+            const ox = this.windowOffsets.get(item.metaWindow)?.x ?? 0;
+            firstX = Math.min(firstX, item.x + ox);
+        }
+        for (const item of lastCol.windows) {
+            const ox = this.windowOffsets.get(item.metaWindow)?.x ?? 0;
+            lastRight = Math.max(lastRight, item.x + ox + item.width);
+        }
+
+        const cardLeft = this.area.x;
+        const cardRight = this.area.x + this.area.width;
+        const stripScreenLeft = this.originX + (firstX - this.scrollX) * this.scale;
+        const stripScreenRight = this.originX + (lastRight - this.scrollX) * this.scale;
+        const hasLeftOverflow = stripScreenLeft < cardLeft - 1.5;
+        const hasRightOverflow = stripScreenRight > cardRight + 1.5;
+
+        if (!hasLeftOverflow && !hasRightOverflow) {
+            this.clearAllEdgeFades();
+            return;
+        }
+
+        const activeSlots = slots ?? lm._windowSlots;
+        if (!Array.isArray(activeSlots) || activeSlots.length === 0) {
+            this.clearAllEdgeFades();
+            return;
+        }
+
+        const slotByPreview = new Map();
+        for (const slot of activeSlots) {
+            const [sx, , sw, , preview] = slot;
+            if (preview)
+                slotByPreview.set(preview, { x: sx, w: sw });
+        }
+
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const fadePx = clamp(this.area.width * 0.08, 40 * scaleFactor, 110 * scaleFactor);
+        const activePreviews = new Set();
+
+        for (const col of this.virtualColumns) {
+            for (const entry of col.windows) {
+                const preview = entry.preview;
+                if (!preview || activeDrag?.preview === preview)
+                    continue;
+                const slot = slotByPreview.get(preview);
+                if (!slot || slot.w <= 1)
+                    continue;
+
+                const slotLeft = slot.x;
+                const slotRight = slot.x + slot.w;
+                const intersectsCard = slotRight > cardLeft + 0.5 && slotLeft < cardRight - 0.5;
+                if (!intersectsCard)
+                    continue;
+
+                const inLeftFade = hasLeftOverflow && slotLeft < cardLeft + fadePx;
+                const inRightFade = hasRightOverflow && slotRight > cardRight - fadePx;
+                if (!inLeftFade && !inRightFade)
+                    continue;
+
+                const target = preview.window_container ?? preview;
+                if (!target)
+                    continue;
+
+                let rec = this._edgeFadeEffects.get(preview);
+                if (rec && rec.target !== target) {
+                    this.clearEdgeFadeForPreview(preview);
+                    rec = null;
+                }
+                if (!rec) {
+                    const effect = new NiriAnimator.NiriOverviewEdgeFadeEffect();
+                    target.add_effect(effect);
+                    const destroyId = target.connect('destroy', () => {
+                        const current = this._edgeFadeEffects.get(preview);
+                        if (current && current.target === target) {
+                            current.destroyId = 0;
+                            this._edgeFadeEffects.delete(preview);
+                        }
+                    });
+                    rec = { target, effect, destroyId };
+                    this._edgeFadeEffects.set(preview, rec);
+                }
+
+                rec.effect.setFade({
+                    leftStart: (cardLeft - slotLeft) / slot.w,
+                    leftEnd: (cardLeft + fadePx - slotLeft) / slot.w,
+                    rightStart: (cardRight - fadePx - slotLeft) / slot.w,
+                    rightEnd: (cardRight - slotLeft) / slot.w,
+                    leftActive: inLeftFade,
+                    rightActive: inRightFade,
+                    strength: fadeStrength,
+                });
+                activePreviews.add(preview);
+            }
+        }
+
+        for (const preview of [...this._edgeFadeEffects.keys()]) {
+            if (!activePreviews.has(preview))
+                this.clearEdgeFadeForPreview(preview);
+        }
+    }
+
+    _syncMinimapInteractivity() {
+        if (!this._minimapTrack)
+            return;
+        this._minimapTrack.reactive = Boolean(!activeDrag && this._minimapTrack.visible);
+    }
+
+    _applyMinimapPointerX(localX, animate = false) {
+        if (!this.canScroll())
+            return;
+        const { padX, innerW, thumbW } = this._minimapLayout;
+        const travelW = Math.max(1, innerW - thumbW);
+        const desiredThumbLeft = clamp(localX - this._minimapDragOffsetX, padX, padX + travelW);
+        const frac = clamp((desiredThumbLeft - padX) / travelW, 0, 1);
+        const targetScroll = this.minScrollX + frac * (this.maxScrollX - this.minScrollX);
+        if (animate)
+            this.animateScrollTo(targetScroll);
+        else
+            this.setScrollImmediate(targetScroll);
+    }
+
+    _ensureMinimap() {
+        if (this._minimapTrack)
+            return this._minimapTrack;
+
+        const ws = this.workspace;
+        if (!ws)
+            return null;
+
+        if (!this._minimapLayer) {
+            this._minimapLayer = new Clutter.Actor({
+                name: 'paperwm-overview-minimap-layer',
+                reactive: false,
+                x_expand: true,
+                y_expand: true,
+                clip_to_allocation: true,
+            });
+            this._minimapLayerDestroyId = this._minimapLayer.connect('destroy', () => {
+                this._minimapLayer = null;
+                this._minimapLayerDestroyId = 0;
+            });
+            ws.add_child(this._minimapLayer);
+        }
+
+        const track = new St.Widget({
+            name: 'paperwm-overview-minimap',
+            style_class: 'paperwm-overview-minimap',
+            reactive: true,
+            track_hover: true,
+            visible: false,
+        });
+        this._minimapTrackDestroyId = track.connect('destroy', () => {
+            this._minimapTrack = null;
+            this._minimapColumnsBox = null;
+            this._minimapViewport = null;
+            this._minimapPanGesture = null;
+            this._minimapTrackDestroyId = 0;
+            this._minimapTopologyKey = '';
+        });
+
+        this._minimapColumnsBox = new Clutter.Actor({
+            reactive: false,
+        });
+        track.add_child(this._minimapColumnsBox);
+
+        this._minimapViewport = new St.Widget({
+            style_class: 'paperwm-overview-minimap-viewport',
+            reactive: false,
+        });
+        track.add_child(this._minimapViewport);
+
+        if (Clutter.PanGesture) {
+            const gesture = new Clutter.PanGesture({
+                pan_axis: Clutter.PanAxis.X,
+                begin_threshold: 0,
+                required_button: Clutter.BUTTON_PRIMARY ?? 1,
+            });
+            gesture.connect('may-recognize', () => {
+                return Boolean(
+                    Main.overview.visible &&
+                    !activeDrag &&
+                    this.canScroll() &&
+                    this._minimapTrack?.visible &&
+                    isPaperStripLayout(this.workspace?._container?.layout_manager)
+                );
+            });
+            gesture.connect('recognize', () => {
+                this._markUserScrolled();
+                this._minimapDragging = true;
+                this._minimapTrack?.add_style_pseudo_class('active');
+                const coords = gesture.get_centroid();
+                const x = coords?.x ?? 0;
+                const { thumbLeft, thumbW } = this._minimapLayout;
+                if (x >= thumbLeft - 4 && x <= thumbLeft + thumbW + 4) {
+                    this.stopScroll();
+                    this._minimapDragOffsetX = clamp(x - thumbLeft, 0, thumbW);
+                } else {
+                    this._minimapDragOffsetX = thumbW / 2;
+                    this._applyMinimapPointerX(x, true);
+                }
+            });
+            gesture.connect('pan-update', () => {
+                if (!this._minimapDragging)
+                    return;
+                const coords = gesture.get_centroid();
+                if (coords)
+                    this._applyMinimapPointerX(coords.x, false);
+            });
+            const endPan = () => {
+                this._minimapDragging = false;
+                this._minimapTrack?.remove_style_pseudo_class('active');
+            };
+            gesture.connect('end', endPan);
+            gesture.connect('cancel', endPan);
+            track.add_action(gesture);
+            this._minimapPanGesture = gesture;
+        }
+
+        this._minimapLayer.add_child(track);
+        this._minimapTrack = track;
+        return track;
+    }
+
+    _cancelMinimapLater() {
+        if (this._minimapLaterId !== 0) {
+            try {
+                global.compositor.get_laters().remove(this._minimapLaterId);
+            } catch (e) {
+                // Later may already be removed
+            }
+            this._minimapLaterId = 0;
+        }
+    }
+
+    scheduleMinimapSync() {
+        if (!this.workspace || this._minimapLaterId !== 0)
+            return;
+        this._minimapLaterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._minimapLaterId = 0;
+            if (this.workspace)
+                this.syncMinimap();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    hideMinimap() {
+        this._cancelMinimapLater();
+        this._minimapDragging = false;
+        if (this._minimapTrack) {
+            this._minimapTrack.remove_style_pseudo_class('active');
+            this._minimapTrack.reactive = false;
+            this._minimapTrack.hide();
+        }
+    }
+
+    syncMinimap() {
+        const lm = this.workspace?._container?.layout_manager;
+        if (Settings.prefs?.overview_show_minimap === false ||
+            !Main.overview.visible ||
+            !isPaperStripLayout(lm) ||
+            !this.canScroll() ||
+            this.virtualColumns.length === 0 ||
+            this.area.width <= 80) {
+            this.hideMinimap();
+            return;
+        }
+
+        const stateAdjValue = lm?._stateAdjustment?.value ?? 1.0;
+        const opacity = Math.round(clamp((stateAdjValue - 0.35) / 0.65, 0, 1) * 255);
+        if (opacity <= 0) {
+            this.hideMinimap();
+            return;
+        }
+
+        const track = this._ensureMinimap();
+        if (!track || !this._minimapColumnsBox || !this._minimapViewport)
+            return;
+
+        if (this._minimapLayer && this.workspace) {
+            if (this._indicatorLayer)
+                this.workspace.set_child_below_sibling(this._minimapLayer, this._indicatorLayer);
+            else
+                this.workspace.set_child_above_sibling(this._minimapLayer, null);
+        }
+
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const trackH = Math.round(clamp(this.area.height * 0.085, 16 * scaleFactor, 24 * scaleFactor));
+        const maxTrackW = Math.max(40, this.area.width - 16 * scaleFactor);
+        const trackW = Math.round(clamp(
+            this.area.width * 0.42,
+            Math.min(maxTrackW, 140 * scaleFactor),
+            Math.min(maxTrackW, 420 * scaleFactor)
+        ));
+        const bottomMargin = Math.round(6 * scaleFactor);
+        const trackX = Math.round(this.area.x + (this.area.width - trackW) / 2);
+        const trackY = Math.round(this.area.y + this.area.height - trackH - bottomMargin);
+
+        const padX = Math.round(4 * scaleFactor);
+        const padY = Math.round(3 * scaleFactor);
+        const innerW = Math.max(8, trackW - 2 * padX);
+        const innerH = Math.max(6, trackH - 2 * padY);
+
+        if (this._minimapLayout.trackX !== trackX || this._minimapLayout.trackY !== trackY)
+            track.set_position(trackX, trackY);
+        if (this._minimapLayout.trackW !== trackW || this._minimapLayout.trackH !== trackH) {
+            track.set_size(trackW, trackH);
+            this._minimapColumnsBox.set_position(0, 0);
+            this._minimapColumnsBox.set_size(trackW, trackH);
+        }
+
+        const visW = this._getVisibleStripWidth();
+        const offsetX = this.workAreaOffsetX ?? 0;
+        const spanMin = Math.min(0, this.virtualColumns[0]?.x ?? 0, this.minScrollX + offsetX);
+        const spanMax = Math.max(this.totalStripWidth, this.maxScrollX + offsetX + visW);
+        const totalSpan = Math.max(1, spanMax - spanMin);
+
+        const space = Tiling.spaces?.spaceOf(this.metaWorkspace);
+        const selectedWin = space?.selectedWindow ?? null;
+        const stripTop = this.stripTopY ?? 0;
+        const workH = Math.max(1, this.workAreaHeight || 600);
+
+        const topoKey = `${innerW}:${innerH}:${Math.round(spanMin)}:${Math.round(totalSpan)}:` +
+            this.virtualColumns.map(c =>
+                `${c.spaceColIndex}:${Math.round(c.x)}:${Math.round(c.width)}:${c.windows.map(w =>
+                    `${w.metaWindow === selectedWin ? 1 : 0},${Math.round(w.y)},${Math.round(w.height)}`
+                ).join(';')}`
+            ).join('|');
+
+        if (topoKey !== this._minimapTopologyKey) {
+            this._minimapColumnsBox.destroy_all_children();
+            for (const col of this.virtualColumns) {
+                const colLeft = Math.round(padX + ((col.x - spanMin) / totalSpan) * innerW);
+                const colW = Math.max(3, Math.round((col.width / totalSpan) * innerW));
+                const colActor = new Clutter.Actor({
+                    reactive: false,
+                    x: colLeft,
+                    y: padY,
+                    width: colW,
+                    height: innerH,
+                });
+                // Metadata preserved for optional per-column app icons in future iterations
+                colActor._spaceColIndex = col.spaceColIndex;
+                colActor._metaWindows = col.windows.map(w => w.metaWindow);
+
+                for (const winEntry of col.windows) {
+                    const relY = clamp((winEntry.y - stripTop) / workH, 0, 1);
+                    const winTop = Math.round(relY * innerH);
+                    const winH = Math.max(2, Math.round((winEntry.height / workH) * innerH));
+                    const isSelected = winEntry.metaWindow === selectedWin;
+                    const winWidget = new St.Widget({
+                        style_class: isSelected
+                            ? 'paperwm-overview-minimap-window paperwm-overview-minimap-window-selected'
+                            : 'paperwm-overview-minimap-window',
+                        reactive: false,
+                        x: 0,
+                        y: Math.min(Math.max(0, innerH - 2), winTop),
+                        width: colW,
+                        height: Math.min(innerH - Math.min(Math.max(0, innerH - 2), winTop), winH),
+                    });
+                    colActor.add_child(winWidget);
+                }
+
+                this._minimapColumnsBox.add_child(colActor);
+            }
+            this._minimapTopologyKey = topoKey;
+        }
+
+        const thumbW = clamp((visW / totalSpan) * innerW, 12, innerW);
+        const scrollFrac = clamp(
+            (this.scrollX - this.minScrollX) / Math.max(0.001, this.maxScrollX - this.minScrollX),
+            0,
+            1
+        );
+        const thumbLeft = padX + scrollFrac * Math.max(0, innerW - thumbW);
+
+        this._minimapViewport.set_position(Math.round(thumbLeft), Math.max(1, padY - 1));
+        this._minimapViewport.set_size(Math.max(8, Math.round(thumbW)), innerH + 2);
+
+        this._minimapLayout = {
+            trackX,
+            trackY,
+            trackW,
+            trackH,
+            padX,
+            padY,
+            innerW,
+            innerH,
+            thumbLeft,
+            thumbW,
+        };
+
+        track.opacity = opacity;
+        track.show();
+        this._syncMinimapInteractivity();
+    }
+
+    _destroyMinimap() {
+        this._cancelMinimapLater();
+        this._minimapDragging = false;
+        this._minimapTopologyKey = '';
+        if (this._minimapTrack) {
+            if (this._minimapPanGesture) {
+                try {
+                    if (this._minimapPanGesture.get_actor?.() === this._minimapTrack)
+                        this._minimapTrack.remove_action(this._minimapPanGesture);
+                } catch (e) {
+                    // Track or gesture may already be disposed
+                }
+                this._minimapPanGesture = null;
+            }
+            if (this._minimapTrackDestroyId !== 0) {
+                try {
+                    this._minimapTrack.disconnect(this._minimapTrackDestroyId);
+                } catch (e) {
+                    // Track may already be disposed
+                }
+                this._minimapTrackDestroyId = 0;
+            }
+            try {
+                this._minimapTrack.destroy();
+            } catch (e) {
+                // Track may already be disposed
+            }
+            this._minimapTrack = null;
+            this._minimapColumnsBox = null;
+            this._minimapViewport = null;
+        }
+        if (this._minimapLayer) {
+            if (this._minimapLayerDestroyId !== 0) {
+                try {
+                    this._minimapLayer.disconnect(this._minimapLayerDestroyId);
+                } catch (e) {
+                    // Layer may already be disposed
+                }
+                this._minimapLayerDestroyId = 0;
+            }
+            try {
+                this._minimapLayer.destroy();
+            } catch (e) {
+                // Layer may already be disposed
+            }
+            this._minimapLayer = null;
+        }
+    }
+
+    _findCenterColumnWindow(space) {
+        if (!this.virtualColumns.length)
+            return space?.findBestVisibleWindow?.() ?? null;
+
+        const visW = this._getVisibleStripWidth();
+        const viewCenterX = this.scrollX + (this.workAreaOffsetX ?? 0) + visW / 2;
+
+        let bestCol = null;
+        let bestDist = Infinity;
+        for (const col of this.virtualColumns) {
+            const colCenter = col.x + col.width / 2;
+            const dist = Math.abs(colCenter - viewCenterX);
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestCol = col;
+            }
+        }
+        if (!bestCol || bestCol.windows.length === 0)
+            return space?.findBestVisibleWindow?.() ?? null;
+
+        if (space?.selectedWindow && bestCol.windows.some(w => w.metaWindow === space.selectedWindow))
+            return space.selectedWindow;
+        return bestCol.windows[0].metaWindow;
     }
 
     destroy(retriggerNativeLayout = false) {
         this.stopEdgeAutoScroll();
         this.stopScroll();
+        this.stopZoom();
         this._cancelNeighborSprings();
+        this.clearAllEdgeFades();
         this.clearOverviewClip();
+        this._destroyMinimap();
 
         if (this.dropIndicator) {
             if (this._indicatorDestroyId !== 0) {
@@ -1493,6 +2180,26 @@ export function enable(_extension) {
     activeDrag = null;
     pendingInterDrop = null;
 
+    const extSettings = _extension?.getSettings?.();
+    if (extSettings) {
+        for (const key of [
+            'overview-adaptive-zoom',
+            'overview-min-zoom',
+            'overview-edge-fade',
+            'overview-show-minimap',
+        ]) {
+            signals.connect(extSettings, `changed::${key}`, () => {
+                if (!Main.overview.visible || !workspaceStates)
+                    return;
+                for (const [ws, st] of workspaceStates) {
+                    if (key === 'overview-adaptive-zoom' || key === 'overview-min-zoom')
+                        st._userZoom = null;
+                    invalidateStripSlots(ws, false);
+                }
+            });
+        }
+    }
+
     stSettings = St.Settings.get();
     if (stSettings) {
         const onMotionSettingChanged = () => {
@@ -1544,6 +2251,8 @@ export function enable(_extension) {
             const slots = this._layoutStrategy.computeWindowSlots(this._layout, availArea);
             const state = getStateForLayout(this);
             state?.syncOverviewClip(rawBox);
+            state?.syncEdgeFades(slots);
+            state?.scheduleMinimapSync();
             state?.flushPendingEnsureWindow();
             return slots;
         }
@@ -1571,6 +2280,9 @@ export function enable(_extension) {
             };
             const state = getOrCreateWorkspaceState(ws);
             if (state) {
+                state._zoomFrozenValue = state.zoomFactor;
+                state.clearEdgeFadeForPreview(this);
+                state._syncMinimapInteractivity();
                 state._markUserScrolled();
                 if (space)
                     state.syncInitialScrollFromSpace(space);
@@ -1683,6 +2395,8 @@ export function enable(_extension) {
             targetSpace.moveWindowInOverview(metaWindow, dropTarget);
 
             activeDrag = null;
+            state._zoomFrozenValue = null;
+            state._syncMinimapInteractivity();
             state.requestEnsureWindow(metaWindow);
             if (!shouldAnimate())
                 state.scrollInitialized = false;
@@ -1698,8 +2412,16 @@ export function enable(_extension) {
             createdUs: GLib.get_monotonic_time(),
         };
         activeDrag = null;
-        if (prevSourceWs && prevSourceWs !== this)
+        state._zoomFrozenValue = null;
+        state._syncMinimapInteractivity();
+        if (prevSourceWs && prevSourceWs !== this) {
+            const prevState = workspaceStates.get(prevSourceWs);
+            if (prevState) {
+                prevState._zoomFrozenValue = null;
+                prevState._syncMinimapInteractivity();
+            }
             invalidateStripSlots(prevSourceWs, true);
+        }
 
         if (isScratch)
             Scratch.unmakeScratch(metaWindow);
@@ -1718,14 +2440,16 @@ export function enable(_extension) {
         if (space && !Scratch.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
             delete space._overviewFocusOverride;
             const state = workspaceStates.get(this);
-            if (state) {
+            state?.stopZoom();
+            if (state && state.zoomFactor >= 0.999) {
                 const desiredTargetX = -Math.round(state.scrollX);
                 space.targetX = desiredTargetX;
                 space.cloneContainer.x = desiredTargetX;
             }
             space.selectedWindow = metaWindow;
             Tiling.ensureViewport(metaWindow, space, { force: true, animate: false });
-            state?.setScrollImmediate(-(space.targetX ?? 0));
+            if (state && state.zoomFactor >= 0.999)
+                state.setScrollImmediate(-(space.targetX ?? 0));
             space.syncWindowFrames();
             invalidateStripSlots(this, false);
         }
@@ -1738,6 +2462,9 @@ export function enable(_extension) {
         for (const state of workspaceStates.values()) {
             state.scrollInitialized = false;
             state._userScrolled = false;
+            state._zoomInitialized = false;
+            state._userZoom = null;
+            state._zoomFrozenValue = null;
         }
     });
 
@@ -1746,7 +2473,8 @@ export function enable(_extension) {
             return;
         for (const [ws, state] of workspaceStates) {
             if (!state._userScrolled &&
-                (!state.scrollInitialized || state._pendingEnsureWindow || state._followWindow)) {
+                (!state.scrollInitialized || !state._zoomInitialized ||
+                 state._pendingEnsureWindow || state._followWindow)) {
                 invalidateStripSlots(ws, false);
             }
         }
@@ -1758,20 +2486,30 @@ export function enable(_extension) {
             return;
         for (const state of workspaceStates.values()) {
             state.stopScroll();
+            state.stopZoom();
             state.clearFollowWindow();
             const space = Tiling.spaces?.spaceOf(state.metaWorkspace);
             if (space && space.monitor?.index === state.monitorIndex) {
                 if (state._userScrolled) {
-                    const desiredTargetX = -Math.round(state.scrollX);
-                    space.targetX = desiredTargetX;
-                    space.cloneContainer.x = desiredTargetX;
-                    if (!space.selectedWindow || !space.isFullyVisible(space.selectedWindow)) {
-                        const best = space.findBestVisibleWindow?.();
-                        if (best)
+                    if (state.zoomFactor >= 0.999) {
+                        const desiredTargetX = -Math.round(state.scrollX);
+                        space.targetX = desiredTargetX;
+                        space.cloneContainer.x = desiredTargetX;
+                        if (!space.selectedWindow || !space.isFullyVisible(space.selectedWindow)) {
+                            const best = space.findBestVisibleWindow?.();
+                            if (best)
+                                space.selectedWindow = best;
+                        }
+                        if (space.selectedWindow)
+                            space._overviewFocusOverride = space.selectedWindow;
+                    } else {
+                        const best = state._findCenterColumnWindow(space);
+                        if (best) {
                             space.selectedWindow = best;
+                            space._overviewFocusOverride = best;
+                            Tiling.ensureViewport(best, space, { force: true, animate: false });
+                        }
                     }
-                    if (space.selectedWindow)
-                        space._overviewFocusOverride = space.selectedWindow;
                 }
                 space.syncWindowFrames();
             }
@@ -1786,8 +2524,14 @@ export function enable(_extension) {
             return;
         for (const state of workspaceStates.values()) {
             state.stopScroll();
+            state.stopZoom();
             state.clearFollowWindow();
             state._userScrolled = false;
+            state._userZoom = null;
+            state._zoomInitialized = false;
+            state._zoomFrozenValue = null;
+            state.clearAllEdgeFades();
+            state.hideMinimap();
             state.clearOverviewClip();
             state.scrollInitialized = false;
         }

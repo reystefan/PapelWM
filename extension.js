@@ -103,10 +103,11 @@ export default class PaperWM extends Extension {
             ensureViewport: (metaWindow, space, options) => Tiling.ensureViewport(metaWindow, space, options),
             isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
             unmakeScratch: metaWindow => Scratch.unmakeScratch(metaWindow),
-            registerOverridePrototype: (cls, name, override) => Patches.registerOverridePrototype(cls, name, override),
+            registerOverridePrototype: (cls, name, override, scope) =>
+                Patches.registerOverridePrototype(cls, name, override, scope),
             enableOverride: (proto, name) => Patches.enableOverride(proto, name),
             getSavedPrototype: (cls, name) => Patches.getSavedPrototype(cls, name),
-            unregisterOverride: (proto, name) => Patches.unregisterOverride(proto, name),
+            unregisterScope: scope => Patches.unregisterScope(scope),
         });
 
         // run enable method (with extension argument on all modules)

@@ -79,8 +79,8 @@ export function disable() {
     pillSwipeTimer = null;
 }
 
-export function registerOverrideProp(obj, name, override, warn = true) {
-    if (!obj)
+export function registerOverrideProp(obj, name, override, warn = true, scope = 'default') {
+    if (!obj || !savedProps)
         return;
 
     // check if prop exists
@@ -89,8 +89,8 @@ export function registerOverrideProp(obj, name, override, warn = true) {
         console.warn(`#PaperWM: attempt to override prop for '${name}' failed: is null or undefined`);
     }
 
-    let saved = getSavedProp(obj, name) ?? obj[name];
     let props = savedProps.get(obj);
+    const saved = props && name in props ? props[name].saved : obj[name];
     if (!props) {
         props = {};
         savedProps.set(obj, props);
@@ -98,10 +98,11 @@ export function registerOverrideProp(obj, name, override, warn = true) {
     props[name] = {
         saved,
         override,
+        scope,
     };
 }
 
-export function registerOverridePrototype(obj, name, override) {
+export function registerOverridePrototype(obj, name, override, scope = 'default') {
     if (!obj)
         return;
 
@@ -111,7 +112,7 @@ export function registerOverridePrototype(obj, name, override) {
         console.warn(`#PaperWM: attempt to override prototype for '${name}' failed: is null or undefined`);
     }
 
-    registerOverrideProp(obj.prototype, name, override);
+    registerOverrideProp(obj.prototype, name, override, true, scope);
 }
 
 export function makeFallback(obj, method, ...args) {
@@ -160,8 +161,28 @@ export function unregisterOverride(obj, name) {
         savedProps.delete(obj);
 }
 
+export function unregisterScope(scope) {
+    if (!savedProps || !scope)
+        return;
+
+    const entries = [];
+    for (const [obj, props] of savedProps) {
+        for (const name in props) {
+            if (props[name].scope === scope)
+                entries.push([obj, name]);
+        }
+    }
+
+    for (const [obj, name] of entries.reverse())
+        unregisterOverride(obj, name);
+}
+
 export function enableOverride(obj, name) {
+    if (!savedProps || !obj)
+        return;
     let props = savedProps.get(obj);
+    if (!props || !(name in props))
+        return;
     let override = props[name].override;
     if (override !== undefined) {
         obj[name] = override;
@@ -559,6 +580,8 @@ export function setupOverrides() {
  * Enables any registered overrides.
  */
 export function enableOverrides() {
+    if (!savedProps)
+        return;
     for (let [obj, props] of savedProps) {
         for (let name in props) {
             enableOverride(obj, name);
@@ -567,6 +590,8 @@ export function enableOverrides() {
 }
 
 export function disableOverrides() {
+    if (!savedProps)
+        return;
     for (let [obj, props] of savedProps) {
         for (let name in props) {
             obj[name] = props[name].saved;

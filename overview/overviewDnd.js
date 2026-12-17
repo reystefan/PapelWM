@@ -45,8 +45,7 @@ export function setHost(callbacks) {
     host = callbacks;
 }
 
-/** @type {Array<[object, string]>} */
-let installedOverrides = null;
+const OVERRIDE_SCOPE = 'overview-dnd';
 
 const stripHost = {
     invalidateStripSlots: (workspace, rebuildTopology = false) => invalidateStripSlots(workspace, rebuildTopology),
@@ -336,9 +335,8 @@ function installPrototypeOverride(cls, methodName, fnFactory) {
     const savedOrig = cls?.prototype?.[methodName];
     if (typeof savedOrig !== 'function' || !host)
         return;
-    host.registerOverridePrototype(cls, methodName, fnFactory(savedOrig));
+    host.registerOverridePrototype(cls, methodName, fnFactory(savedOrig), OVERRIDE_SCOPE);
     host.enableOverride(cls.prototype, methodName);
-    installedOverrides.push([cls.prototype, methodName]);
 }
 
 function connectSettingsSignals(_extension) {
@@ -707,7 +705,6 @@ function registerOverviewLifecycleSignals() {
 export function enable(_extension) {
     signals = new Utils.Signals();
     workspaceStates = new Map();
-    installedOverrides = [];
     cursorTracker = global.backend?.get_cursor_tracker?.() ?? null;
     activeDrag = null;
     pendingInterDrop = null;
@@ -756,11 +753,7 @@ export function disable() {
         workspaceStates = null;
     }
 
-    if (installedOverrides) {
-        for (const [proto, methodName] of [...installedOverrides].reverse())
-            host?.unregisterOverride?.(proto, methodName);
-        installedOverrides = null;
-    }
+    host?.unregisterScope?.(OVERRIDE_SCOPE);
 
     host = null;
     cursorTracker = null;

@@ -3,15 +3,17 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
-import { DispatcherMode } from './utils.js';
-import { addSignalMethods } from './core/signals.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import { DispatcherMode } from '../core/utils.js';
+import { addSignalMethods } from '../core/signals.js';
+import * as Tiling from './tiling.js';
+import * as Scratch from './scratch.js';
+import * as Keybindings from '../shell/keybindings.js';
+import * as Topbar from '../ui/topbar.js';
+import * as Minimap from '../ui/minimap.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
-import {
-    Utils, Tiling, Keybindings, Topbar,
-    Scratch, Minimap, Settings
-} from './imports.js';
 
 /**
   Navigation and previewing functionality.

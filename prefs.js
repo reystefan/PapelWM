@@ -5,12 +5,12 @@ import Gtk from 'gi://Gtk';
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import * as Settings from './settings.js';
-import { WorkspaceSettings } from './workspace.js';
+import * as Settings from './shared/settings.js';
+import { WorkspaceSettings } from './shared/workspace.js';
 // eslint-disable-next-line no-unused-vars
-import * as KeybindingsPane from './prefsKeybinding.js';
+import * as KeybindingsPane from './prefs/prefsKeybinding.js';
 // eslint-disable-next-line no-unused-vars
-import * as WinpropsPane from './winpropsPane.js';
+import * as WinpropsPane from './prefs/winpropsPane.js';
 
 const _ = s => s;
 
@@ -57,7 +57,7 @@ class SettingsWidget {
         this._settings = extension.getSettings();
         this.workspaceSettings = new WorkspaceSettings(extension);
         const wmSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.wm.preferences' });
-        this.builder = Gtk.Builder.new_from_file(`${extension.path}/Settings.ui`);
+        this.builder = Gtk.Builder.new_from_file(`${extension.path}/prefs/Settings.ui`);
         this.window = prefsWindow;
 
         const pages = [

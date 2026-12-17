@@ -6,8 +6,12 @@ import GObject from 'gi://GObject';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
 
-import { Settings, Keybindings, Tiling, Scratch, Utils } from './imports.js';
-import { Easer } from './utils.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import { Easer } from '../core/utils.js';
+import * as Keybindings from '../shell/keybindings.js';
+import * as Tiling from '../tiling/tiling.js';
+import * as Scratch from '../tiling/scratch.js';
 
 let switcherSettings;
 export function enable() {

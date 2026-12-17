@@ -4,10 +4,14 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {
-    Settings, Utils, Tiling, Navigator,
-    App, Scratch, LiveAltTab, Topbar
-} from './imports.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import * as Tiling from '../tiling/tiling.js';
+import * as Navigator from '../tiling/navigator.js';
+import * as App from '../tiling/app.js';
+import * as Scratch from '../tiling/scratch.js';
+import * as LiveAltTab from '../ui/liveAltTab.js';
+import * as Topbar from '../ui/topbar.js';
 
 const Seat = (global.stage.get_context?.().get_backend() ??
     Clutter.get_default_backend()).get_default_seat();

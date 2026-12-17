@@ -24,7 +24,7 @@ import * as LoginManager from 'resource:///org/gnome/shell/misc/loginManager.js'
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
-import { Utils } from './imports.js';
+import * as Utils from '../core/utils.js';
 
 const LegacyBackgroundImageCache = Meta.BackgroundImageCache;
 const Glycin = LegacyBackgroundImageCache

@@ -4,8 +4,10 @@ import Pango from 'gi://Pango';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Settings, Utils, Lib } from './imports.js';
-import { Easer } from './utils.js';
+import * as Settings from '../shared/settings.js';
+import * as Lib from '../shared/lib.js';
+import * as Utils from '../core/utils.js';
+import { Easer } from '../core/utils.js';
 
 export function calcOffset(metaWindow) {
     let buffer = metaWindow.get_buffer_rect();

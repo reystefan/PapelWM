@@ -4,14 +4,19 @@ import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Navigator, OverviewDnd, Settings, Scratch, Tiling, Utils } from './imports.js';
-import * as WindowState from './core/windowState.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from './utils.js';
+import * as WindowState from './windowState.js';
 import {
     driver as NiriDriver,
     NIRI_PRESETS,
     NiriOpenCloseEffect,
     animationsAllowed,
-} from './niriAnimator.js';
+} from '../niri/animator.js';
+import * as Navigator from '../tiling/navigator.js';
+import * as Scratch from '../tiling/scratch.js';
+import * as Tiling from '../tiling/tiling.js';
+import * as OverviewDnd from '../overview/overviewDnd.js';
 
 const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
 const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;

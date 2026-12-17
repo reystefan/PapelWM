@@ -5,8 +5,9 @@ import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
-import { OverviewDnd, Settings, Tiling } from './imports.js';
-import * as WindowState from './core/windowState.js';
+import * as Settings from '../shared/settings.js';
+import * as WindowState from '../core/windowState.js';
+import * as OverviewDnd from './overviewDnd.js';
 
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported.  Hence, we recreate this class
@@ -15,6 +16,10 @@ import * as WindowState from './core/windowState.js';
  * See https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/gnome-45/js/ui/workspace.js
  */
 export class UnalignedLayoutStrategy extends Workspace.LayoutStrategy {
+    constructor({ monitor, rowSpacing = 12, columnSpacing = 12, spaceOfWindow = null }) {
+        super({ monitor, rowSpacing, columnSpacing });
+        this._spaceOfWindow = spaceOfWindow;
+    }
     _newRow() {
         // Row properties:
         //
@@ -102,7 +107,7 @@ export class UnalignedLayoutStrategy extends Workspace.LayoutStrategy {
 
         let sortedWindows = windows.slice();
         // sorting needs to be done here to address moved windows
-        sortedWindows.sort(sortWindows);
+        sortedWindows.sort((a, b) => sortWindows(a, b, this._spaceOfWindow));
 
         let windowIdx = 0;
         for (let i = 0; i < numRows; i++) {
@@ -258,7 +263,7 @@ export class UnalignedLayoutStrategy extends Workspace.LayoutStrategy {
 /**
  * Ensures windows are sorted correctly in overview (correctly being the tiled order in the space).
  */
-export function sortWindows(a, b) {
+export function sortWindows(a, b, spaceOfWindow = null) {
     let aw = a.metaWindow;
     let bw = b.metaWindow;
     if (!aw && !bw) {
@@ -271,10 +276,14 @@ export function sortWindows(a, b) {
         return 1;
     }
 
-    let spaceA = Tiling.spaces.spaceOfWindow(aw);
-    let spaceB = Tiling.spaces.spaceOfWindow(bw);
-    let ia = spaceA.indexOf(aw);
-    let ib = spaceB.indexOf(bw);
+    if (typeof spaceOfWindow !== 'function') {
+        return aw.get_stable_sequence() - bw.get_stable_sequence();
+    }
+
+    let spaceA = spaceOfWindow(aw);
+    let spaceB = spaceOfWindow(bw);
+    let ia = spaceA ? spaceA.indexOf(aw) : -1;
+    let ib = spaceB ? spaceB.indexOf(bw) : -1;
     if (ia === -1 && ib === -1) {
         return aw.get_stable_sequence() - bw.get_stable_sequence();
     }
@@ -292,10 +301,12 @@ export function sortWindows(a, b) {
  * Overview using the Workspace card's exact workarea scale and PaperWM clone coordinates.
  */
 export class StripLayoutStrategy extends Workspace.LayoutStrategy {
-    constructor({ monitor, space, layoutManager, rowSpacing = 12, columnSpacing = 12 }) {
+    constructor({ monitor, space, layoutManager, rowSpacing = 12, columnSpacing = 12, centerFocusMode = 1 }) {
         super({ monitor, rowSpacing, columnSpacing });
+        this.isPaperStripLayout = true;
         this._space = space;
         this._layoutManager = layoutManager;
+        this._centerFocusMode = centerFocusMode;
     }
 
     computeLayout(windows, _layoutParams = {}) {
@@ -507,7 +518,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             minScrollX = -layout.workAreaOffsetX;
             maxScrollX = layout.totalStripWidth - visibleStripWidth - layout.workAreaOffsetX;
             if (zoomFactor >= 0.999) {
-                if (this._space?.focusMode === Tiling.FocusModes.CENTER && layout.columns.length > 0) {
+                if (this._space?.focusMode === this._centerFocusMode && layout.columns.length > 0) {
                     const firstCol = layout.columns[0];
                     const lastCol = layout.columns[layout.columns.length - 1];
                     const firstCentered = firstCol.x -

@@ -2,13 +2,13 @@ export {
     NIRI_PRESETS,
     EasingCurves,
     SpringSolver,
-} from './niri/math.js';
+} from './math.js';
 
 export {
     NiriOpenCloseEffect,
     NiriResizeCropEffect,
     NiriOverviewEdgeFadeEffect,
-} from './niri/shaders.js';
+} from './shaders.js';
 
 export {
     animationsAllowed,
@@ -16,4 +16,4 @@ export {
     driver,
     enable,
     disable,
-} from './niri/driver.js';
+} from './driver.js';

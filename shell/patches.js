@@ -16,8 +16,13 @@ import * as WindowManager from 'resource:///org/gnome/shell/ui/windowManager.js'
 import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import * as Screenshot from 'resource:///org/gnome/shell/ui/screenshot.js';
 
-import { Utils, Tiling, Scratch, Settings, OverviewLayout, WindowStabilizer, NiriTransitions } from './imports.js';
-import * as WindowState from './core/windowState.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
+import * as NiriTransitions from '../niri/transitions.js';
+import * as OverviewLayout from '../overview/overviewLayout.js';
+import * as Tiling from '../tiling/tiling.js';
+import * as Scratch from '../tiling/scratch.js';
 
 /**
   Some of Gnome Shell's default behavior is really sub-optimal when using
@@ -49,7 +54,7 @@ export function enable(extension) {
 
     signals.connect(global.window_manager, 'map', (_wm, actor) => {
         const metaWindow = actor?.get_meta_window?.();
-        if (metaWindow && (WindowState.isStabilizing(metaWindow) || WindowStabilizer.isWindowStabilizing(metaWindow))) {
+        if (metaWindow && WindowState.isStabilizing(metaWindow)) {
             actor.remove_all_transitions();
             actor.opacity = 0;
             actor.set_scale(1.0, 1.0);
@@ -267,6 +272,7 @@ export function setupOverrides() {
                 layoutManager: this,
                 rowSpacing,
                 columnSpacing,
+                centerFocusMode: Tiling.FocusModes.CENTER,
             });
             return this._layoutStrategy.computeLayout(this._sortedWindows, { numRows: 1 });
         }
@@ -276,6 +282,7 @@ export function setupOverrides() {
             monitor: Main.layoutManager.monitors[this._monitorIndex],
             rowSpacing,
             columnSpacing,
+            spaceOfWindow: mw => Tiling.spaces?.spaceOfWindow(mw) ?? null,
         });
 
         let lastLayout = null;
@@ -503,9 +510,7 @@ export function setupOverrides() {
         registerOverridePrototype(WindowManagerClass, '_shouldAnimateActor', function (actor, types) {
             const metaWindow = actor?.get_meta_window?.();
             if (metaWindow) {
-                const stabilizing = Boolean(
-                    WindowState.isStabilizing(metaWindow) || WindowStabilizer.isWindowStabilizing(metaWindow)
-                );
+                const stabilizing = Boolean(WindowState.isStabilizing(metaWindow));
                 const resizing = Boolean(
                     WindowState.isResizing(metaWindow) || NiriTransitions.isWindowResizing(metaWindow)
                 );

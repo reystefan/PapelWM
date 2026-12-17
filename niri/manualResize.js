@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../settings.js';
+import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
 import { NIRI_PRESETS } from './math.js';
 import { NiriResizeCropEffect } from './shaders.js';

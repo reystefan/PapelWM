@@ -6,9 +6,14 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Patches, Settings, Tiling, Utils, Lib, Navigator } from './imports.js';
-import { Easer } from './utils.js';
-import { NIRI_PRESETS } from './niriAnimator.js';
+import * as Settings from '../shared/settings.js';
+import * as Lib from '../shared/lib.js';
+import * as Utils from '../core/utils.js';
+import { Easer } from '../core/utils.js';
+import { NIRI_PRESETS } from '../niri/animator.js';
+import * as Patches from './patches.js';
+import * as Tiling from '../tiling/tiling.js';
+import * as Navigator from '../tiling/navigator.js';
 
 const DIRECTIONS = {
     Horizontal: true,

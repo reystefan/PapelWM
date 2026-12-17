@@ -6,9 +6,14 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Settings, Utils, Tiling, Navigator, Scratch, Gestures } from './imports.js';
-import { DispatcherMode, Easer } from './utils.js';
-import * as WindowState from './core/windowState.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import { DispatcherMode, Easer } from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
+import * as Tiling from './tiling.js';
+import * as Navigator from './navigator.js';
+import * as Scratch from './scratch.js';
+import * as Gestures from '../shell/gestures.js';
 
 export let grabbed = false;
 

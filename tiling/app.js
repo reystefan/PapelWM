@@ -3,7 +3,8 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Patches, Tiling } from './imports.js';
+import * as Patches from '../shell/patches.js';
+import * as Tiling from './tiling.js';
 
 let DesktopAppInfo;
 try {

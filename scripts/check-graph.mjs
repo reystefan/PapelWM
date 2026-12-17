@@ -19,12 +19,12 @@ const EXCLUDED_DIRS = new Set([
     'node_modules',
 ]);
 
-// Baseline of cyclic dependencies at the start of Phase 0 (Tarjan SCC).
+// Baseline of cyclic dependencies (Tarjan SCC), tightened in Phase 3 after removing imports.js.
 // Ratchet policy: counts may decrease, never increase.
 const CYCLE_BASELINE = Object.freeze({
     maxSccs: 1,
-    maxNodes: 19,
-    maxEdges: 45,
+    maxNodes: 11,
+    maxEdges: 38,
 });
 
 // Refactored/new module directories must remain strictly acyclic (0 SCC participation).

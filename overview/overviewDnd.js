@@ -8,15 +8,16 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
-import { OverviewLayout, Patches, Scratch, Settings, Tiling, Utils } from './imports.js';
-import * as WindowState from './core/windowState.js';
-import { animationsAllowed } from './niri/driver.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
+import { animationsAllowed } from '../niri/driver.js';
 import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
     resolveDropTarget as resolveDropTargetPure,
-} from './overview/dropTarget.js';
-import { WorkspaceStripState } from './overview/stripState.js';
+} from './dropTarget.js';
+import { WorkspaceStripState } from './stripState.js';
 
 export { COLUMN_PREVIEW_GAP_PX, STACK_PREVIEW_GAP_PX };
 
@@ -34,12 +35,22 @@ let pendingInterDrop = null;
 /** @type {Map<Workspace.Workspace, WorkspaceStripState>} */
 let workspaceStates = null;
 
+let host = null;
+
+/**
+ * Inject runtime host callbacks so `overview/` stays acyclic from `tiling/` and `shell/`.
+ * @param {object} callbacks
+ */
+export function setHost(callbacks) {
+    host = callbacks;
+}
+
 /** @type {Array<[object, string]>} */
 let installedOverrides = null;
 
 const stripHost = {
     invalidateStripSlots: (workspace, rebuildTopology = false) => invalidateStripSlots(workspace, rebuildTopology),
-    getSpaceForWorkspace: metaWorkspace => Tiling.spaces?.spaceOf(metaWorkspace) ?? null,
+    getSpaceForWorkspace: metaWorkspace => host?.getSpaces?.()?.spaceOf(metaWorkspace) ?? null,
     laterAdd: (laterType, cb) => Utils.later_add(laterType, cb),
     isPaperStripLayout: layoutManager => isPaperStripLayout(layoutManager),
     isDragActive: () => Boolean(activeDrag),
@@ -70,10 +81,7 @@ function getPointerCoordsAndMods() {
 }
 
 function isPaperStripLayout(layoutManager) {
-    return Boolean(
-        layoutManager &&
-        layoutManager._layoutStrategy instanceof OverviewLayout.StripLayoutStrategy
-    );
+    return Boolean(layoutManager?._layoutStrategy?.isPaperStripLayout);
 }
 
 function isDraggablePaperWindow(metaWindow) {
@@ -81,7 +89,7 @@ function isDraggablePaperWindow(metaWindow) {
         return false;
     if (metaWindow.window_type !== Meta.WindowType.NORMAL)
         return false;
-    if (metaWindow.is_on_all_workspaces() && !Scratch.isScratchWindow(metaWindow))
+    if (metaWindow.is_on_all_workspaces() && !host?.isScratchWindow?.(metaWindow))
         return false;
     return true;
 }
@@ -259,7 +267,7 @@ function collectOverviewContainers() {
  * Synchronize a newly created or inserted window into active Overview Workspace cards,
  * WorkspaceThumbnails, and PaperWM strip state so it spawns visibly inside Overview
  * and auto-scrolls the strip to reveal it.
- * @param {import('./tiling.js').Space | null} space
+ * @param {import('../tiling/tiling.js').Space | null} space
  * @param {Meta.Window} metaWindow
  */
 export function syncWindowAddedToOverview(space, metaWindow) {
@@ -326,10 +334,10 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
 
 function installPrototypeOverride(cls, methodName, fnFactory) {
     const savedOrig = cls?.prototype?.[methodName];
-    if (typeof savedOrig !== 'function')
+    if (typeof savedOrig !== 'function' || !host)
         return;
-    Patches.registerOverridePrototype(cls, methodName, fnFactory(savedOrig));
-    Patches.enableOverride(cls.prototype, methodName);
+    host.registerOverridePrototype(cls, methodName, fnFactory(savedOrig));
+    host.enableOverride(cls.prototype, methodName);
     installedOverrides.push([cls.prototype, methodName]);
 }
 
@@ -389,7 +397,7 @@ function registerDragMonitor() {
 function registerLayoutOverrides() {
     // Intercept _getWindowSlots (GJS ignores post-registerClass vfunc_allocate overrides)
     installPrototypeOverride(Workspace.WorkspaceLayout, '_getWindowSlots', savedOrig => function(containerBox) {
-        const orig = Patches.getSavedPrototype(Workspace.WorkspaceLayout, '_getWindowSlots') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(Workspace.WorkspaceLayout, '_getWindowSlots') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, containerBox);
 
@@ -421,13 +429,13 @@ function registerLayoutOverrides() {
 
 function registerDragOverrides() {
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragBegin', savedOrig => function(...args) {
-        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragBegin') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(WindowPreview.WindowPreview, '_onDragBegin') ?? savedOrig;
         if (!workspaceStates)
             return orig.apply(this, args);
 
         const ws = findAncestorWorkspace(this) ?? this._workspace ?? null;
         const metaWindow = this.metaWindow ?? null;
-        const space = metaWindow ? Tiling.spaces?.spaceOfWindow(metaWindow) : null;
+        const space = metaWindow ? host?.getSpaces?.()?.spaceOfWindow(metaWindow) : null;
 
         if (ws && isDraggablePaperWindow(metaWindow) && isPaperStripLayout(ws._container?.layout_manager)) {
             activeDrag = {
@@ -453,7 +461,7 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragCancelled', savedOrig => function(...args) {
-        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragCancelled') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(WindowPreview.WindowPreview, '_onDragCancelled') ?? savedOrig;
         if (!workspaceStates)
             return orig.apply(this, args);
 
@@ -462,7 +470,7 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragEnd', savedOrig => function(...args) {
-        const orig = Patches.getSavedPrototype(WindowPreview.WindowPreview, '_onDragEnd') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(WindowPreview.WindowPreview, '_onDragEnd') ?? savedOrig;
         if (!workspaceStates)
             return orig.apply(this, args);
 
@@ -472,14 +480,14 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(Workspace.Workspace, 'handleDragOver', savedOrig => function(source, actor, x, y, time) {
-        const orig = Patches.getSavedPrototype(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
 
         if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
             return orig.call(this, source, actor, x, y, time);
 
-        const targetSpace = Tiling.spaces?.spaceOf(this.metaWorkspace);
+        const targetSpace = host?.getSpaces?.()?.spaceOf(this.metaWorkspace);
         if (!targetSpace || targetSpace.monitor?.index !== this.monitorIndex)
             return orig.call(this, source, actor, x, y, time);
 
@@ -511,14 +519,14 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(Workspace.Workspace, 'acceptDrop', savedOrig => function(source, actor, x, y, time) {
-        const orig = Patches.getSavedPrototype(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
 
         if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
             return orig.call(this, source, actor, x, y, time);
 
-        const targetSpace = Tiling.spaces?.spaceOf(this.metaWorkspace);
+        const targetSpace = host?.getSpaces?.()?.spaceOf(this.metaWorkspace);
         if (!targetSpace || targetSpace.monitor?.index !== this.monitorIndex)
             return orig.call(this, source, actor, x, y, time);
 
@@ -533,7 +541,7 @@ function registerDragOverrides() {
         }
 
         const dropTarget = { ...state.dropTarget };
-        const isScratch = Scratch.isScratchWindow(metaWindow);
+        const isScratch = Boolean(host?.isScratchWindow?.(metaWindow));
         const sameMonitor = metaWindow.get_monitor() === this.monitorIndex;
         const sameWs = metaWindow.get_workspace() === this.metaWorkspace;
         const isSameWorkspace = sameMonitor && (
@@ -547,7 +555,7 @@ function registerDragOverrides() {
             restoreWindowPreviewToContainer(this, source, actor);
 
             if (isScratch)
-                Scratch.unmakeScratch(metaWindow);
+                host?.unmakeScratch?.(metaWindow);
 
             targetSpace.moveWindowInOverview(metaWindow, dropTarget);
 
@@ -581,19 +589,19 @@ function registerDragOverrides() {
         }
 
         if (isScratch)
-            Scratch.unmakeScratch(metaWindow);
+            host?.unmakeScratch?.(metaWindow);
 
         return orig.call(this, source, actor, x, y, time);
     });
 
     installPrototypeOverride(Workspace.Workspace, '_onCloneSelected', savedOrig => function(clone, time) {
-        const orig = Patches.getSavedPrototype(Workspace.Workspace, '_onCloneSelected') ?? savedOrig;
+        const orig = host?.getSavedPrototype?.(Workspace.Workspace, '_onCloneSelected') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, clone, time);
 
         const metaWindow = clone?.metaWindow;
-        const space = metaWindow ? Tiling.spaces?.spaceOfWindow(metaWindow) : null;
-        if (space && !Scratch.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
+        const space = metaWindow ? host?.getSpaces?.()?.spaceOfWindow(metaWindow) : null;
+        if (space && !host?.isScratchWindow?.(metaWindow) && space.indexOf(metaWindow) >= 0) {
             WindowState.clearOverviewFocusOverride(space);
             const state = workspaceStates.get(this);
             state?.stopZoom();
@@ -603,7 +611,7 @@ function registerDragOverrides() {
                 space.cloneContainer.x = desiredTargetX;
             }
             space.selectedWindow = metaWindow;
-            Tiling.ensureViewport(metaWindow, space, { force: true, animate: false });
+            host?.ensureViewport?.(metaWindow, space, { force: true, animate: false });
             if (state && state.zoomFactor >= 0.999)
                 state.setScrollImmediate(-(space.targetX ?? 0));
             space.syncWindowFrames();
@@ -646,7 +654,7 @@ function registerOverviewLifecycleSignals() {
             state.stopScroll();
             state.stopZoom();
             state.clearFollowWindow();
-            const space = Tiling.spaces?.spaceOf(state.metaWorkspace);
+            const space = host?.getSpaces?.()?.spaceOf(state.metaWorkspace);
             if (space && space.monitor?.index === state.monitorIndex) {
                 if (state._userScrolled) {
                     if (state.zoomFactor >= 0.999) {
@@ -665,7 +673,7 @@ function registerOverviewLifecycleSignals() {
                         if (best) {
                             space.selectedWindow = best;
                             WindowState.setOverviewFocusOverride(space, best);
-                            Tiling.ensureViewport(best, space, { force: true, animate: false });
+                            host?.ensureViewport?.(best, space, { force: true, animate: false });
                         }
                     }
                 }
@@ -750,9 +758,10 @@ export function disable() {
 
     if (installedOverrides) {
         for (const [proto, methodName] of [...installedOverrides].reverse())
-            Patches.unregisterOverride(proto, methodName);
+            host?.unregisterOverride?.(proto, methodName);
         installedOverrides = null;
     }
 
+    host = null;
     cursorTracker = null;
 }

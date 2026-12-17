@@ -7,16 +7,24 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {
-    Settings, Utils, Lib, Gestures, Navigator, Grab, Topbar, Scratch, Stackoverlay, Background,
-    NiriTransitions, OverviewDnd,
-} from './imports.js';
-import { Easer, DispatcherMode } from './utils.js';
-import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
-import { ClickOverlay } from './stackoverlay.js';
-import { WorkspaceSettings } from './workspace.js';
-import { addSignalMethods } from './core/signals.js';
-import * as WindowState from './core/windowState.js';
+import * as Settings from '../shared/settings.js';
+import * as Lib from '../shared/lib.js';
+import { WorkspaceSettings } from '../shared/workspace.js';
+import * as Utils from '../core/utils.js';
+import { Easer, DispatcherMode } from '../core/utils.js';
+import { addSignalMethods } from '../core/signals.js';
+import * as WindowState from '../core/windowState.js';
+import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
+import * as NiriTransitions from '../niri/transitions.js';
+import * as OverviewDnd from '../overview/overviewDnd.js';
+import * as Gestures from '../shell/gestures.js';
+import * as Navigator from './navigator.js';
+import * as Grab from './grab.js';
+import * as Scratch from './scratch.js';
+import * as Topbar from '../ui/topbar.js';
+import * as Stackoverlay from '../ui/stackoverlay.js';
+import { ClickOverlay } from '../ui/stackoverlay.js';
+import * as Background from '../ui/background.js';
 
 function getMonitorScaleFactor(monitor) {
     return Main.layoutManager.monitors[monitor?.index]?.geometry_scale || 1.0;

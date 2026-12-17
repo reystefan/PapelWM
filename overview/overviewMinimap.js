@@ -5,7 +5,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../settings.js';
+import * as Settings from '../shared/settings.js';
 import { clamp } from './dropTarget.js';
 
 /**

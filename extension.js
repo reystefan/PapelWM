@@ -4,12 +4,25 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {
-    Utils, Settings, Gestures, Keybindings, LiveAltTab, Navigator,
-    Stackoverlay, Scratch, Workspace, Tiling, Topbar, Patches, App, Grab,
-    NiriAnimator, WindowStabilizer, NiriTransitions, OverviewDnd,
-} from './imports.js';
+import * as Utils from './core/utils.js';
 import * as WindowState from './core/windowState.js';
+import * as WindowStabilizer from './core/windowStabilizer.js';
+import * as Settings from './shared/settings.js';
+import * as Workspace from './shared/workspace.js';
+import * as Patches from './shell/patches.js';
+import * as Gestures from './shell/gestures.js';
+import * as Keybindings from './shell/keybindings.js';
+import * as NiriAnimator from './niri/animator.js';
+import * as NiriTransitions from './niri/transitions.js';
+import * as OverviewDnd from './overview/overviewDnd.js';
+import * as Tiling from './tiling/tiling.js';
+import * as Scratch from './tiling/scratch.js';
+import * as Navigator from './tiling/navigator.js';
+import * as Grab from './tiling/grab.js';
+import * as App from './tiling/app.js';
+import * as Topbar from './ui/topbar.js';
+import * as Stackoverlay from './ui/stackoverlay.js';
+import * as LiveAltTab from './ui/liveAltTab.js';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -72,6 +85,28 @@ export default class PaperWM extends Extension {
                     id = 0;
                 }
             };
+        });
+
+        NiriTransitions.setHost({
+            allocateClone: metaWindow => Tiling.allocateClone(metaWindow),
+            showWindow: metaWindow => Tiling.showWindow(metaWindow),
+            saveFullscreenFrame: (metaWindow, only) => Tiling.saveFullscreenFrame(metaWindow, only),
+            animateWindow: metaWindow => Tiling.animateWindow(metaWindow),
+            ensuredX: (metaWindow, space) => Tiling.ensuredX(metaWindow, space),
+            move_to: (space, metaWindow, options) => Tiling.move_to(space, metaWindow, options),
+            syncCloneCsdOffset: WindowStabilizer.syncCloneCsdOffset,
+            clampTargetRect: WindowStabilizer.clampTargetRect,
+        });
+
+        OverviewDnd.setHost({
+            getSpaces: () => Tiling.spaces,
+            ensureViewport: (metaWindow, space, options) => Tiling.ensureViewport(metaWindow, space, options),
+            isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
+            unmakeScratch: metaWindow => Scratch.unmakeScratch(metaWindow),
+            registerOverridePrototype: (cls, name, override) => Patches.registerOverridePrototype(cls, name, override),
+            enableOverride: (proto, name) => Patches.enableOverride(proto, name),
+            getSavedPrototype: (cls, name) => Patches.getSavedPrototype(cls, name),
+            unregisterOverride: (proto, name) => Patches.unregisterOverride(proto, name),
         });
 
         // run enable method (with extension argument on all modules)

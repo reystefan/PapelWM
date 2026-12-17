@@ -10,8 +10,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Ripples from 'resource:///org/gnome/shell/ui/ripples.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 
-import { Lib } from './imports.js';
-import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
+import * as Lib from '../shared/lib.js';
+import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 
 const Display = global.display;
 export let version = Config.PACKAGE_VERSION.split('.').map(Number);

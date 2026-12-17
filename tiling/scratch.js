@@ -5,8 +5,11 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as WindowMenu from 'resource:///org/gnome/shell/ui/windowMenu.js';
 
-import { Settings, Utils, Tiling, Topbar } from './imports.js';
-import { Easer } from './utils.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import { Easer } from '../core/utils.js';
+import * as Tiling from './tiling.js';
+import * as Topbar from '../ui/topbar.js';
 
 let originalBuildMenu;
 let float, scratchFrame; // symbols used for expando properties on metawindow

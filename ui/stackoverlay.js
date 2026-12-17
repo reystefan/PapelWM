@@ -5,9 +5,12 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PointerWatcher from './pointerwatcher.js';
-
-import { Settings, Utils, Tiling, Grab, Scratch } from './imports.js';
+import * as Settings from '../shared/settings.js';
+import * as Utils from '../core/utils.js';
+import * as PointerWatcher from '../shell/pointerwatcher.js';
+import * as Tiling from '../tiling/tiling.js';
+import * as Grab from '../tiling/grab.js';
+import * as Scratch from '../tiling/scratch.js';
 
 /*
   The stack overlay decorates the top stacked window with its icon and

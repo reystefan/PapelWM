@@ -1,16 +1,14 @@
-# PaperWM (GNOME 51 / Niri Fork) #
+# PapelWM — Niri Style Animated Tiling #
 
 Scrollable window tiling for **GNOME Shell 51 (Wayland)**, forked from [PaperWM](https://github.com/paperwm/PaperWM) and licensed under **GPLv3** ([LICENSE](LICENSE)).
 
-While technically a [GNOME Shell extension](https://extensions.gnome.org/about/), PaperWM builds a full scrollable tiling desktop workflow on top of GNOME Shell and Mutter.
+While technically a [GNOME Shell extension](https://extensions.gnome.org/about/), PapelWM builds a full scrollable tiling desktop workflow on top of GNOME Shell and Mutter.
 
 ### Highlights in this fork
 - **Niri-inspired motion & GPU shaders**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, plus `Clutter.ShaderEffect` open, close, and manual resize transitions respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
 - **Wayland open stabilizer**: eliminates pre-frame visual flashes, CSD offset jumps, and async `move_resize_frame` geometry glitches when opening Wayland/GTK4 and XWayland windows.
 - **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom (`Ctrl + scroll` cursor-anchored), GPU edge-fade shader, interactive column mini-minimap, and full intra/inter-workspace drag-and-drop.
 - **Modular ESModule architecture**: pure-JS shared schema/state/math primitives, strict `extension.js` vs `prefs.js` process isolation, automated `gnome-extensions pack` bundling, and native `node --test` unit coverage.
-
-> **Note**: Final fork branding (display name, EGO UUID, GSettings schema slug, and repository URL) is intentionally deferred until live-session validation is complete. See [CONTRIBUTING.md](CONTRIBUTING.md) for the pre-EGO rebrand checklist.
 
 ## Installation
 
@@ -29,10 +27,10 @@ make install
 Then log out and log back in to start a fresh GNOME Shell 51 Wayland session, and enable the extension via the **Extensions** app or from a terminal:
 
 ```bash
-gnome-extensions enable paperwm@paperwm.github.com
+gnome-extensions enable papelwm@reystefan.github.com
 ```
 
-> If you previously installed another `paperwm@...` copy in `~/.local/share/gnome-shell/extensions`, remove it before running `make install`.
+> If you previously installed another `papelwm@...` or `paperwm@...` copy in `~/.local/share/gnome-shell/extensions`, disable or remove any conflicting tiling extension before running `make install`.
 
 #### Build a release bundle & run checks
 
@@ -59,17 +57,17 @@ dbus-run-session gnome-shell --devkit --wayland
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the repository architecture, development workflow, `make check` gates, and EGO submission guidelines.
 
 ## Upstream Credits & License
-This project is a permanent fork of **[PaperWM](https://github.com/paperwm/PaperWM)**, originally created by [@hedning](https://github.com/hedning) and [@olejorgenb](https://github.com/olejorgenb) and maintained by the PaperWM community. Distributed under the GNU General Public License v3.0 — see [LICENSE](LICENSE) for details.
+This project is an independent permanent fork of **[PaperWM](https://github.com/paperwm/PaperWM)**, originally created by [@hedning](https://github.com/hedning) and [@olejorgenb](https://github.com/olejorgenb) and maintained by the PaperWM community. Distributed under the GNU General Public License v3.0 — see [LICENSE](LICENSE) for details.
 
 ## Usage ##
 
-Most functionality is available using a mouse, eg. activating a window at the edge of the monitor by clicking on it. Wayland support gestures (See the [Touchpad Gestures](#touchpad-gestures) section). PaperWM is designed to work work well with keyboard + mouse, trackpads etc.
+Most functionality is available using a mouse, eg. activating a window at the edge of the monitor by clicking on it. Wayland support gestures (See the [Touchpad Gestures](#touchpad-gestures) section). PapelWM is designed to work well with keyboard + mouse, trackpads etc.
 
 Most keybindings start with the <kbd>Super</kbd> modifier (by default), which is usually the Windows key, or on mac keyboards it's the Command key. It's possible to modify the keyboard layout so that <kbd>Super</kbd> is switched with <kbd>Alt</kbd> making all the keybindings easier to reach. This can be done through Gnome Tweaks under `Keyboard & Mouse` ⟶ `Additional Layout Options` ⟶ `Alt/Win key behavior` ⟶ `Left Alt is swapped with Left Win`.
 
 Most keybindings will grab the keyboard while <kbd>Super</kbd> is held down, only switching focus when <kbd>Super</kbd> is released. <kbd>Escape</kbd> will abort the navigation taking you back to the previously active window.
 
-All PaperWM keybinds can be changed (and disabled) via PaperWM extension settings, which can be accessed through [`Extensions`](https://apps.gnome.org/Extensions/) ⟶ `PaperWM` ⟶ `Settings`.
+All PapelWM keybinds can be changed (and disabled) via PapelWM extension settings, which can be accessed through [`Extensions`](https://apps.gnome.org/Extensions/) ⟶ `PapelWM — Niri Style Animated Tiling` ⟶ `Settings`.
 
 Window management and navigation is based around the three following concepts.
 
@@ -87,7 +85,7 @@ You can scroll the tiling by swiping the trackpad horizontally with three finger
 
 <kbd>Alt</kbd><kbd>Tab</kbd> is of course also available.
 
-| Default `window` Keybindings                                                                      | _Can be changed in PaperWM extension settings_ | 
+| Default `window` Keybindings                                                                      | _Can be changed in PapelWM extension settings_ | 
 | ------                                                                                            | ------- |
 | <kbd>Super</kbd><kbd>Return</kbd> or <kbd>Super</kbd><kbd>N</kbd>                                 | Open a new windows (of the current application) |
 | <kbd>Super</kbd><kbd>Backspace</kbd>                                                              | Close the active window |
@@ -145,15 +143,15 @@ Alternatively you can change these keybindings to "Switch to workspace below/abo
 
 The workspace name is shown in the top left corner replacing the `Activities` button adding a few enhancements. Scrolling on the name will let you browse the workspace stack just like <kbd>Super</kbd><kbd>Above_Tab</kbd>. Left clicking on the name opens Gnome overview, while right clicking the name lets you access and change the workspace name.
 
-> If you prefer to use Gnome workspace "pill", you can replace the workspace name element, and enable the Gnome pill from the `General` section of PaperWM preferences:
+> If you prefer to use Gnome workspace "pill", you can replace the workspace name element, and enable the Gnome pill from the `General` section of PapelWM preferences:
 >
 > <img alt="Using the Gnome pill" src="media/gnome-pill-option.png" width="560px">
 
-Swiping down on the trackpad vertically with three fingers will initiate the workspace stack, and then allow you navigate the workspace stack with 3-finger vertical swipes (only available in Wayland).  See the [Touchpad Gestures](#touchpad-gestures) section for more information on gesture support in PaperWM.
+Swiping down on the trackpad vertically with three fingers will initiate the workspace stack, and then allow you navigate the workspace stack with 3-finger vertical swipes (only available in Wayland).  See the [Touchpad Gestures](#touchpad-gestures) section for more information on gesture support in PapelWM.
 
 There's a single scrollable tiling per workspace. Adding another monitor simply makes it possible to have another workspace visible. The workspace stack is shared among all the monitors, windows being resized vertically as necessary when workspace is displayed on another monitor.
 
-| `workspace` keybindings                                                                           | _Can be changed in PaperWM extension settings_ | 
+| `workspace` keybindings                                                                           | _Can be changed in PapelWM extension settings_ | 
 | ------                                                                                            | ------- |
 | <kbd>Super</kbd><kbd>\`</kbd>                                                                     | Switch to previously active workspace |
 | <kbd>Shift</kbd><kbd>Super</kbd><kbd>\`</kbd>                                                     | Switch to previously active workspace (backwards order) |
@@ -168,7 +166,7 @@ There's a single scrollable tiling per workspace. Adding another monitor simply 
 | _Not set by default (set in extension settings)_                                                  | Toggle show/hide Window Position Bar |
 
 
-| `monitor` keybindings                                                                             | _Can be changed in PaperWM extension settings_ | 
+| `monitor` keybindings                                                                             | _Can be changed in PapelWM extension settings_ | 
 | ------                                                                                            | ------- |
 | <kbd>Super</kbd><kbd>Shift</kbd><kbd>Right</kbd>                                                  | Switch to the right monitor |
 | <kbd>Super</kbd><kbd>Shift</kbd><kbd>Left</kbd>                                                   | Switch to the left monitor |
@@ -200,7 +198,7 @@ When the tiling is active <kbd>Super</kbd><kbd>Shift</kbd><kbd>Tab</kbd> selects
 
 <kbd>Super</kbd><kbd>Ctrl</kbd><kbd>Escape</kbd> will move a tiled window into the scratch layer or alternatively tile an already floating window. This functionality can also be accessed through the window context menu (<kbd>Alt</kbd><kbd>Space</kbd>).
 
-| `scratch` keybindings                                                                             | _Can be changed in PaperWM extension settings_ | 
+| `scratch` keybindings                                                                             | _Can be changed in PapelWM extension settings_ | 
 | ------                                                                                            | ------- |
 | <kbd>Shift</kbd><kbd>Super</kbd><kbd>Escape</kbd>                                                 | Toggles the floating scratch layer |
 | <kbd>Ctrl</kbd><kbd>Super</kbd><kbd>Escape</kbd>                                                  | Attach/detach active window into scratch layer |
@@ -208,37 +206,37 @@ When the tiling is active <kbd>Super</kbd><kbd>Shift</kbd><kbd>Tab</kbd> selects
 
 ## Touchpad Gestures  ###
 
-PaperWM implements the following touchpad gestures by default:
+PapelWM implements the following touchpad gestures by default:
 
 Gesture                       | Action              
 ------------------------------|------------------------------------------------------
 three-finger swipe up         | Gnome Overview
-three-finger swipe down       | PaperWM workspace stack view (see [here](#the-workspace-stack--monitors))
+three-finger swipe down       | PapelWM workspace stack view (see [here](#the-workspace-stack--monitors))
 three-finger swipe left/right | Moves tiling viewport (windows) left / right
 
-PaperWM touchpad gesture behaviour can be modified via the `General` tab in PaperWM settings:
+PapelWM touchpad gesture behaviour can be modified via the `General` tab in PapelWM settings:
 
 <img alt="Touchpad gesture settings" src="media/gesture-settings.png" width="560px">
 
 ## Window Position Bar (colored bar segment in Top Bar) ##
 
-[#476](https://github.com/paperwm/PaperWM/pull/476) added a coloured window position bar to the Gnome Top Bar.  This allows users to visually identify the current selected window position of the scrollable viewport in the current workspace.  This is demonstrated in the following video:
+Upstream PaperWM ([#476](https://github.com/paperwm/PaperWM/pull/476)) added a coloured window position bar to the Gnome Top Bar.  This allows users to visually identify the current selected window position of the scrollable viewport in the current workspace.  This is demonstrated in the following video:
 
 https://user-images.githubusercontent.com/30424662/221416159-464d7512-5174-451b-9035-0ee84f9eb4ec.mp4
 
-The window position bar can be _disabled_ from `PaperWM extension settings`:
+The window position bar can be _disabled_ from `PapelWM extension settings`:
 
 <img alt="Window indicator bar" src="media/window-indicator-bar.png" width="560px">
 
-You can style both the coloured position bar and the dimmed "position bar backdrop" by overriding the `paperwm-window-position-bar` and `paperwm-window-position-bar-backdrop` CSS classes respectively (see `user.css` in [User configuration & development](#user-configuration--development) section for more information). The `paperwm-window-position-bar` will also inherit the selection color (same as window borders) from `tile-preview`.
+You can style both the coloured position bar and the dimmed "position bar backdrop" by overriding the `papelwm-window-position-bar` and `papelwm-window-position-bar-backdrop` CSS classes respectively (see `user.css` in [User configuration & development](#user-configuration--development) section for more information). The `papelwm-window-position-bar` will also inherit the selection color (same as window borders) from `tile-preview`.
 
-_Note: PaperWM overrides the default Gnome Top Bar style to be completely transparent so that the dimmed `window-position-bar-backdrop` and `window-position-bar` elements are visible._
+_Note: PapelWM overrides the default Gnome Top Bar style to be completely transparent so that the dimmed `window-position-bar-backdrop` and `window-position-bar` elements are visible._
 
 ## Window Focus Modes ##
 
-[#482](https://github.com/paperwm/PaperWM/pull/482) added the concept of `window focus modes` to PaperWM.  A `focus mode` controls how windows are "focused".  The following modes are currently available:
+Upstream PaperWM ([#482](https://github.com/paperwm/PaperWM/pull/482)) added the concept of `window focus modes`.  A `focus mode` controls how windows are "focused".  The following modes are currently available:
 
-- the `DEFAULT` focus mode is the traditional PaperWM behaviour (no snapping, just free scrolling)
+- the `DEFAULT` focus mode is the traditional PaperWM/PapelWM behaviour (no snapping, just free scrolling)
 - the `CENTER` focus mode causes all windows to be centered horizontally on selection
 - the `EDGE` focus mode causes windows to snap to the closest edge horizontally on selection (but while there is only one window, it is centered)
 
@@ -248,15 +246,15 @@ Focus modes can be toggled by user-settable keybinding (default is `Super`+`Shif
 
 ### Setting the default focus mode
 
-The default focus mode is the standard PaperWM focus mode (i.e. not centered).  This can be changed according to preference by changing the `Default focus mode` setting PaperWM settings.  
+The default focus mode is the standard focus mode (i.e. not centered).  This can be changed according to preference by changing the `Default focus mode` setting in PapelWM settings.  
 
 <img alt="Default focus mode" src="media/default-focus-mode.png" width="560px">
 
-_Note: changing this setting during a PaperWM session will set all spaces to the new default focus mode._
+_Note: changing this setting during a PapelWM session will set all spaces to the new default focus mode._
 
 ### Hiding the focus mode icon
 
-Users may also prefer to hide the focus mode icon.  You can do so from the `Advanced` tab in PaperWM extension settings:
+Users may also prefer to hide the focus mode icon.  You can do so from the `Advanced` tab in PapelWM extension settings:
 
 <img alt="Hiding the focus mode icon" src="media/hide-focus-mode-icon.png" width="560px">
 
@@ -269,7 +267,7 @@ Property              | Input type                          | Input example | De
 `scratch_layer`       | Boolean                             | `true`, `false`  | if `true` window will be placed on the scratch layer.
 `preferredWidth`      | String value with `%` or `px` unit         | `"50%"`, `"450px"`    | resizes the window width to the preferred width when it's created. </br>_Note<sup>1</sup>: property not applicable to windows on scratch layer._
 
-Window properties can be added using the `Winprops` tab of the PaperWM extension settings:
+Window properties can be added using the `Winprops` tab of the PapelWM extension settings:
 
 https://user-images.githubusercontent.com/30424662/211422647-79e64d56-5dbb-4054-b9a6-32bf3194b636.mp4
 
@@ -288,19 +286,19 @@ This special operator is at a lower precedence, so more specific properties that
 
 ## Window insertion position for new windows (and dropped windows in `take` mode)
 
-By default PaperWM inserts new windows (and drops windows in `take` mode, see [Managing multiple windows at once](#managing-multiple-windows-at-once)) to the right of the currently active window.  This behaviour can be changed via PaperWM settings, or with the `Open Window Position` button/icon (which is to the right of the focus mode icon):
+By default PapelWM inserts new windows (and drops windows in `take` mode, see [Managing multiple windows at once](#managing-multiple-windows-at-once)) to the right of the currently active window.  This behaviour can be changed via PapelWM settings, or with the `Open Window Position` button/icon (which is to the right of the focus mode icon):
 
 ![Open positions button](media/open-position-button.png)
 
 There are several `positions` available for selection.  Namely, `right`, `left`, `start`, `end`.  The latter two will insert windows at the start or end of tiled windows container.
 
-Options for these settings, as well as settings to enable/disable specific positions in the `Open Window Position` buttons, are provided in PaperWM settings:
+Options for these settings, as well as settings to enable/disable specific positions in the `Open Window Position` buttons, are provided in PapelWM settings:
 
 https://github.com/paperwm/PaperWM/assets/30424662/4e4aa415-d047-44cb-b87a-d7e08493ecbd
 
 ## Managing multiple windows at once
 
-PaperWM provides functionality to move, reorder, and close multiple windows at once.  These "multi-window" operations are initialised with the `Take the window, dropping it when finished navigating` keybind (default <kbd>Super</kbd><kbd>T</kbd>).
+PapelWM provides functionality to move, reorder, and close multiple windows at once.  These "multi-window" operations are initialised with the `Take the window, dropping it when finished navigating` keybind (default <kbd>Super</kbd><kbd>T</kbd>).
 
 This allows you to `take` multiple windows and temporarily store them in the bottom-right corner of the workspace.  The following operations are available while there are one or more windows "taken":
 
@@ -318,33 +316,33 @@ https://github.com/paperwm/PaperWM/assets/30424662/c7c50471-f352-4693-a936-2e711
 
 ## User configuration & development ##
 
-You can supply a custom `user.css` in `~/.config/paperwm/` (or `~/.config/<slug>/` once rebranded; a default template is created on first enable). This user stylesheet can override the default styles of PaperWM, GNOME, or other extensions. The same additive rules as CSS in the browser apply.
+You can supply a custom `user.css` in `~/.config/papelwm/` (a default template is created on first enable). This user stylesheet can override the default styles of PapelWM, GNOME, or other extensions. The same additive rules as CSS in the browser apply.
 
 You can reload `user.css` by disabling and re-enabling the extension via the **Extensions** app or `gnome-extensions disable` / `gnome-extensions enable`.
 
-### Using PaperWM extension settings (UI) to modify settings
-PaperWM provides an extension settings UI to modify many of PaperWM's more prevalent settings.  This is available in the `gnome-extensions` application.
+### Using PapelWM extension settings (UI) to modify settings
+PapelWM provides an extension settings UI to modify many of PapelWM's more prevalent settings.  This is available in the `gnome-extensions` application.
 
 ### Using dconf-editor to modify settings
-You can also use `dconf-editor` to view and modify all PaperWM user settings.  You can view all settings by executing the following command from a terminal:
+You can also use `dconf-editor` to view and modify all PapelWM user settings.  You can view all settings by executing the following command from a terminal:
 
 ```shell
-GSETTINGS_SCHEMA_DIR=::$HOME/.local/share/gnome-shell/extensions/paperwm@paperwm.github.com/schemas dconf-editor /org/gnome/shell/extensions/paperwm/ &>/dev/null
+GSETTINGS_SCHEMA_DIR=::$HOME/.local/share/gnome-shell/extensions/papelwm@reystefan.github.com/schemas dconf-editor /org/gnome/shell/extensions/papelwm/ &>/dev/null
 ```
 
-### PaperWM user-configurable settings _not_ available in settings UI
+### PapelWM user-configurable settings _not_ available in settings UI
 
-Below is a list of user-configurable settings that are not exposed in the PaperWM settings UI.  These can be modified via [`dconf-editor`](#using-dconf-editor-to-modify-settings).
+Below is a list of user-configurable settings that are not exposed in the PapelWM settings UI.  These can be modified via [`dconf-editor`](#using-dconf-editor-to-modify-settings).
 
 Setting | Description | Input Type | Default value
 --------|-------------|------------|--------------
-<code>default&#8209;background</code>| Sets the (default) background used for PaperWM workspaces.  If set will use this background instead of colors defined in `workspace-colors`. | _absolute path_ | _empty_
+<code>default&#8209;background</code>| Sets the (default) background used for PapelWM workspaces.  If set will use this background instead of colors defined in `workspace-colors`. | _absolute path_ | _empty_
 
 _Note: you can override this for individual workspaces in the settings UI._
 
 __Example:__
 ```
-dconf write /org/gnome/shell/extensions/paperwm/default-background '"/home/user/Wallpaper/mars-sunset-2k.jpg"'
+dconf write /org/gnome/shell/extensions/papelwm/default-background '"/home/user/Wallpaper/mars-sunset-2k.jpg"'
 ```
 
 Setting | Description | Input Type | Default value
@@ -353,27 +351,27 @@ Setting | Description | Input Type | Default value
 
 ## Gnome Top Bar opacity / styling ##
 
-PaperWM by default changes the opacity of the Gnome Top Bar.  This styling is used for certain PaperWM features.  However, this styling may conflict with the Top Bar styling of other extensions (that you may prefer have style the Top Bar instead).
+PapelWM by default changes the opacity of the Gnome Top Bar.  This styling is used for certain PapelWM features.  However, this styling may conflict with the Top Bar styling of other extensions (that you may prefer have style the Top Bar instead).
 
-Users can disable PaperWM's ability to change GNOME Top Bar styling from PaperWM settings:
+Users can disable PapelWM's ability to change GNOME Top Bar styling from PapelWM settings:
 
 <img alt="Enable Top Bar Styling" src="media/topbar-styling.png" width="560px">
 
-_Note: several PaperWM specific features are dependent on changing the Gnome Top Bar to function correctly.  If you choose to disable PaperWM's ability to change the Top Bar styles (with the setting above), you may also want to disable the [Window Position Bar](#window-position-bar-colored-bar-segment-in-top-bar)_.
+_Note: several PapelWM specific features are dependent on changing the Gnome Top Bar to function correctly.  If you choose to disable PapelWM's ability to change the Top Bar styles (with the setting above), you may also want to disable the [Window Position Bar](#window-position-bar-colored-bar-segment-in-top-bar)_.
 
 ## Managed Gnome Shell Settings ##
 
-There's a few Gnome Shell settings that are incompatible with, or work poorly with, PaperWM. Namely
+There's a few Gnome Shell settings that are incompatible with, or work poorly with, PapelWM. Namely
 - `workspaces-only-on-primary`: Multi monitor support require workspaces
   spanning all monitors
 - `edge-tiling`: We don't support the native half tiled windows
 - `attach-modal-dialogs`: Attached modal dialogs can cause visual glitching
 
-PaperWM manages these settings (disables them) during runtime.  It will then restore these settings to their prior values when PaperWM is disabled.
+PapelWM manages these settings (disables them) during runtime.  It will then restore these settings to their prior values when PapelWM is disabled.
 
 ## Recommended extensions ##
 
-These extensions are good complements to PaperWM:
+These extensions are good complements to PapelWM:
 
 - [Switcher](https://github.com/daniellandau/switcher) - combined window switcher and launcher
 - [Dash to Dock](https://micheleg.github.io/dash-to-dock/) - a great dock
@@ -387,23 +385,24 @@ In most cases it should be enough to disable these extensions.
 - Fedoras builtin desktop watermark (shipped with Fedora) See #706
 - [Rounded Window Corners](https://github.com/yilozt/rounded-window-corners) or similar extensions that change the window shape. See #763, #431
 - [Space Bar](https://github.com/christopher-l/space-bar) or similar extensions that modify workspace names etc. See #720
-- [Dash to Panel](https://github.com/home-sweet-gnome/dash-to-panel) or similar panels. Works in some configurations and in some not. Is incompatible with PaperWMs window position bar. See #170, #199, #646, #382, #166, #258
+- [Dash to Panel](https://github.com/home-sweet-gnome/dash-to-panel) or similar panels. Works in some configurations and in some not. Is incompatible with PapelWM's window position bar. See #170, #199, #646, #382, #166, #258
 
-See issues tagged with the [extension-conflict](https://github.com/paperwm/PaperWM/issues?q=is%3Aissue+label%3Aextension-conflict+sort%3Aupdated-desc) label for current and closed issues related to extension conflicts.
+See upstream PaperWM issues tagged with the [extension-conflict](https://github.com/paperwm/PaperWM/issues?q=is%3Aissue+label%3Aextension-conflict+sort%3Aupdated-desc) label for historical context on extension conflicts.
 
-In general extensions that do one of the following are problematic when used together with PaperWM (although they might partially work):
+In general extensions that do one of the following are problematic when used together with PapelWM (although they might partially work):
 
 - Modify the desktop
 - Modify window "shapes" (e.g. rounded corners)
 - Modify workspaces
 - Modify touch gestures
 
-PaperWM will attempt to disable keybindings of some known extensions if they clash. E.g. the Ubuntu Tiling Assistant from Ubuntu 23.10.
+PapelWM will attempt to disable keybindings of some known extensions if they clash. E.g. the Ubuntu Tiling Assistant from Ubuntu 23.10.
 
 ## Related / similar projects ##
 
-More projects are embracing the scrollable tiling concept!  The following projects may be of interest to others (especially if PaperWM doesn't quite work for you):
+More projects are embracing the scrollable tiling concept!  The following projects may be of interest to others (especially if PapelWM doesn't quite work for you):
 
+- PaperWM (upstream): https://github.com/paperwm/PaperWM
 - Niri: https://github.com/YaLTeR/niri
 - Karousel (for KDE): https://github.com/peterfajdiga/karousel
 - papersway (for i3/sway): https://spwhitton.name/tech/code/papersway/

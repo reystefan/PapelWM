@@ -1,6 +1,6 @@
-# Contributing
+# Contributing to PapelWM — Niri Style Animated Tiling
 
-Thank you for contributing to this GNOME Shell 51 (Wayland) fork of PaperWM!
+Thank you for contributing to **PapelWM — Niri Style Animated Tiling**, an independent GNOME Shell 51 (Wayland) fork of [PaperWM](https://github.com/paperwm/PaperWM) (GPLv3)!
 
 ## Architecture Overview
 
@@ -63,19 +63,19 @@ make release
 - Clean up every `GLib.timeout_add`/`idle_add`, `Meta.Later` (`later_add`), signal handler, Clutter timeline/effect, and prototype override in `disable()`.
 - Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `niri/math.js`, `overview/dropTarget.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
 
-## Pre-EGO Final Rebrand Checklist
+## Extension Identity & GType Invariants
 
-Before uploading the fork to `extensions.gnome.org`:
-
-1. Update `EXTENSION_SLUG` in `shared/schema.js` to the fork's unique slug.
-2. Rename `schemas/org.gnome.shell.extensions.paperwm.gschema.xml` to match `org.gnome.shell.extensions.<slug>.gschema.xml`, and update its internal `id=`, `path=`, and `<child schema=...>` attributes.
-3. Update `metadata.json` (`uuid`, `name`, `description`, `url`, `settings-schema`, `version-name`).
-4. Update `EXT_ID` and `GSCHEMA_FILES` in `Makefile`.
-5. Prefix all **11 `GTypeName`s** with the fork's namespace so GType registration cannot collide if upstream PaperWM is installed:
-   - `niri/shaders.js`: `PaperWMNiriOpenCloseEffect`, `PaperWMNiriResizeCropEffect`, `PaperWMNiriOverviewEdgeFadeEffect`
-   - `prefs/prefsKeybinding.js`: `Combo`, `Keybinding`, `KeybindingsModel`, `ComboRow`, `KeybindingsRow`, `KeybindingsPane`
-   - `prefs/winpropsPane.js`: `WinpropsPane`, `WinpropsRow`
-6. Re-run `make check` and `make release`, then inspect `<uuid>.shell-extension.zip` with `unzip -l`.
+- **Name**: `PapelWM — Niri Style Animated Tiling`
+- **UUID**: `papelwm@reystefan.github.com`
+- **Slug (`shared/schema.js`)**: `papelwm` (user config dir `~/.config/papelwm/`)
+- **GSettings Schema**: `org.gnome.shell.extensions.papelwm` (`schemas/org.gnome.shell.extensions.papelwm.gschema.xml`)
+- **All 21 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit, unique, and matched 1:1 with `prefs/*.ui` templates/objects:
+  - `niri/shaders.js` (3): `PapelWMNiriOpenCloseEffect`, `PapelWMNiriResizeCropEffect`, `PapelWMNiriOverviewEdgeFadeEffect`
+  - `ui/background.js` (2): `PapelWMBackground`, `PapelWMBackgroundAnimation`
+  - `ui/topbar.js` (7): `PapelWMPopupMenuEntry`, `PapelWMBaseIcon`, `PapelWMFocusIcon`, `PapelWMFocusButton`, `PapelWMOpenPositionIcon`, `PapelWMOpenPositionButton`, `PapelWMWorkspaceMenu`
+  - `ui/liveAltTab.js` (1): `PapelWMLiveAltTab`
+  - `prefs/prefsKeybinding.js` (6): `PapelWMCombo`, `PapelWMKeybinding`, `PapelWMKeybindingsModel`, `PapelWMComboRow`, `PapelWMKeybindingsRow`, `PapelWMKeybindingsPane`
+  - `prefs/winpropsPane.js` (2): `PapelWMWinpropsPane`, `PapelWMWinpropsRow`
 
 ## Upstream History & Credits
 

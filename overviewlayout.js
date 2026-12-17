@@ -5,11 +5,6 @@ import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
 import { OverviewDnd, Settings, Tiling } from './imports.js';
 
-const OVERVIEW_STRIP_PADDING_Y = 20;
-const OVERVIEW_STRIP_PADDING_X = 24;
-const OVERVIEW_MAX_ZOOM = 0.78;
-const FLOATING_COLUMN_GAP_MULTIPLIER = 2.0;
-
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported.  Hence, we recreate this class
  * with modifications to ensure window ordering reflects tiling window order in overview.
@@ -290,8 +285,8 @@ export function sortWindows(a, b) {
 }
 
 /**
- * Layout strategy projecting the 2D [[MetaWindow]] Space strip into GNOME Shell 51's
- * Overview while preserving column widths, vertical stacks, and horizontal scrolling.
+ * Layout strategy projecting the 2D [[MetaWindow]] Space strip 1:1 into GNOME Shell 51's
+ * Overview using the Workspace card's exact workarea scale and PaperWM clone coordinates.
  */
 export class StripLayoutStrategy extends Workspace.LayoutStrategy {
     constructor({ monitor, space, layoutManager, rowSpacing = 12, columnSpacing = 12 }) {
@@ -303,8 +298,14 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
     computeLayout(windows, _layoutParams = {}) {
         const space = this._space;
         const draggedWindow = OverviewDnd.getActiveDraggedWindow?.() ?? null;
+        const isDraggingThisSpace = Boolean(
+            draggedWindow &&
+            (space.indexOf(draggedWindow) !== -1 || space.isFloating(draggedWindow))
+        );
         const gap = Settings.prefs?.window_gap ?? this._columnSpacing;
         const workArea = Main.layoutManager.getWorkAreaForMonitor(this._monitor.index);
+        const workAreaOffsetX = workArea.x - this._monitor.x;
+        const workAreaOffsetY = workArea.y - this._monitor.y;
         const vMarginTop = Settings.prefs?.vertical_margin ?? 0;
         const vMarginBottom = Settings.prefs?.vertical_margin_bottom ?? 0;
         const availH = Math.max(200, workArea.height - vMarginTop - vMarginBottom);
@@ -321,7 +322,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
 
         const columns = [];
         const placed = new Set();
-        let cursorX = 0;
+        let cursorX = gap;
 
         for (let colIdx = 0; colIdx < space.length; colIdx++) {
             const rawCol = space[colIdx];
@@ -341,128 +342,182 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             if (activeWins.length === 0)
                 continue;
 
-            const rawMaxW = Math.max(
-                ...activeWins.map(({ metaWindow }) =>
-                    metaWindow?._fullscreen_frame?.tiledWidth ??
-                    metaWindow.get_frame_rect().width
-                )
+            const hasCloneTargets = activeWins.every(({ metaWindow }) =>
+                Number.isFinite(metaWindow.clone?.targetX) &&
+                Number.isFinite(metaWindow.clone?.targetY)
             );
-            const colWidth = Math.min(Math.max(200, rawMaxW), maxColW);
 
-            const rawHeights = activeWins.map(({ metaWindow }) =>
-                Math.max(120, metaWindow.get_frame_rect().height)
-            );
-            const sumRawH = rawHeights.reduce((a, b) => a + b, 0);
-            const totalGapsH = gap * Math.max(0, activeWins.length - 1);
-            const usableH = Math.max(120, availH - totalGapsH);
+            if (!isDraggingThisSpace && hasCloneTargets) {
+                const winEntries = [];
+                for (let i = 0; i < activeWins.length; i++) {
+                    const { metaWindow, preview } = activeWins[i];
+                    const frame = metaWindow.get_frame_rect();
+                    const entryW = metaWindow._paperwmResizing && metaWindow._targetWidth > 0
+                        ? metaWindow._targetWidth
+                        : (metaWindow?._fullscreen_frame?.tiledWidth ?? frame.width);
+                    const entryH = metaWindow._paperwmResizing && metaWindow._targetHeight > 0
+                        ? metaWindow._targetHeight
+                        : frame.height;
+                    winEntries.push({
+                        metaWindow,
+                        preview,
+                        x: metaWindow.clone.targetX,
+                        y: (this._monitor.y - workArea.y) + metaWindow.clone.targetY,
+                        width: Math.max(1, entryW),
+                        height: Math.max(1, entryH),
+                    });
+                }
 
-            let cursorY = 0;
-            const winEntries = [];
-            for (let i = 0; i < activeWins.length; i++) {
-                const h = sumRawH > 0
-                    ? (rawHeights[i] / sumRawH) * usableH
-                    : usableH / activeWins.length;
-                winEntries.push({
-                    metaWindow: activeWins[i].metaWindow,
-                    preview: activeWins[i].preview,
-                    x: cursorX,
-                    y: cursorY,
+                const colX = winEntries[0].x;
+                const colWidth = Math.max(...winEntries.map(e => e.width));
+                columns.push({
+                    spaceColIndex: colIdx,
+                    x: colX,
                     width: colWidth,
-                    height: h,
+                    height: availH,
+                    windows: winEntries,
                 });
-                cursorY += h + gap;
-            }
+                cursorX = Math.max(cursorX, colX + colWidth + gap);
+            } else {
+                const rawMaxW = Math.max(
+                    ...activeWins.map(({ metaWindow }) => (
+                        metaWindow._paperwmResizing && metaWindow._targetWidth > 0
+                            ? metaWindow._targetWidth
+                            : (metaWindow?._fullscreen_frame?.tiledWidth ??
+                               metaWindow.get_frame_rect().width)
+                    ))
+                );
+                const colWidth = Math.min(Math.max(200, rawMaxW), maxColW);
 
-            columns.push({
-                spaceColIndex: colIdx,
-                x: cursorX,
-                width: colWidth,
-                height: availH,
-                windows: winEntries,
-            });
-            cursorX += colWidth + gap;
+                const rawHeights = activeWins.map(({ metaWindow }) =>
+                    Math.max(120, metaWindow.get_frame_rect().height)
+                );
+                const sumRawH = rawHeights.reduce((a, b) => a + b, 0);
+                const totalGapsH = gap * Math.max(0, activeWins.length - 1);
+                const usableH = Math.max(120, availH - totalGapsH);
+
+                let cursorY = vMarginTop;
+                const winEntries = [];
+                for (let i = 0; i < activeWins.length; i++) {
+                    const h = sumRawH > 0
+                        ? (rawHeights[i] / sumRawH) * usableH
+                        : usableH / activeWins.length;
+                    winEntries.push({
+                        metaWindow: activeWins[i].metaWindow,
+                        preview: activeWins[i].preview,
+                        x: cursorX,
+                        y: cursorY,
+                        width: colWidth,
+                        height: h,
+                    });
+                    cursorY += h + gap;
+                }
+
+                columns.push({
+                    spaceColIndex: colIdx,
+                    x: cursorX,
+                    width: colWidth,
+                    height: availH,
+                    windows: winEntries,
+                });
+                cursorX += colWidth + gap;
+            }
         }
 
-        const tiledStripWidth = Math.max(0, cursorX - (columns.length > 0 ? gap : 0));
+        const lastCol = columns.length > 0 ? columns[columns.length - 1] : null;
+        const tiledStripWidth = lastCol ? Math.max(0, lastCol.x + lastCol.width + gap) : 0;
+        const stripTopY = columns[0]?.windows[0]?.y ?? vMarginTop;
 
-        // Segregate Scratch / floating windows outside the Space column matrix
+        // Pin Scratch / floating windows at their real desktop coordinates (not on the scrolled strip)
         const floatingEntries = [];
-        let floatX = tiledStripWidth + (columns.length > 0 ? gap * FLOATING_COLUMN_GAP_MULTIPLIER : 0);
         for (const preview of windows) {
             const mw = preview?.metaWindow;
             if (!mw || mw === draggedWindow || placed.has(mw))
                 continue;
-            const rect = mw.get_frame_rect();
-            const fw = Math.min(Math.max(200, rect.width), maxColW);
-            const fh = Math.min(Math.max(140, rect.height), availH);
+            const bbox = preview?.boundingBox ?? mw.get_frame_rect();
             floatingEntries.push({
                 metaWindow: mw,
                 preview,
-                x: floatX,
-                y: Math.max(0, (availH - fh) / 2),
-                width: fw,
-                height: fh,
+                x: bbox.x - workArea.x,
+                y: bbox.y - workArea.y,
+                width: bbox.width,
+                height: bbox.height,
                 isFloating: true,
             });
-            floatX += fw + gap;
         }
-
-        const totalStripWidth = floatingEntries.length > 0
-            ? Math.max(tiledStripWidth, floatX - gap)
-            : tiledStripWidth;
 
         return {
             columns,
             floatingEntries,
-            totalStripWidth,
+            totalStripWidth: tiledStripWidth,
+            workArea,
+            workAreaOffsetX,
+            workAreaOffsetY,
+            stripTopY,
             workAreaHeight: availH,
+            isDraggingThisSpace,
             numRows: 1,
             rows: [],
         };
     }
 
     computeScaleAndSpace(layout, area) {
-        const availH = Math.max(1, area.height - 2 * OVERVIEW_STRIP_PADDING_Y);
-        const stripH = Math.max(1, layout.workAreaHeight);
-        const scale = Math.min(OVERVIEW_MAX_ZOOM, availH / stripH);
-        const scaledW = layout.totalStripWidth * scale;
-        const freeSpace = Math.max(0, area.width - scaledW);
+        const scale = area.width / Math.max(1, layout.workArea.width);
+        const freeSpace = Math.max(0, area.width - layout.totalStripWidth * scale);
         return [scale, freeSpace];
     }
 
     computeWindowSlots(layout, area) {
-        const [scale] = this.computeScaleAndSpace(layout, area);
-        const scaledStripH = layout.workAreaHeight * scale;
-        const scaledStripW = layout.totalStripWidth * scale;
-
-        const usableAreaW = Math.max(1, area.width - 2 * OVERVIEW_STRIP_PADDING_X);
-        const originY = area.y + Math.round((area.height - scaledStripH) / 2);
-
-        let originX;
-        let maxScrollX;
-        if (scaledStripW <= usableAreaW) {
-            originX = area.x + Math.round((area.width - scaledStripW) / 2);
-            maxScrollX = 0;
-        } else {
-            originX = area.x + OVERVIEW_STRIP_PADDING_X;
-            maxScrollX = Math.max(0, layout.totalStripWidth - usableAreaW / scale);
-        }
+        const scale = area.width / Math.max(1, layout.workArea.width);
+        const originX = area.x + (this._monitor.x - layout.workArea.x) * scale;
+        const originY = area.y;
 
         const state = OverviewDnd.getStateForLayout(this._layoutManager);
-        let scrollX = 0;
+        const currentSpaceScrollX = -(this._space?.targetX ?? 0);
+
+        let minScrollX;
+        let maxScrollX;
+        if (layout.totalStripWidth <= layout.workArea.width) {
+            minScrollX = currentSpaceScrollX;
+            maxScrollX = currentSpaceScrollX;
+        } else {
+            minScrollX = -layout.workAreaOffsetX;
+            maxScrollX = layout.totalStripWidth - layout.workArea.width - layout.workAreaOffsetX;
+            if (this._space?.focusMode === Tiling.FocusModes.CENTER && layout.columns.length > 0) {
+                const firstCol = layout.columns[0];
+                const lastCol = layout.columns[layout.columns.length - 1];
+                const firstCentered = firstCol.x -
+                    Math.round((layout.workArea.width - firstCol.width) / 2) -
+                    layout.workAreaOffsetX;
+                const lastCentered = lastCol.x -
+                    Math.round((layout.workArea.width - lastCol.width) / 2) -
+                    layout.workAreaOffsetX;
+                minScrollX = Math.min(minScrollX, firstCentered);
+                maxScrollX = Math.max(maxScrollX, lastCentered);
+            }
+            if (!state?._userScrolled) {
+                minScrollX = Math.min(minScrollX, currentSpaceScrollX);
+                maxScrollX = Math.max(maxScrollX, currentSpaceScrollX);
+            }
+        }
+
+        let scrollX = currentSpaceScrollX;
         if (state) {
             state.area = { x: area.x, y: area.y, width: area.width, height: area.height };
             state.scale = scale;
             state.originX = originX;
             state.originY = originY;
+            state.workAreaOffsetX = layout.workAreaOffsetX;
+            state.stripTopY = layout.stripTopY;
             state.totalStripWidth = layout.totalStripWidth;
             state.workAreaHeight = layout.workAreaHeight;
+            state.minScrollX = minScrollX;
             state.maxScrollX = maxScrollX;
             state.virtualColumns = layout.columns;
             state.floatingEntries = layout.floatingEntries;
             state.syncInitialScrollFromSpace(this._space);
             state.clampScrollBounds();
-            scrollX = Math.max(0, Math.min(state.scrollX, maxScrollX));
+            scrollX = Math.max(minScrollX, Math.min(state.scrollX, maxScrollX));
             state.scrollX = scrollX;
         }
 
@@ -474,10 +529,17 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
 
             const cellX = originX + (entry.x + ox - scrollX) * scale;
             const cellY = originY + (entry.y + oy) * scale;
+            const bbox = entry.preview?.boundingBox ?? entry.metaWindow.get_frame_rect();
+
+            if (!layout.isDraggingThisSpace) {
+                const drawnW = Math.max(1, bbox.width * scale);
+                const drawnH = Math.max(1, bbox.height * scale);
+                slots.push([cellX, cellY, drawnW, drawnH, entry.preview]);
+                return;
+            }
+
             const cellW = entry.width * scale;
             const cellH = entry.height * scale;
-
-            const bbox = entry.preview?.boundingBox ?? entry.metaWindow.get_frame_rect();
             const fitScaleX = bbox.width > 0 ? cellW / bbox.width : scale;
             const fitScaleY = bbox.height > 0 ? cellH / bbox.height : scale;
             const fitScale = Math.min(fitScaleX, fitScaleY);
@@ -494,8 +556,15 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             for (const entry of col.windows)
                 pushEntry(entry);
         }
-        for (const entry of layout.floatingEntries)
-            pushEntry(entry);
+        for (const entry of layout.floatingEntries) {
+            slots.push([
+                area.x + entry.x * scale,
+                area.y + entry.y * scale,
+                Math.max(1, entry.width * scale),
+                Math.max(1, entry.height * scale),
+                entry.preview,
+            ]);
+        }
 
         return slots;
     }

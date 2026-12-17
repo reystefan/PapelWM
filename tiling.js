@@ -422,6 +422,7 @@ export class Space extends Array {
         this.signals.connect(Main.overview, 'showing', this.startAnimate.bind(this));
         this.signals.connect(Main.overview, 'hidden', () => {
             if (!spaces.isActiveSpace(this)) {
+                delete this._overviewFocusOverride;
                 return;
             }
 
@@ -434,7 +435,22 @@ export class Space extends Array {
                 space?.activateWithFocus(space?.selectedWindow, false, false);
             }
 
+            const focusOverride = space?._overviewFocusOverride ?? null;
+            delete this._overviewFocusOverride;
+            if (space)
+                delete space._overviewFocusOverride;
+
             Utils.later_add(Meta.LaterType.IDLE, () => {
+                if (focusOverride && !focusOverride._paperwmUnmanaging &&
+                    space && space.indexOf(focusOverride) >= 0 &&
+                    spaces.isActiveSpace(space)) {
+                    space.selectedWindow = focusOverride;
+                    space.moveDone();
+                    if (display.focus_window !== focusOverride)
+                        focusOverride.activate(global.get_current_time());
+                    return;
+                }
+
                 space.moveDone(() => {
                     ensureViewport(display.focus_window, this, {
                         moveto: true,
@@ -687,7 +703,7 @@ export class Space extends Array {
         this._inLayout = true;
         this.startAnimate();
 
-        let time = Settings.prefs.animation_time;
+        let time = Main.overview.visible ? 0 : Settings.prefs.animation_time;
         let gap = Settings.prefs.window_gap;
         let x = gap; // init (ensures autostart apps in particular start properly gapped)
         let selectedIndex = this.selectedIndex();
@@ -806,11 +822,16 @@ export class Space extends Array {
                 this.targetX = workArea.x;
             }
             this.targetX = snapToPhysicalPixel(this.targetX, scaleFactor);
-            Easer.springTo(this.cloneContainer, { x: this.targetX }, viewPreset, {
-                snapToPixel: true,
-                scaleFactor,
-                onComplete: this.moveDone.bind(this),
-            });
+            if (Main.overview.visible) {
+                Easer.removeEase(this.cloneContainer);
+                this.cloneContainer.x = this.targetX;
+            } else {
+                Easer.springTo(this.cloneContainer, { x: this.targetX }, viewPreset, {
+                    snapToPixel: true,
+                    scaleFactor,
+                    onComplete: this.moveDone.bind(this),
+                });
+            }
         }
         if (animate && ensure) {
             ensureViewport(this.selectedWindow, this, { preset: options?.preset });
@@ -823,6 +844,9 @@ export class Space extends Array {
             const mw = this.getWindows()[0];
             centerWindow(mw, true, false, options?.preset);
         }
+
+        if (Main.overview.visible)
+            this.syncWindowFrames();
 
         callback && callback();
 
@@ -917,11 +941,13 @@ export class Space extends Array {
             Utils.actor_reparent(metaWindow.clone, this.cloneContainer);
 
         this.selectedWindow = metaWindow;
+        this._overviewFocusOverride = metaWindow;
 
         const hasCustom = Object.keys(customAllocators).length > 0;
         this.layout(false, hasCustom ? { customAllocators } : undefined);
 
         ensureViewport(metaWindow, this, { force: true, animate: false });
+        this.syncWindowFrames();
         this.updateWindowPositionBar?.();
 
         return true;
@@ -1019,6 +1045,50 @@ export class Space extends Array {
             }
         }
         return null;
+    }
+
+    findBestVisibleWindow() {
+        const workArea = this.workArea();
+        const viewMin = workArea.x;
+        const viewMax = workArea.x + workArea.width;
+        const viewCenter = (viewMin + viewMax) / 2;
+
+        let bestOverlapWin = null;
+        let bestOverlap = 0;
+        let bestOverlapDist = Infinity;
+
+        let closestWin = null;
+        let closestDist = Infinity;
+
+        for (const w of this.getWindows()) {
+            if (!w.get_compositor_private() || !w.clone)
+                continue;
+            const left = this.visibleX(w);
+            const right = left + w.clone.width;
+            const center = (left + right) / 2;
+            const dist = Math.abs(center - viewCenter);
+            const overlap = Math.max(0, Math.min(right, viewMax) - Math.max(left, viewMin));
+
+            if (overlap > 0) {
+                const betterOverlap = overlap > bestOverlap + 1e-3;
+                const tiedOverlapCloser = Math.abs(overlap - bestOverlap) <= 1e-3 &&
+                    (dist < bestOverlapDist - 1e-3 ||
+                     (Math.abs(dist - bestOverlapDist) <= 1e-3 && w === this.selectedWindow));
+                if (betterOverlap || tiedOverlapCloser) {
+                    bestOverlapWin = w;
+                    bestOverlap = overlap;
+                    bestOverlapDist = dist;
+                }
+            }
+
+            if (dist < closestDist - 1e-3 ||
+                (Math.abs(dist - closestDist) <= 1e-3 && w === this.selectedWindow)) {
+                closestWin = w;
+                closestDist = dist;
+            }
+        }
+
+        return bestOverlapWin ?? closestWin;
     }
 
     addWindow(metaWindow, index, row) {
@@ -1143,6 +1213,8 @@ export class Space extends Array {
         }
 
         this.emit('window-removed', metaWindow, index, row);
+        if (Main.overview.visible)
+            OverviewDnd.notifySpaceTopologyChanged?.(this, this.selectedWindow);
         return true;
     }
 
@@ -1481,6 +1553,46 @@ export class Space extends Array {
         else {
             this.moveDone.bind(this);
         }
+    }
+
+    /**
+     * Synchronizes real Mutter MetaWindow frame coordinates with the PaperWM Space strip
+     * without toggling actor/clone visibility or chrome tracking (safe inside Overview).
+     */
+    syncWindowFrames() {
+        const monitor = this.monitor;
+        if (!monitor)
+            return;
+
+        this.getWindows().forEach(w => {
+            const actor = w.get_compositor_private();
+            if (!actor)
+                return;
+
+            if (w._paperwmUnmanaging || w._paperwmStabilizing || w._paperwmResizing || w._paperwmEndingGrab)
+                return;
+
+            if (!w.clone || w.fullscreen || isMaximized(w))
+                return;
+
+            const f = w.get_frame_rect();
+            let x = this.visibleX(w);
+            const y = this.visibleY(w);
+            x = Math.max(stack_margin - f.width, x);
+            x = Math.min(this.width - stack_margin, x);
+            x += monitor.x;
+
+            const hasPendingResize = w.allows_resize() &&
+                w._targetWidth > 0 && w._targetHeight > 0 &&
+                (f.width !== w._targetWidth || f.height !== w._targetHeight);
+
+            if (hasPendingResize) {
+                if (f.x !== x || f.y !== y)
+                    w.move_resize_frame(true, x, y, w._targetWidth, w._targetHeight);
+            } else if (f.x !== x || f.y !== y) {
+                w.move_frame(true, x, y);
+            }
+        });
     }
 
     moveDone(focusedWindowCallback = _focusedWindow => { }) {
@@ -2354,6 +2466,7 @@ border-radius: ${borderWidth}px;
     }
 
     destroy() {
+        delete this._overviewFocusOverride;
         this.getWindows().forEach(w => {
             removePaperWMFlags(w);
         });
@@ -4668,6 +4781,7 @@ Opening "${metaWindow?.title}" on current space.`);
             focus_handler(metaWindow);
             connectSizeChanged(true);
             delete metaWindow.preferredWidth;
+            space._overviewFocusOverride = metaWindow;
             space.setSpaceTopbarElementsVisible(true);
             slurpCheck(false);
             ensureViewport(metaWindow, space, { force: true, animate: false });
@@ -4952,6 +5066,8 @@ export function move_to(space, metaWindow, options = {}) {
         // Do the move immediately, and let the overview take care of animation
         Easer.removeEase(space.cloneContainer);
         space.cloneContainer.x = target;
+        if (Main.overview.visible)
+            space.syncWindowFrames();
         options.onStopped?.(true);
         done();
         return;

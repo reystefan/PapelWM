@@ -555,6 +555,7 @@ function finalizeWindowForOverview(metaWindow) {
         syncCloneCsdOffset(metaWindow);
         Tiling.allocateClone(metaWindow);
         Tiling.animateWindow(metaWindow);
+        space._overviewFocusOverride = metaWindow;
         space.layout(false);
         Tiling.ensureViewport(space.selectedWindow, space, { force: true, animate: false });
         Tiling.spaces?.cancelPendingCreation?.(metaWindow);

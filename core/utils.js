@@ -80,7 +80,7 @@ export function print_stacktrace(error) {
  * @param  {...any} arugs
  */
 export function prettyPrintToLog(...args) {
-    console.log(args.map(v => JSON.stringify(v, null), 2));
+    console.debug(args.map(v => JSON.stringify(v, null), 2));
 }
 
 export function framestr(rect) {

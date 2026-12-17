@@ -69,7 +69,7 @@ export default class PaperWM extends Extension {
     #userStylesheet = null;
 
     enable() {
-        console.log(`#PaperWM enabled`);
+        console.debug('#PaperWM enabled');
         this.enableUserConfig();
         this.enableUserStylesheet();
 
@@ -119,7 +119,7 @@ export default class PaperWM extends Extension {
     }
 
     disable() {
-        console.log('#PaperWM disabled');
+        console.debug('#PaperWM disabled');
         this.prepareForDisable();
         [...this.modules].reverse().forEach(m => {
             if (m['disable']) {

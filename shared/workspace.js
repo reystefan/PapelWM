@@ -128,7 +128,7 @@ export class WorkspaceSettings {
         const key = s => s[1].get_int('index');
         zipped.sort((a, b) => key(a) - key(b));
         for (let [uuid, s] of zipped) {
-            console.log('index:', s.get_int('index'), s.get_string('name'), s.get_string('color'), uuid);
+            console.debug('index:', s.get_int('index'), s.get_string('name'), s.get_string('color'), uuid);
         }
     }
 }

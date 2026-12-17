@@ -15,6 +15,7 @@ import { Easer, DispatcherMode } from './utils.js';
 import { driver as NiriDriver, NIRI_PRESETS } from './niriAnimator.js';
 import { ClickOverlay } from './stackoverlay.js';
 import { WorkspaceSettings } from './workspace.js';
+import { addSignalMethods } from './core/signals.js';
 import * as WindowState from './core/windowState.js';
 
 function getMonitorScaleFactor(monitor) {
@@ -25,7 +26,6 @@ function snapToPhysicalPixel(value, scaleFactor) {
     return Math.round(value * scaleFactor) / scaleFactor;
 }
 
-const { signals: Signals } = imports;
 const workspaceManager = global.workspace_manager;
 const display = global.display;
 
@@ -2514,7 +2514,7 @@ border-radius: ${borderWidth}px;
     }
 }
 
-Signals.addSignalMethods(Space.prototype);
+addSignalMethods(Space.prototype);
 
 // static object
 export const StackPositions = {
@@ -3876,7 +3876,7 @@ export const Spaces = class Spaces extends Map {
             this.handleOverviewPendingWindow(metaWindow);
     }
 };
-Signals.addSignalMethods(Spaces.prototype);
+addSignalMethods(Spaces.prototype);
 
 /**
  * Return true if a window is tiled (e.g. not floating, not scratch, not transient).

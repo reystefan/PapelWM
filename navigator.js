@@ -4,6 +4,7 @@ import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import { DispatcherMode } from './utils.js';
+import { addSignalMethods } from './core/signals.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -19,7 +20,6 @@ import {
   `SwitcherPopup.SwitcherPopup` when we really should just take full control.
  */
 
-const { signals: Signals } = imports;
 const display = global.display;
 
 export let navigating; // exported
@@ -502,7 +502,7 @@ class NavigatorClass {
     }
 }
 export let Navigator = NavigatorClass;
-Signals.addSignalMethods(Navigator.prototype);
+addSignalMethods(Navigator.prototype);
 
 export function getNavigator() {
     if (navigator)

@@ -3,7 +3,6 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
 import {
     Utils, Settings, Gestures, Keybindings, LiveAltTab, Navigator,
@@ -115,10 +114,6 @@ export default class PaperWM extends Extension {
         return this.getConfigDir().query_exists(null);
     }
 
-    hasUserConfigFile() {
-        return this.getConfigDir().get_child("user.js").query_exists(null);
-    }
-
     hasUserStyleFile() {
         return this.getConfigDir().get_child("user.css").query_exists(null);
     }
@@ -174,23 +169,6 @@ export default class PaperWM extends Extension {
         }
 
         this.updateUserConfigFiles();
-
-        /* TODO: figure out something here
-        fmuellner:
-        > you can't
-        > as I said, it's part of gjs legacy imports
-        > you'll have to do something like const userMod = await import(${this.getConfigDir()}/user.js)
-        */
-        /*
-        // add to searchpath if user has config file and action user.js
-        if (this.hasUserConfigFile()) {
-            let SearchPath = Extension.imports.searchPath;
-            let path = this.getConfigDir().get_path();
-            if (!SearchPath.includes(path)) {
-                SearchPath.push(path);
-            }
-        }
-        */
     }
 
     /**
@@ -213,10 +191,5 @@ export default class PaperWM extends Extension {
             themeContext.get_theme().unload_stylesheet(this.#userStylesheet);
             this.#userStylesheet = null;
         }
-    }
-
-    spawnPager(content) {
-        const quoted = GLib.shell_quote(content);
-        Util.spawn(["sh", "-c", `echo -En ${quoted} | gedit --new-window -`]);
     }
 }

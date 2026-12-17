@@ -30,12 +30,6 @@ const CYCLE_BASELINE = Object.freeze({
 // Refactored/new module directories must remain strictly acyclic (0 SCC participation).
 const PROTECTED_PREFIXES = ['niri/', 'overview/', 'core/', 'shared/'];
 
-// Documented legacy `imports` exceptions kept until Phase 3 (`const { signals: Signals } = imports;`).
-const LEGACY_IMPORTS_ALLOWLIST = new Map([
-    ['tiling.js', 1],
-    ['navigator.js', 1],
-]);
-
 const BANNED_PATTERNS = [
     { label: 'eval(', regex: /\beval\s*\(/ },
     { label: 'new Function', regex: /\bnew\s+Function\b/ },
@@ -479,7 +473,6 @@ function main() {
 
     const graph = new Map();
     const externalImports = new Map();
-    const legacyUsages = new Map();
 
     for (const file of runtimeFiles) {
         const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -502,35 +495,11 @@ function main() {
         }
 
         // 4b. Legacy GJS `imports` detection
-        const matches = [];
         const legacyRe = /(?<![.\w$])imports(?:\s*\.|\s*\[)|\b(?:const|let|var)\s+[^=;]*=\s*imports\b/g;
         let lm;
         while ((lm = legacyRe.exec(codeOnly)) !== null) {
-            matches.push({
-                line: getLineNumber(codeOnly, lm.index),
-                snippet: lm[0].trim(),
-            });
-        }
-
-        if (matches.length > 0) {
-            legacyUsages.set(file, matches);
-            const allowedCount = LEGACY_IMPORTS_ALLOWLIST.get(file) ?? 0;
-            if (allowedCount === 0) {
-                for (const m of matches)
-                    errors.push(`Disallowed legacy "imports" usage in ${file}:${m.line} (${m.snippet})`);
-            } else if (matches.length > allowedCount) {
-                errors.push(
-                    `Legacy "imports" usage in ${file} grew from allowlisted ${allowedCount} to ${matches.length}`
-                );
-            } else {
-                // Ensure the allowlisted file still only uses `imports` for `signals`
-                const srcLine = src.split('\n')[matches[0].line - 1] || '';
-                if (!/const\s*\{\s*signals\s*:\s*Signals\s*\}\s*=\s*imports\s*;/.test(srcLine)) {
-                    errors.push(
-                        `Legacy "imports" in allowlisted ${file}:${matches[0].line} changed from "const { signals: Signals } = imports;"`
-                    );
-                }
-            }
+            const line = getLineNumber(codeOnly, lm.index);
+            errors.push(`Disallowed legacy "imports" usage in ${file}:${line} (${lm[0].trim()})`);
         }
     }
 
@@ -597,17 +566,13 @@ function main() {
         process.exit(1);
     }
 
-    const legacySummary = [...legacyUsages.entries()]
-        .map(([f, list]) => `${f} (${list.length})`)
-        .join(', ');
-
     console.log(
         `check-graph OK: ${runtimeFiles.length} runtime JS files | ` +
         `SCCs=${sccs.length}/${CYCLE_BASELINE.maxSccs} ` +
         `(nodes=${totalNodes}/${CYCLE_BASELINE.maxNodes}, edges=${internalEdges}/${CYCLE_BASELINE.maxEdges}) | ` +
         `protected-cycles=${protectedCycleNodes} | ` +
         `prefs-graph=${prefsInfo.visitedCount} files, ext-graph=${extInfo.visitedCount} files | ` +
-        `legacy-imports-allowlist=[${legacySummary}] | ` +
+        `legacy-imports=0 | ` +
         `metadata.json shell-version=[${meta['shell-version'].join(', ')}]`
     );
 }

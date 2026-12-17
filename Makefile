@@ -11,7 +11,7 @@ TARGET      := $(EXT_DIR)/$(EXT_ID)
 
 CONFIG_FILES   = config/user.js config/user.css
 GSCHEMA_FILES  = schemas/org.gnome.shell.extensions.paperwm.gschema.xml
-JS_FILES       = $(wildcard *.js)
+JS_FILES       = $(wildcard *.js) $(wildcard niri/*.js)
 UI_FILES       = $(wildcard *.ui)
 RESOURCE_FILES = $(wildcard resources/*)
 
@@ -95,6 +95,10 @@ schemas/gschemas.compiled: $(GSCHEMA_FILES)
 	@$(call rich_echo,"MAKE","$@")
 	@$(MAKE) -C schemas gschemas.compiled
 
-.PHONY: install uninstall release
+## Run static checks and unit tests
+check:
+	@./scripts/check.sh
+
+.PHONY: install uninstall release check
 
 include lib.mk

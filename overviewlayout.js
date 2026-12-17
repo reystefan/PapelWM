@@ -459,6 +459,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             state.workAreaHeight = layout.workAreaHeight;
             state.maxScrollX = maxScrollX;
             state.virtualColumns = layout.columns;
+            state.floatingEntries = layout.floatingEntries;
             state.syncInitialScrollFromSpace(this._space);
             state.clampScrollBounds();
             scrollX = Math.max(0, Math.min(state.scrollX, maxScrollX));

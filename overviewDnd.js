@@ -30,6 +30,7 @@ export const COLUMN_PREVIEW_GAP_PX = 88;
 export const STACK_PREVIEW_GAP_PX = 56;
 
 const PENDING_INTER_DROP_TTL_US = 1_500_000; // 1.5 s lazy expiration via GLib.get_monotonic_time()
+const FOLLOW_RESIZE_WINDOW_MS = 500;
 
 let signals = null;
 let stSettings = null;
@@ -190,6 +191,7 @@ class WorkspaceStripState {
         this.maxScrollX = 0;
         this.scrollInitialized = false;
         this.virtualColumns = [];
+        this.floatingEntries = [];
         this.windowOffsets = new Map();
 
         // DnD target and synthetic neighbor-gap spring tracks
@@ -200,6 +202,9 @@ class WorkspaceStripState {
         this.dropIndicator = null;
         this._indicatorDestroyId = 0;
         this._pendingEnsureWindow = null;
+        this._followWindow = null;
+        this._followUntilUs = 0;
+        this._userScrolled = false;
 
         // Frame-clock-driven edge auto-scroll (zero GLib.timeout_add)
         this._edgeTimeline = null;
@@ -268,6 +273,7 @@ class WorkspaceStripState {
                 );
             });
             this._panGesture.connect('recognize', () => {
+                this._markUserScrolled();
                 this.stopScroll();
                 this._panStartScrollX = this.scrollX;
             });
@@ -327,6 +333,49 @@ class WorkspaceStripState {
         });
     }
 
+    _markUserScrolled() {
+        this._userScrolled = true;
+        this.clearFollowWindow();
+    }
+
+    clearFollowWindow() {
+        this._pendingEnsureWindow = null;
+        this._followWindow = null;
+        this._followUntilUs = 0;
+    }
+
+    requestEnsureWindow(metaWindow, followResizeMs = FOLLOW_RESIZE_WINDOW_MS) {
+        if (!metaWindow)
+            return;
+        this._pendingEnsureWindow = metaWindow;
+        this._followWindow = metaWindow;
+        this._followUntilUs = followResizeMs > 0
+            ? GLib.get_monotonic_time() + followResizeMs * 1000
+            : 0;
+        this._userScrolled = false;
+    }
+
+    _getVisibleStripWidth() {
+        return Math.max(
+            1,
+            (this.area.width - 2 * OVERVIEW_STRIP_PADDING_X) / Math.max(0.1, this.scale)
+        );
+    }
+
+    _findWindowSpan(metaWindow) {
+        if (!metaWindow)
+            return null;
+        for (const col of this.virtualColumns) {
+            if (col.windows.some(w => w.metaWindow === metaWindow))
+                return { x: col.x, width: col.width };
+        }
+        for (const entry of this.floatingEntries) {
+            if (entry.metaWindow === metaWindow)
+                return { x: entry.x, width: entry.width };
+        }
+        return null;
+    }
+
     _scrollByStripDelta(scrollDelta) {
         const container = this.workspace?._container;
         const baseTarget = NiriAnimator.driver.isAnimating(container, OVERVIEW_SCROLL_PROP)
@@ -342,8 +391,10 @@ class WorkspaceStripState {
             !isPaperStripLayout(this.workspace?._container?.layout_manager))
             return;
 
-        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 0.001)
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 0.001) {
+            this._markUserScrolled();
             this._scrollByStripDelta(dx * WHEEL_SCROLL_STEP_PX);
+        }
     }
 
     _onScrollEvent(event) {
@@ -356,26 +407,31 @@ class WorkspaceStripState {
         const shiftHeld = (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
 
         if (direction === Clutter.ScrollDirection.LEFT) {
+            this._markUserScrolled();
             this._scrollByStripDelta(-WHEEL_SCROLL_STEP_PX);
             return Clutter.EVENT_STOP;
         }
         if (direction === Clutter.ScrollDirection.RIGHT) {
+            this._markUserScrolled();
             this._scrollByStripDelta(WHEEL_SCROLL_STEP_PX);
             return Clutter.EVENT_STOP;
         }
 
         if (shiftHeld) {
             if (direction === Clutter.ScrollDirection.UP) {
+                this._markUserScrolled();
                 this._scrollByStripDelta(-WHEEL_SCROLL_STEP_PX);
                 return Clutter.EVENT_STOP;
             }
             if (direction === Clutter.ScrollDirection.DOWN) {
+                this._markUserScrolled();
                 this._scrollByStripDelta(WHEEL_SCROLL_STEP_PX);
                 return Clutter.EVENT_STOP;
             }
             if (direction === Clutter.ScrollDirection.SMOOTH) {
                 const [, dy] = event.get_scroll_delta();
                 if (Math.abs(dy) > 0.001) {
+                    this._markUserScrolled();
                     if (event.get_scroll_source?.() !== Clutter.ScrollSource.WHEEL)
                         this._scrollByStripDelta(dy * WHEEL_SCROLL_STEP_PX);
                     return Clutter.EVENT_STOP;
@@ -453,11 +509,24 @@ class WorkspaceStripState {
     }
 
     syncInitialScrollFromSpace(space) {
-        if (this.scrollInitialized || !space)
+        if (this.scrollInitialized || this._userScrolled || !space)
             return;
         // In PaperWM, space.targetX is <= 0 as the strip advances to the right
-        const initialX = clamp(-(space.targetX ?? 0), 0, this.maxScrollX);
-        this.scrollInitialized = true;
+        let desiredX = -(space.targetX ?? 0);
+        const visibleStripWidth = this._getVisibleStripWidth();
+        if (space.selectedWindow) {
+            const span = this._findWindowSpan(space.selectedWindow);
+            if (span) {
+                if (span.width >= visibleStripWidth || span.x < desiredX)
+                    desiredX = span.x;
+                else if (span.x + span.width > desiredX + visibleStripWidth)
+                    desiredX = span.x + span.width - visibleStripWidth;
+            }
+        }
+
+        const initialX = clamp(desiredX, 0, this.maxScrollX);
+        if (!Main.overview.animationInProgress)
+            this.scrollInitialized = true;
         const container = this.workspace?._container;
         if (container)
             NiriAnimator.driver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
@@ -466,35 +535,60 @@ class WorkspaceStripState {
     }
 
     ensureWindowVisibleInStrip(metaWindow, animate = true) {
-        for (const col of this.virtualColumns) {
-            if (!col.windows.some(w => w.metaWindow === metaWindow))
-                continue;
+        const span = this._findWindowSpan(metaWindow);
+        if (!span)
+            return false;
 
-            const visibleStripWidth = Math.max(
-                1,
-                (this.area.width - 2 * OVERVIEW_STRIP_PADDING_X) / Math.max(0.1, this.scale)
-            );
-            let targetScroll = this.scrollX;
-            if (col.x < this.scrollX)
-                targetScroll = col.x;
-            else if (col.x + col.width > this.scrollX + visibleStripWidth)
-                targetScroll = col.x + col.width - visibleStripWidth;
+        const visibleStripWidth = this._getVisibleStripWidth();
+        const container = this.workspace?._container;
+        const isAnimating = Boolean(
+            container && NiriAnimator.driver.isAnimating(container, OVERVIEW_SCROLL_PROP)
+        );
+        const currentRef = isAnimating ? this._scrollTarget : this.scrollX;
 
-            targetScroll = clamp(targetScroll, 0, this.maxScrollX);
+        let targetScroll = currentRef;
+        if (span.width >= visibleStripWidth || span.x < currentRef)
+            targetScroll = span.x;
+        else if (span.x + span.width > currentRef + visibleStripWidth)
+            targetScroll = span.x + span.width - visibleStripWidth;
+
+        targetScroll = clamp(targetScroll, 0, this.maxScrollX);
+        if (Math.abs(targetScroll - currentRef) > 0.5 ||
+            (!isAnimating && Math.abs(targetScroll - this.scrollX) > 0.5)) {
             if (animate)
                 this.animateScrollTo(targetScroll);
             else
                 this.setScrollImmediate(targetScroll);
-            return;
         }
+        return true;
     }
 
     flushPendingEnsureWindow() {
-        if (!this._pendingEnsureWindow)
+        if (this._userScrolled || activeDrag?.currentWorkspace === this.workspace)
             return;
-        const win = this._pendingEnsureWindow;
-        this._pendingEnsureWindow = null;
-        this.ensureWindowVisibleInStrip(win, shouldAnimate());
+
+        const opening = Boolean(Main.overview.animationInProgress);
+        if (this._pendingEnsureWindow) {
+            const found = this.ensureWindowVisibleInStrip(
+                this._pendingEnsureWindow,
+                shouldAnimate() && !opening
+            );
+            if (found && !opening)
+                this._pendingEnsureWindow = null;
+            return;
+        }
+
+        if (this._followWindow) {
+            if (GLib.get_monotonic_time() > this._followUntilUs) {
+                this._followWindow = null;
+                this._followUntilUs = 0;
+                return;
+            }
+            this.ensureWindowVisibleInStrip(
+                this._followWindow,
+                shouldAnimate() && !opening
+            );
+        }
     }
 
     workspaceToStrip(xWs, yWs) {
@@ -1062,8 +1156,10 @@ class WorkspaceStripState {
         this._activeGapProps.clear();
         this.windowOffsets.clear();
         this.virtualColumns = [];
+        this.floatingEntries = [];
         this.dropTarget = null;
-        this._pendingEnsureWindow = null;
+        this.clearFollowWindow();
+        this._userScrolled = false;
         this.workspace = null;
     }
 }
@@ -1269,13 +1365,97 @@ export function notifySpaceTopologyChanged(space, metaWindow = null) {
         return;
     for (const [ws, state] of workspaceStates) {
         if (state.metaWorkspace === space.workspace && state.monitorIndex === space.monitor?.index) {
-            if (metaWindow)
-                state._pendingEnsureWindow = metaWindow;
-            if (!shouldAnimate())
-                state.scrollInitialized = false;
+            if (!activeDrag || activeDrag.currentWorkspace !== ws) {
+                if (metaWindow)
+                    state.requestEnsureWindow(metaWindow);
+                if (!shouldAnimate())
+                    state.scrollInitialized = false;
+            }
             invalidateStripSlots(ws, true);
         }
     }
+}
+
+function collectOverviewContainers() {
+    const workspaces = [];
+    const thumbnails = [];
+    const controls = Main.overview?._overview?._controls;
+    if (!controls)
+        return { workspaces, thumbnails };
+
+    if (Array.isArray(controls._thumbnailsBox?._thumbnails))
+        thumbnails.push(...controls._thumbnailsBox._thumbnails);
+
+    const views = controls._workspacesDisplay?._workspacesViews;
+    if (Array.isArray(views)) {
+        for (const view of views) {
+            if (!view)
+                continue;
+            if (Array.isArray(view._workspaces))
+                workspaces.push(...view._workspaces);
+            else if (view._workspacesView) {
+                if (Array.isArray(view._workspacesView._workspaces))
+                    workspaces.push(...view._workspacesView._workspaces);
+                else if (view._workspacesView._workspace)
+                    workspaces.push(view._workspacesView._workspace);
+            }
+            if (Array.isArray(view._thumbnails?._thumbnails))
+                thumbnails.push(...view._thumbnails._thumbnails);
+        }
+    }
+
+    return { workspaces, thumbnails };
+}
+
+/**
+ * Synchronize a newly created or inserted window into active Overview Workspace cards,
+ * WorkspaceThumbnails, and PaperWM strip state so it spawns visibly inside Overview
+ * and auto-scrolls the strip to reveal it.
+ * @param {import('./tiling.js').Space | null} space
+ * @param {Meta.Window} metaWindow
+ */
+export function syncWindowAddedToOverview(space, metaWindow) {
+    if (!Main.overview.visible || Main.overview.closing || !metaWindow || metaWindow._paperwmUnmanaging)
+        return;
+
+    const metaWorkspace = space?.workspace ?? metaWindow.get_workspace();
+    const monitorIndex = space?.monitor?.index ?? metaWindow.get_monitor();
+    if (!metaWorkspace)
+        return;
+
+    const { workspaces, thumbnails } = collectOverviewContainers();
+
+    for (const ws of workspaces) {
+        if (!ws || ws.monitorIndex !== monitorIndex)
+            continue;
+        if (ws.metaWorkspace !== metaWorkspace && ws.metaWorkspace !== null)
+            continue;
+
+        ws._doAddWindow?.(metaWindow);
+
+        if (space && ws.metaWorkspace === space.workspace && ws.monitorIndex === space.monitor?.index) {
+            const lm = ws._container?.layout_manager;
+            if (workspaceStates && lm && (isPaperStripLayout(lm) || !lm._layoutStrategy)) {
+                const state = getOrCreateWorkspaceState(ws);
+                if (state && (!activeDrag || activeDrag.currentWorkspace !== ws)) {
+                    state.requestEnsureWindow(metaWindow);
+                    if (!shouldAnimate())
+                        state.scrollInitialized = false;
+                }
+            }
+            invalidateStripSlots(ws, true);
+        }
+    }
+
+    for (const thumb of thumbnails) {
+        if (!thumb || thumb._removed)
+            continue;
+        if (thumb.metaWorkspace === metaWorkspace && thumb.monitorIndex === monitorIndex)
+            thumb._doAddWindow?.(metaWindow);
+    }
+
+    if (space)
+        notifySpaceTopologyChanged(space, metaWindow);
 }
 
 /**
@@ -1385,8 +1565,11 @@ export function enable(_extension) {
                 sourceSpace: space,
             };
             const state = getOrCreateWorkspaceState(ws);
-            if (state && space)
-                state.syncInitialScrollFromSpace(space);
+            if (state) {
+                state._markUserScrolled();
+                if (space)
+                    state.syncInitialScrollFromSpace(space);
+            }
             invalidateStripSlots(ws, true);
         }
 
@@ -1495,7 +1678,7 @@ export function enable(_extension) {
             targetSpace.moveWindowInOverview(metaWindow, dropTarget);
 
             activeDrag = null;
-            state._pendingEnsureWindow = metaWindow;
+            state.requestEnsureWindow(metaWindow);
             if (!shouldAnimate())
                 state.scrollInitialized = false;
             invalidateStripSlots(this, true);
@@ -1537,8 +1720,21 @@ export function enable(_extension) {
     signals.connect(Main.overview, 'showing', () => {
         if (!workspaceStates)
             return;
-        for (const state of workspaceStates.values())
+        for (const state of workspaceStates.values()) {
             state.scrollInitialized = false;
+            state._userScrolled = false;
+        }
+    });
+
+    signals.connect(Main.overview, 'shown', () => {
+        if (!workspaceStates)
+            return;
+        for (const [ws, state] of workspaceStates) {
+            if (!state._userScrolled &&
+                (!state.scrollInitialized || state._pendingEnsureWindow || state._followWindow)) {
+                invalidateStripSlots(ws, false);
+            }
+        }
     });
 
     signals.connect(Main.overview, 'hiding', () => {
@@ -1547,6 +1743,8 @@ export function enable(_extension) {
             return;
         for (const state of workspaceStates.values()) {
             state.stopScroll();
+            state.clearFollowWindow();
+            state._userScrolled = false;
             state.clearOverviewClip();
             const space = Tiling.spaces?.spaceOf(state.metaWorkspace);
             if (space && space.monitor?.index === state.monitorIndex && state.maxScrollX > 0) {
@@ -1566,6 +1764,8 @@ export function enable(_extension) {
             return;
         for (const state of workspaceStates.values()) {
             state.stopScroll();
+            state.clearFollowWindow();
+            state._userScrolled = false;
             state.clearOverviewClip();
             state.scrollInitialized = false;
         }

@@ -517,6 +517,17 @@ export function setupOverrides() {
 
                 // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
                 const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
+                if (Main.overview.visible &&
+                    metaWindow.window_type === Meta.WindowType.NORMAL &&
+                    !metaWindow.is_override_redirect() &&
+                    stackFrames.some(line => line.includes('_mapWindow'))) {
+                    actor.remove_all_transitions();
+                    actor.opacity = 255;
+                    actor.set_scale(1.0, 1.0);
+                    actor.set_pivot_point(0, 0);
+                    return false;
+                }
+
                 if (!Main.overview.visible && stackFrames.some(line => line.includes('_destroyWindow'))) {
                     const space = Tiling.spaces?.spaceOfWindow(metaWindow);
                     const shouldHandleClose = NiriTransitions.hasPendingClose(metaWindow) ||

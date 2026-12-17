@@ -2395,6 +2395,7 @@ export const Spaces = class Spaces extends Map {
         super();
         this._initDone = false;
         this.clickOverlays = [];
+        this._pendingCreatedWindows = new Map();
         this.signals = new Utils.Signals();
         this.stack = [];
         let spaceContainer = new Clutter.Actor({ name: 'spaceContainer' });
@@ -2432,6 +2433,32 @@ export const Spaces = class Spaces extends Map {
 
         this.signals.connect(display, 'window-created',
             (display, metaWindow, _user_data) => this.window_created(metaWindow));
+
+        this.signals.connect(global.window_manager, 'map', (_wm, actor) => {
+            const metaWindow = actor?.get_meta_window?.();
+            if (metaWindow && Main.overview.visible && !Main.overview.closing)
+                this.scheduleOverviewWindowInsertion(metaWindow);
+        });
+
+        this.signals.connect(Main.overview, 'showing', () => {
+            for (const metaWindow of [...this._pendingCreatedWindows.keys()]) {
+                if (!metaWindow._paperwmStabilizing)
+                    this.handleOverviewPendingWindow(metaWindow);
+            }
+        });
+
+        this.signals.connect(Main.overview, 'hidden', () => {
+            const laters = global.compositor.get_laters();
+            for (const [metaWindow, rec] of this._pendingCreatedWindows) {
+                if (!rec.inserted) {
+                    if (rec.laterId) {
+                        laters.remove(rec.laterId);
+                        rec.laterId = 0;
+                    }
+                    delete metaWindow._paperwmOverviewPending;
+                }
+            }
+        });
 
         this.signals.connect(display, 'grab-op-begin', (display, mw, type) => grabBegin(mw, type));
         this.signals.connect(display, 'grab-op-end', (display, mw, type) => grabEnd(mw, type));
@@ -2656,6 +2683,10 @@ export const Spaces = class Spaces extends Map {
     }
 
     destroy() {
+        for (const metaWindow of [...this._pendingCreatedWindows.keys()])
+            this.cancelPendingCreation(metaWindow);
+        this._pendingCreatedWindows.clear();
+
         for (let overlay of this.clickOverlays) {
             overlay.destroy();
         }
@@ -3529,6 +3560,107 @@ export const Spaces = class Spaces extends Map {
         return out;
     }
 
+    cancelPendingCreation(metaWindow) {
+        const rec = this._pendingCreatedWindows.get(metaWindow);
+        if (!rec)
+            return;
+        this._pendingCreatedWindows.delete(metaWindow);
+        delete metaWindow._paperwmOverviewPending;
+
+        if (rec.laterId) {
+            try {
+                global.compositor.get_laters().remove(rec.laterId);
+            } catch (e) {
+                // Later source may already be removed
+            }
+            rec.laterId = 0;
+        }
+        for (const [obj, id] of [
+            [rec.actor, rec.firstFrameId],
+            [rec.metaWindow, rec.unmanagingId],
+            [rec.actor, rec.destroyId],
+        ]) {
+            if (!obj || !id)
+                continue;
+            try {
+                obj.disconnect(id);
+            } catch (e) {
+                // Object may already be disposed on C side
+            }
+        }
+        rec.firstFrameId = 0;
+        rec.unmanagingId = 0;
+        rec.destroyId = 0;
+    }
+
+    handleOverviewPendingWindow(metaWindow) {
+        if (!Main.overview.visible || Main.overview.closing ||
+            !metaWindow || metaWindow._paperwmStabilizing || metaWindow._paperwmUnmanaging)
+            return;
+
+        const rec = this._pendingCreatedWindows.get(metaWindow);
+        if (!rec || rec.inserted)
+            return;
+
+        metaWindow._paperwmOverviewPending = true;
+        const actor = metaWindow.get_compositor_private();
+        const frame = metaWindow.get_frame_rect();
+        if (actor && !actor.is_destroyed?.() &&
+            (actor.get_texture?.() || (frame.width > 0 && frame.height > 0))) {
+            this.scheduleOverviewWindowInsertion(metaWindow);
+        }
+    }
+
+    scheduleOverviewWindowInsertion(metaWindow) {
+        if (!Main.overview.visible || Main.overview.closing || !metaWindow)
+            return;
+
+        const rec = this._pendingCreatedWindows.get(metaWindow);
+        if (!rec || rec.inserted || rec.laterId ||
+            metaWindow._paperwmStabilizing || metaWindow._paperwmUnmanaging)
+            return;
+
+        rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            rec.laterId = 0;
+            this._completePendingCreation(metaWindow, { fromOverviewMap: true });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _completePendingCreation(metaWindow, { fromOverviewMap = false } = {}) {
+        const rec = this._pendingCreatedWindows.get(metaWindow);
+        if (!rec || rec.inserted)
+            return;
+        if (metaWindow._paperwmStabilizing || metaWindow._paperwmUnmanaging)
+            return;
+        if (fromOverviewMap && (!Main.overview.visible || Main.overview.closing))
+            return;
+
+        const actor = metaWindow.get_compositor_private();
+        if (!actor || actor.is_destroyed?.()) {
+            this.cancelPendingCreation(metaWindow);
+            return;
+        }
+
+        rec.inserted = true;
+        if (fromOverviewMap) {
+            if (rec.laterId) {
+                try {
+                    global.compositor.get_laters().remove(rec.laterId);
+                } catch (e) {
+                    // Later source may already be removed
+                }
+                rec.laterId = 0;
+            }
+            delete metaWindow._paperwmOverviewPending;
+        } else {
+            this.cancelPendingCreation(metaWindow);
+        }
+
+        allocateClone(metaWindow);
+        insertWindow(metaWindow, { existing: false });
+    }
+
     /**
      * @param display
      * @param metaWindow {import("@gi-types/meta").Window}
@@ -3542,10 +3674,26 @@ export const Spaces = class Spaces extends Map {
 
         console.debug('window-created', metaWindow?.title);
         let actor = metaWindow.get_compositor_private();
-        if (metaWindow._paperwmStabilizing && metaWindow.clone) {
-            metaWindow.clone.opacity = 0;
+        if (metaWindow._paperwmStabilizing) {
+            if (metaWindow.clone)
+                metaWindow.clone.opacity = 0;
+            animateWindow(metaWindow);
+        } else if (Main.overview.visible && !Main.overview.closing) {
+            metaWindow._paperwmOverviewPending = true;
+        } else {
+            animateWindow(metaWindow);
         }
-        animateWindow(metaWindow);
+
+        const rec = {
+            metaWindow,
+            actor,
+            firstFrameId: 0,
+            unmanagingId: 0,
+            destroyId: 0,
+            laterId: 0,
+            inserted: false,
+        };
+        this._pendingCreatedWindows.set(metaWindow, rec);
 
         /*
           We need reliable `window_type`, `wm_class` et. all to handle window insertion correctly.
@@ -3554,12 +3702,26 @@ export const Spaces = class Spaces extends Map {
           somewhat more stable on X11, but there's at minimum some racing with
           `wm_class` which can break the users winprop rules.
         */
-        signals.connectOneShot(actor, 'first-frame', () => {
+        rec.firstFrameId = actor.connect('first-frame', () => {
+            if (rec.inserted) {
+                this.cancelPendingCreation(metaWindow);
+                if (!metaWindow._paperwmUnmanaging && metaWindow.get_compositor_private()) {
+                    allocateClone(metaWindow);
+                    const sp = spaces?.spaceOfWindow(metaWindow);
+                    if (sp && Main.overview.visible)
+                        OverviewDnd.syncWindowAddedToOverview(sp, metaWindow);
+                }
+                return;
+            }
             if (metaWindow._paperwmStabilizing)
                 return;
-            allocateClone(metaWindow);
-            insertWindow(metaWindow, { existing: false });
+            this._completePendingCreation(metaWindow);
         });
+        rec.unmanagingId = metaWindow.connect('unmanaging', () => this.cancelPendingCreation(metaWindow));
+        rec.destroyId = actor.connect('destroy', () => this.cancelPendingCreation(metaWindow));
+
+        if (Main.overview.visible && !Main.overview.closing && !metaWindow._paperwmStabilizing)
+            this.handleOverviewPendingWindow(metaWindow);
     }
 };
 Signals.addSignalMethods(Spaces.prototype);
@@ -3901,6 +4063,7 @@ export function removePaperWMFlags(w) {
     delete w._paperwmResizing;
     delete w._paperwmEndingGrab;
     delete w._paperwmOnStabilized;
+    delete w._paperwmOverviewPending;
 }
 
 export function addPositionHandler(metaWindow) {
@@ -4234,7 +4397,7 @@ export function add_handler(ws, metaWindow) {
     if (inGrab && inGrab.window === metaWindow)
         return;
 
-    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing)
+    if (metaWindow._paperwmStabilizing || metaWindow._paperwmResizing || metaWindow._paperwmOverviewPending)
         return;
 
     let actor = metaWindow.get_compositor_private();
@@ -4270,6 +4433,7 @@ export function insertWindow(metaWindow, options = {}) {
 
     // Add newly created windows to the space being previewed
     if (!existing &&
+        !Main.overview.visible &&
         !metaWindow.is_on_all_workspaces() &&
         metaWindow.get_workspace() !== spaces.selectedSpace.workspace) {
         metaWindow.redirected = true;
@@ -4336,7 +4500,10 @@ export function insertWindow(metaWindow, options = {}) {
         if (addToScratch) {
             connectSizeChanged();
             Scratch.makeScratch(metaWindow);
-            activateWindowAfterRendered(actor, metaWindow);
+            if (Main.overview.visible)
+                OverviewDnd.syncWindowAddedToOverview(spaces.spaceOfWindow(metaWindow), metaWindow);
+            else
+                activateWindowAfterRendered(actor, metaWindow);
             return;
         }
 
@@ -4349,6 +4516,11 @@ export function insertWindow(metaWindow, options = {}) {
             animateWindow(metaWindow);
             callbackOnActorShow(actor, () => {
                 fullscreenStartTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+                    if (Main.overview.visible || metaWindow._paperwmUnmanaging ||
+                        !metaWindow.get_compositor_private()) {
+                        fullscreenStartTimeout = null;
+                        return false;
+                    }
                     metaWindow.unmake_fullscreen();
                     showWindow(metaWindow);
                     metaWindow.make_fullscreen();
@@ -4477,7 +4649,7 @@ Opening "${metaWindow?.title}" on current space.`);
     if (!existing) {
         clone.x = clone.targetX;
         clone.y = clone.targetY;
-        space.layout();
+        space.layout(!Main.overview.visible);
 
         if (metaWindow._paperwmStabilizing) {
             connectSizeChanged(true);
@@ -4489,6 +4661,17 @@ Opening "${metaWindow?.title}" on current space.`);
                 space.setSpaceTopbarElementsVisible(true);
                 slurpCheck(true);
             };
+            return;
+        }
+
+        if (Main.overview.visible) {
+            focus_handler(metaWindow);
+            connectSizeChanged(true);
+            delete metaWindow.preferredWidth;
+            space.setSpaceTopbarElementsVisible(true);
+            slurpCheck(false);
+            ensureViewport(metaWindow, space, { force: true, animate: false });
+            OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
             return;
         }
 
@@ -4511,12 +4694,14 @@ Opening "${metaWindow?.title}" on current space.`);
         return;
     }
 
-    space.layout();
+    space.layout(!Main.overview.visible);
     animateWindow(metaWindow);
     if (metaWindow.overwriteSpace !== undefined) {
         delete metaWindow.overwriteSpace;
-        if (!metaWindow.focusOnOpen) {
-            return;
+        if (!metaWindow.focusOnOpen || Main.overview.visible) {
+            delete metaWindow.focusOnOpen;
+            if (!Main.overview.visible)
+                return;
         }
         else {
             delete metaWindow.focusOnOpen;
@@ -4529,11 +4714,17 @@ Opening "${metaWindow?.title}" on current space.`);
 
     if (metaWindow === display.focus_window) {
         focus_handler(metaWindow);
-    } else if (space === spaces.activeSpace) {
+    } else if (!Main.overview.visible && space === spaces.activeSpace) {
         Main.activateWindow(metaWindow);
     } else {
-        ensureViewport(space.selectedWindow, space);
+        ensureViewport(space.selectedWindow, space, {
+            force: Main.overview.visible,
+            animate: !Main.overview.visible,
+        });
     }
+
+    if (Main.overview.visible)
+        OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
 
     if (dropping) {
         slurpCheck(false);

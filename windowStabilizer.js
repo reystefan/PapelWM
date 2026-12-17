@@ -4,7 +4,7 @@ import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { Navigator, Settings, Scratch, Tiling, Utils } from './imports.js';
+import { Navigator, OverviewDnd, Settings, Scratch, Tiling, Utils } from './imports.js';
 import {
     driver as NiriDriver,
     NIRI_PRESETS,
@@ -424,6 +424,11 @@ function revealWindow(rec) {
     syncCloneCsdOffset(metaWindow);
     Tiling.allocateClone(metaWindow);
 
+    if (Main.overview.visible) {
+        finalizeWindowForOverview(metaWindow);
+        return;
+    }
+
     actor.opacity = 255;
     actor.set_scale(1.0, 1.0);
 
@@ -533,6 +538,30 @@ export function syncCloneCsdOffset(metaWindow) {
     clone.set_size(frame.width, frame.height);
 }
 
+function finalizeWindowForOverview(metaWindow) {
+    const actor = metaWindow?.get_compositor_private?.();
+    if (!actor || actor.is_destroyed() || metaWindow._paperwmUnmanaging)
+        return;
+
+    actor.opacity = 255;
+    actor.set_scale(1.0, 1.0);
+    if (metaWindow.clone)
+        metaWindow.clone.opacity = 255;
+    delete metaWindow.preferredWidth;
+    delete metaWindow.unmapped;
+
+    const space = resolveSpaceForWindow(metaWindow);
+    if (space && metaWindow.clone && space.indexOf(metaWindow) !== -1) {
+        syncCloneCsdOffset(metaWindow);
+        Tiling.allocateClone(metaWindow);
+        Tiling.animateWindow(metaWindow);
+        space.layout(false);
+        Tiling.ensureViewport(space.selectedWindow, space, { force: true, animate: false });
+        Tiling.spaces?.cancelPendingCreation?.(metaWindow);
+        OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
+    }
+}
+
 /**
  * Enable the Wayland window opening stabilizer.
  */
@@ -540,6 +569,24 @@ export function enable() {
     enabled = true;
     signals = new Utils.Signals();
     signals.connect(global.display, 'window-created', onWindowCreated);
+    signals.connect(Main.overview, 'showing', () => {
+        for (const clone of [...activeOpenClones])
+            NiriDriver.cancelProperty(clone, '_niri_open');
+        activeOpenClones.clear();
+
+        for (const [metaWindow, rec] of [...pendingWindows.entries()]) {
+            const wasFirstFrameSeen = rec.firstFrameSeen;
+            const actor = rec.actor;
+            cleanupPending(metaWindow, true);
+            if (!actor || actor.is_destroyed() || metaWindow._paperwmUnmanaging)
+                continue;
+
+            if (!wasFirstFrameSeen)
+                Tiling.spaces?.handleOverviewPendingWindow?.(metaWindow);
+            else
+                finalizeWindowForOverview(metaWindow);
+        }
+    });
 }
 
 /**

@@ -69,6 +69,7 @@ export function multimonitorSupport() {
 }
 
 export function enableMultimonitorSupport() {
+    disableMultimonitorSupport();
     pointerWatch = PointerWatcher.getPointerWatcher().addWatch(100,
         () => {
             // if overview return
@@ -216,6 +217,7 @@ export class StackOverlay {
         this.removePreview();
 
         // if pointer is still at edge (within 2px), trigger preview
+        Utils.timeout_remove(this.triggerPreviewTimeout);
         this.triggerPreviewTimeout = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
             (Settings.prefs.animation_time * 1000) + 50,
@@ -225,7 +227,7 @@ export class StackOverlay {
                 }
 
                 this.triggerPreviewTimeout = null;
-                return false; // on return false destroys timeout
+                return GLib.SOURCE_REMOVE;
             });
     }
 
@@ -297,7 +299,7 @@ export class StackOverlay {
                     !Settings.prefs.edge_preview_timeout_continual) {
                     // check have a target
                     if (!this.target) {
-                        return;
+                        return GLib.SOURCE_REMOVE;
                     }
 
                     // push pointer back
@@ -317,9 +319,10 @@ export class StackOverlay {
                         py,
                         false
                     );
-                    return;
+                    return GLib.SOURCE_REMOVE;
                 }
 
+                Utils.timeout_remove(this.activatePreviewTimeout);
                 this.activatePreviewTimeout = GLib.timeout_add(
                     GLib.PRIORITY_DEFAULT,
                     Settings.prefs.edge_preview_timeout, () => {
@@ -328,10 +331,11 @@ export class StackOverlay {
                             this._activateTarget();
                         }
                         this.activatePreviewTimeout = null;
+                        return GLib.SOURCE_REMOVE;
                     });
             }
 
-            return false; // on return false destroys timeout
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -339,6 +343,10 @@ export class StackOverlay {
         if (this.showPreviewTimeout) {
             Utils.timeout_remove(this.showPreviewTimeout);
             this.showPreviewTimeout = null;
+        }
+        if (this.activatePreviewTimeout) {
+            Utils.timeout_remove(this.activatePreviewTimeout);
+            this.activatePreviewTimeout = null;
         }
 
         if (this.clone) {

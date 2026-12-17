@@ -211,6 +211,11 @@ export function disable() {
     Utils.timeout_remove(endVerticalTimeout);
     endVerticalTimeout = null;
     touchpadSettings = null;
+    gliding = false;
+    navigator = null;
+    vState = undefined;
+    direction = undefined;
+    handoffToOverview = false;
     smoothedVx = 0;
     lastSwipeUs = 0;
     pendingDx = 0;
@@ -597,14 +602,14 @@ let endVerticalTimeout;
 export function endVertical() {
     let test = vy > 0 ? () => vy < 0 : () => vy > 0;
     let glide = () => {
-        if (vState < Clutter.TouchpadGesturePhase.END) {
+        if (!Tiling.spaces || !navigator || vState < Clutter.TouchpadGesturePhase.END) {
             endVerticalTimeout = null;
-            return false;
+            return GLib.SOURCE_REMOVE;
         }
 
         if (!Number.isFinite(vy)) {
             endVerticalTimeout = null;
-            return false;
+            return GLib.SOURCE_REMOVE;
         }
 
         let selected = Tiling.spaces.selectedSpace;
@@ -612,12 +617,12 @@ export function endVertical() {
         if (selected === navigator.from && y <= 0.1 * selected.height) {
             navigator.finish();
             endVerticalTimeout = null;
-            return false;
+            return GLib.SOURCE_REMOVE;
         }
 
         if (test()) {
             endVerticalTimeout = null;
-            return false;
+            return GLib.SOURCE_REMOVE;
         }
 
         let dy = vy * 16;
@@ -626,7 +631,7 @@ export function endVertical() {
         accel = v > 0 ? -accel : accel;
         updateVertical(dy, time + 16);
         vy += accel;
-        return true; // repeat
+        return GLib.SOURCE_CONTINUE; // repeat
     };
 
     /**
@@ -634,6 +639,7 @@ export function endVertical() {
      * function - which returns false (thus destroying this timeout)
      * when user gesture fininshes, a space is selected, etc.
      */
+    Utils.timeout_remove(endVerticalTimeout);
     endVerticalTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, glide);
 }
 

@@ -41,9 +41,16 @@ export function enable() {
 }
 
 export function disable() {
+    if (dispatcher) {
+        dispatcher.destroy();
+        dispatcher = null;
+    }
+    if (navigator) {
+        navigator.destroy();
+    }
     navigating = false;
     grab = null;
-    dispatcher = null;
+    navigator = null;
     signals.destroy();
     signals = null;
     index = null;
@@ -232,8 +239,14 @@ class ActionDispatcher {
             }
             action.handler(metaWindow, space, { navigator: this.navigator });
             if (space !== Tiling.spaces.selectedSpace) {
-                this.navigator.minimaps.forEach(m => typeof m === 'number'
-                    ? Utils.timeout_remove(m) : m.hide());
+                for (const [k, m] of [...this.navigator.minimaps.entries()]) {
+                    if (typeof m === 'number') {
+                        Utils.timeout_remove(m);
+                        this.navigator.minimaps.delete(k);
+                    } else {
+                        m.hide();
+                    }
+                }
             }
             if (Tiling.inGrab && !Tiling.inGrab.dnd && Tiling.inGrab.window) {
                 Tiling.inGrab.beginDnD();
@@ -242,6 +255,7 @@ class ActionDispatcher {
             // closes navigator and action is performed afterwards
             // (e.g. switch-monitor-left)
             this._resetNoModsTimeout();
+            Utils.timeout_remove(this._doActionTimeout);
             this._doActionTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 0, () => {
                 action.handler(metaWindow, space);
                 this._doActionTimeout = null;

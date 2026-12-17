@@ -24,9 +24,12 @@ export const EnsureViewportAnimation = { NONE: 0, TRANSLATE: 1, FADE: 2 };
 export let prefs;
 let gsettings, keybindSettings, _overriddingConflicts;
 let acceleratorParse;
+let gsettingsSignalIds = [];
 export function enable(extension) {
     gsettings = extension.getSettings();
     keybindSettings = extension.getSettings(KEYBINDINGS_KEY);
+    winprops = [];
+    gsettingsSignalIds = [];
 
     acceleratorParse = new AcceleratorParse();
     _overriddingConflicts = false;
@@ -90,10 +93,12 @@ export function enable(extension) {
     prefs.__defineGetter__("minimum_margin", () => {
         return Math.min(15, prefs.horizontal_margin);
     });
-    gsettings.connect('changed', setState);
+    gsettingsSignalIds.push(gsettings.connect('changed', setState));
 
     // connect to settings and update winprops array when it's updated
-    gsettings.connect('changed::winprops', () => reloadWinpropsFromGSettings());
+    gsettingsSignalIds.push(
+        gsettings.connect('changed::winprops', () => reloadWinpropsFromGSettings())
+    );
 
     // A intermediate window is created before the prefs dialog is created.
     // Prevent it from being inserted into the tiling causing flickering and general disorder
@@ -112,11 +117,17 @@ export function enable(extension) {
 }
 
 export function disable() {
+    if (gsettings) {
+        gsettingsSignalIds.forEach(id => gsettings.disconnect(id));
+    }
+    gsettingsSignalIds = [];
     gsettings = null;
+    keybindSettings = null;
     acceleratorParse = null;
     _overriddingConflicts = null;
     prefs = null;
     conflictSettings = null;
+    winprops = [];
 }
 
 export function setState($, key) {

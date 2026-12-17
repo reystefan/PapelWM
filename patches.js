@@ -72,7 +72,6 @@ export function disable() {
     mutterSettings = null;
     Utils.timeout_remove(pillSwipeTimer);
     pillSwipeTimer = null;
-    actions = null;
 }
 
 export function registerOverrideProp(obj, name, override, warn = true) {
@@ -176,12 +175,13 @@ export function setupOverrides() {
             // ensure swipeTrackers are disabled after this
             const reset = () => {
                 // gnome windows switch animation time = 250, do that plus a little more
+                Utils.timeout_remove(pillSwipeTimer);
                 pillSwipeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
-                    swipeTrackers.forEach(t => {
+                    pillSwipeTimer = null;
+                    swipeTrackers?.forEach(t => {
                         t.enabled = false;
                     });
-                    pillSwipeTimer = null;
-                    return false; // on return false destroys timeout
+                    return GLib.SOURCE_REMOVE;
                 });
             };
 

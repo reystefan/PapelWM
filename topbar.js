@@ -851,7 +851,12 @@ export const WorkspaceMenu = GObject.registerClass(
 
             let space = Tiling.spaces.activeSpace;
             this.entry.label.text = space.name;
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, this.entry.activate.bind(this.entry));
+            Utils.timeout_remove(this._activateIdleId);
+            this._activateIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._activateIdleId = 0;
+                this.entry.activate();
+                return GLib.SOURCE_REMOVE;
+            });
 
             // this._zenItem._switch.setToggleState(!space.showTopBar);
         }
@@ -861,6 +866,8 @@ export const WorkspaceMenu = GObject.registerClass(
         }
 
         destroy() {
+            Utils.timeout_remove(this._activateIdleId);
+            this._activateIdleId = 0;
             this.signals.destroy();
             this.signals = null;
             super.destroy();

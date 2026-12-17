@@ -369,6 +369,10 @@ export const Background = GObject.registerClass({
             GLib.source_remove(this._changedIdleId);
             this._changedIdleId = 0;
         }
+        if (this._loadedIdleId) {
+            GLib.Source.remove(this._loadedIdleId);
+            this._loadedIdleId = 0;
+        }
     }
 
     _emitChangedSignal() {
@@ -405,11 +409,12 @@ export const Background = GObject.registerClass({
         if (this._cancellable?.is_cancelled())
             return;
 
-        let id = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+        this._loadedIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._loadedIdleId = 0;
             this.emit('loaded');
             return GLib.SOURCE_REMOVE;
         });
-        GLib.Source.set_name_by_id(id, '[gnome-shell] Background._setLoaded Idle');
+        GLib.Source.set_name_by_id(this._loadedIdleId, '[gnome-shell] Background._setLoaded Idle');
     }
 
     _loadPattern() {

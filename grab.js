@@ -147,6 +147,7 @@ export function disable() {
     grabbed = null;
     Utils.timeout_remove(dragDriftTimeout);
     dragDriftTimeout = null;
+    virtualKeyboard = null;
 }
 
 /**
@@ -264,8 +265,15 @@ export class MoveGrab {
         this.center = center;
         this.dnd = true;
         console.debug("#grab", "begin DnD");
-        Navigator.getNavigator().minimaps.forEach(m => typeof m === 'number'
-            ? Utils.timeout_remove(m) : m.hide());
+        const minimaps = Navigator.getNavigator().minimaps;
+        for (const [k, m] of [...minimaps.entries()]) {
+            if (typeof m === 'number') {
+                Utils.timeout_remove(m);
+                minimaps.delete(k);
+            } else {
+                m.hide();
+            }
+        }
         setCursorGrabbing(true);
         let metaWindow = this.window;
         let clone = metaWindow.clone;
@@ -469,13 +477,15 @@ export class MoveGrab {
         dragDriftTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1, () => {
             const [px] = global.get_pointer();
             if (xfunc(px)) {
-                return false;
+                dragDriftTimeout = null;
+                return GLib.SOURCE_REMOVE;
             }
             if (space !== Tiling?.spaces?.activeSpace) {
-                return false;
+                dragDriftTimeout = null;
+                return GLib.SOURCE_REMOVE;
             }
             Gestures.update(space, dx, 1);
-            return true;
+            return GLib.SOURCE_CONTINUE;
         });
     }
 
@@ -559,6 +569,7 @@ export class MoveGrab {
     end() {
         grabbed = null;
         Utils.timeout_remove(dragDriftTimeout);
+        dragDriftTimeout = null;
         console.debug("#grab", "end");
         const needsMutterGrabCancel = !global.display.end_grab_op &&
             this.wasTiled &&
@@ -690,7 +701,9 @@ export class MoveGrab {
         }
         // ensure window is properly activated after layout/ensureViewport tweens
         Utils.later_add(Meta.LaterType.IDLE, () => {
-            metaWindow?.get_workspace() && Main.activateWindow(metaWindow);
+            if (!WindowState.isUnmanaging(metaWindow) && metaWindow?.get_workspace())
+                Main.activateWindow(metaWindow);
+            return GLib.SOURCE_REMOVE;
         });
 
         // // Make sure the window is on the correct workspace.

@@ -102,7 +102,7 @@ let gsettings, backgroundSettings, interfaceSettings;
 let displayConfig;
 let saveState;
 let startupTimeoutId, timerId, fullscreenStartTimeout, stackSlurpTimeout, workspaceChangeTimeouts;
-let monitorChangeTimeout, driftTimeout;
+let monitorChangeTimeout, driftTimeout, initIdleLaterId;
 let workspaceSettings;
 export let inGrab;
 export function enable(extension) {
@@ -140,9 +140,9 @@ export function enable(extension) {
             return false; // on return false destroys timeout
         });
     };
-    gsettings.connect('changed::vertical-margin', marginsGapChanged);
-    gsettings.connect('changed::vertical-margin-bottom', marginsGapChanged);
-    gsettings.connect('changed::window-gap', marginsGapChanged);
+    signals.connect(gsettings, 'changed::vertical-margin', marginsGapChanged);
+    signals.connect(gsettings, 'changed::vertical-margin-bottom', marginsGapChanged);
+    signals.connect(gsettings, 'changed::window-gap', marginsGapChanged);
     const changedBorder = () => {
         spaces.forEach(s => {
             Settings.prefs.selection_border_size <= 0 ? s.hideSelection() : s.showSelection();
@@ -151,9 +151,9 @@ export function enable(extension) {
             }
         });
     };
-    gsettings.connect('changed::selection-border-size', changedBorder);
-    gsettings.connect('changed::selection-border-radius-top', changedBorder);
-    gsettings.connect('changed::selection-border-radius-bottom', changedBorder);
+    signals.connect(gsettings, 'changed::selection-border-size', changedBorder);
+    signals.connect(gsettings, 'changed::selection-border-radius-top', changedBorder);
+    signals.connect(gsettings, 'changed::selection-border-radius-bottom', changedBorder);
 
     backgroundGroup = Main.layoutManager._backgroundGroup;
 
@@ -178,7 +178,11 @@ export function enable(extension) {
         Topbar.fixTopBar();
 
         // on idle update space topbar elements and name
-        Utils.later_add(Meta.LaterType.IDLE, () => {
+        Utils.later_remove(initIdleLaterId);
+        initIdleLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            initIdleLaterId = 0;
+            if (!spaces)
+                return GLib.SOURCE_REMOVE;
             spaces.forEach(s => {
                 s.setSpaceTopbarElementsVisible();
                 s.updateName();
@@ -190,6 +194,7 @@ export function enable(extension) {
                 s.viewportMoveToX(0);
                 s.viewportMoveToX(x);
             });
+            return GLib.SOURCE_REMOVE;
         });
     };
 
@@ -215,6 +220,8 @@ export function enable(extension) {
 }
 
 export function disable() {
+    Utils.later_remove(initIdleLaterId);
+    initIdleLaterId = 0;
     Utils.timeout_remove(startupTimeoutId);
     startupTimeoutId = null;
     Utils.timeout_remove(timerId);
@@ -239,6 +246,8 @@ export function disable() {
     displayConfig.downgradeGnomeMonitors();
     displayConfig = null;
     spaces.destroy();
+    spaces = null;
+    inPreview = PreviewMode.NONE;
     inGrab = null;
     gsettings = null;
     backgroundGroup = null;
@@ -439,7 +448,11 @@ export class Space extends Array {
             const focusOverride = WindowState.consumeOverviewFocusOverride(space);
             WindowState.clearOverviewFocusOverride(this);
 
-            Utils.later_add(Meta.LaterType.IDLE, () => {
+            Utils.later_remove(this._overviewHiddenLaterId);
+            this._overviewHiddenLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+                this._overviewHiddenLaterId = 0;
+                if (!spaces || !this.signals)
+                    return GLib.SOURCE_REMOVE;
                 if (focusOverride && !WindowState.isUnmanaging(focusOverride) &&
                     space && space.indexOf(focusOverride) >= 0 &&
                     spaces.isActiveSpace(space)) {
@@ -447,7 +460,7 @@ export class Space extends Array {
                     space.moveDone();
                     if (display.focus_window !== focusOverride)
                         focusOverride.activate(global.get_current_time());
-                    return;
+                    return GLib.SOURCE_REMOVE;
                 }
 
                 space.moveDone(() => {
@@ -457,6 +470,7 @@ export class Space extends Array {
                         ensureAnimation: Settings.prefs.overview_ensure_viewport_animation,
                     });
                 });
+                return GLib.SOURCE_REMOVE;
             });
         });
 
@@ -958,9 +972,14 @@ export class Space extends Array {
         this._layoutQueued = true;
 
         const laterType = options.laterType ?? Meta.LaterType.RESIZE;
-        Utils.later_add(laterType, () => {
+        Utils.later_remove(this._layoutLaterId);
+        this._layoutLaterId = Utils.later_add(laterType, () => {
+            this._layoutLaterId = 0;
             this._layoutQueued = false;
+            if (!this.signals)
+                return GLib.SOURCE_REMOVE;
             this.layout(animate, options);
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -1462,6 +1481,7 @@ export class Space extends Array {
         Navigator.getActionDispatcher(DispatcherMode.KEYBOARD)
             .addKeyReleaseCallback(() => {
                 Utils.timeout_remove(driftTimeout);
+                driftTimeout = null;
                 this.drifting = null;
             });
 
@@ -2465,12 +2485,20 @@ border-radius: ${borderWidth}px;
     }
 
     destroy() {
+        Utils.later_remove(this._overviewHiddenLaterId);
+        this._overviewHiddenLaterId = 0;
+        Utils.later_remove(this._layoutLaterId);
+        this._layoutLaterId = 0;
         WindowState.clearOverviewFocusOverride(this);
         this.getWindows().forEach(w => {
             removePaperWMFlags(w);
         });
         this.signals.destroy();
         this.signals = null;
+        if (this._bgTransitionActor) {
+            this._bgTransitionActor.remove_all_transitions();
+            this._bgTransitionActor = null;
+        }
         this._pendingBackground?.destroy();
         this._pendingBackground = null;
         this._bgTransitionOldBackground?.destroy();
@@ -2703,7 +2731,11 @@ export const Spaces = class Spaces extends Map {
          * scheduled before other loops since prevTargetX will be
          * updated after this.
          */
-        Utils.later_add(Meta.LaterType.IDLE, () => {
+        Utils.later_remove(this._monitorsRestoreLaterId);
+        this._monitorsRestoreLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            this._monitorsRestoreLaterId = 0;
+            if (!this.signals)
+                return GLib.SOURCE_REMOVE;
             if (saveState.hasPrevTargetX()) {
                 for (let [uuid, targetX] of saveState.prevTargetX) {
                     let space = this.spaceOfUuid(uuid);
@@ -2718,6 +2750,7 @@ export const Spaces = class Spaces extends Map {
 
             // run layout on spaces after monitor to ensure windows layout is correct
             this.forEach(space => space.layout(false));
+            return GLib.SOURCE_REMOVE;
         });
 
         // add any new / need workspaces that were present from prev state
@@ -2795,6 +2828,8 @@ export const Spaces = class Spaces extends Map {
     }
 
     destroy() {
+        Utils.later_remove(this._monitorsRestoreLaterId);
+        this._monitorsRestoreLaterId = 0;
         for (const metaWindow of [...this._pendingCreatedWindows.keys()])
             this.cancelPendingCreation(metaWindow);
         this._pendingCreatedWindows.clear();
@@ -2802,6 +2837,7 @@ export const Spaces = class Spaces extends Map {
         for (let overlay of this.clickOverlays) {
             overlay.destroy();
         }
+        this.clickOverlays = [];
         for (let monitor of Main.layoutManager.monitors) {
             delete monitor.clickOverlay;
         }
@@ -2838,6 +2874,10 @@ export const Spaces = class Spaces extends Map {
             this.removeSpace(space);
         }
 
+        this.stack = [];
+        this.monitors = null;
+        this._selectedSpace = null;
+        this.overrideSettings = null;
         this.spaceContainer.destroy();
         this.spaceContainer = null;
     }
@@ -4046,8 +4086,11 @@ export function registerWindow(metaWindow) {
      * checking the height and resizing.
      */
     const done = t => {
+        if (!workspaceChangeTimeouts)
+            return;
         const index = workspaceChangeTimeouts.indexOf(t);
-        workspaceChangeTimeouts.splice(index, 1);
+        if (index !== -1)
+            workspaceChangeTimeouts.splice(index, 1);
         // console.log(`num workspaceChangeTimeouts ${workspaceChangeTimeouts.length}`);
     };
     signals.connect(metaWindow, 'workspace-changed', mw => {
@@ -4064,8 +4107,7 @@ export function registerWindow(metaWindow) {
                     // fires (e.g. closed during a workspace switch); calling
                     // into mutter on it can segfault.
                     if (WindowState.isUnmanaging(metaWindow) || metaWindow.get_compositor_private() === null) {
-                        done(timeout);
-                        return false; // stop the timeout
+                        return false; // stop the timeout (onComplete runs done)
                     }
 
                     const f = metaWindow.get_frame_rect();
@@ -4200,6 +4242,9 @@ export function positionChangeHandler(metaWindow) {
 }
 
 export function resizeHandler(metaWindow) {
+    if (!spaces)
+        return;
+
     // if navigator is showing, reset/refresh it after a window has resized
     if (Navigator.navigating) {
         Navigator.getNavigator().minimaps.forEach(m => typeof m !== 'number' && m.reset());
@@ -4619,17 +4664,18 @@ export function insertWindow(metaWindow, options = {}) {
         if (metaWindow.fullscreen) {
             animateWindow(metaWindow);
             callbackOnActorShow(actor, () => {
+                Utils.timeout_remove(fullscreenStartTimeout);
                 fullscreenStartTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
                     if (Main.overview.visible || WindowState.isUnmanaging(metaWindow) ||
                         !metaWindow.get_compositor_private()) {
                         fullscreenStartTimeout = null;
-                        return false;
+                        return GLib.SOURCE_REMOVE;
                     }
                     metaWindow.unmake_fullscreen();
                     showWindow(metaWindow);
                     metaWindow.make_fullscreen();
                     fullscreenStartTimeout = null;
-                    return false; // on return false destroys timeout
+                    return GLib.SOURCE_REMOVE;
                 });
             });
         }
@@ -4736,13 +4782,15 @@ Opening "${metaWindow?.title}" on current space.`);
         }
 
         // if need to slurp (i.e. vertical stack)
+        Utils.timeout_remove(stackSlurpTimeout);
         stackSlurpTimeout = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
             100,
             () => {
+                stackSlurpTimeout = null;
                 slurp(active, slurpPosition);
                 dropCallback(metaWindow);
-                return false; // on return false destroys timeout
+                return GLib.SOURCE_REMOVE;
             });
     };
 

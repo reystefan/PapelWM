@@ -208,9 +208,11 @@ export default class PaperWM extends Extension {
      * Unloads user.css styles (if user.css present in ~/.config/paperwm).
      */
     disableUserStylesheet() {
-        let themeContext = St.ThemeContext.get_for_stage(global.stage);
-        themeContext.get_theme().unload_stylesheet(this.#userStylesheet);
-        this.#userStylesheet = null;
+        if (this.#userStylesheet) {
+            let themeContext = St.ThemeContext.get_for_stage(global.stage);
+            themeContext.get_theme().unload_stylesheet(this.#userStylesheet);
+            this.#userStylesheet = null;
+        }
     }
 
     spawnPager(content) {

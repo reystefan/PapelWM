@@ -50,6 +50,8 @@ export function disable() {
     warpRipple?.destroy();
     warpRipple = null;
     markNewClonesSignalId = null;
+    inTouch = false;
+    touchCoords = null;
 
     signals.destroy();
     signals = null;
@@ -455,6 +457,19 @@ export function later_add(...args) {
 }
 
 /**
+ * Safely remove a compositor later source ID if non-zero.
+ */
+export function later_remove(id) {
+    if (!id)
+        return;
+    try {
+        global.compositor.get_laters().remove(id);
+    } catch {
+        // Later source may already be disposed
+    }
+}
+
+/**
  * Backwards compatible Display.grab_accelerator function.
  */
 export function grab_accelerator(keystr, keyBindingFlags = Meta.KeyBindingFlags.NONE) {
@@ -471,7 +486,7 @@ export function grab_accelerator(keystr, keyBindingFlags = Meta.KeyBindingFlags.
 export function timeout_remove(...timeouts) {
     timeouts.forEach(t => {
         if (t) {
-            GLib.source_remove(t);
+            GLib.Source.remove(t);
         }
     });
 }

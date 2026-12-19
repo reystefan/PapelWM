@@ -724,7 +724,7 @@ export class Space extends Array {
         this._inLayout = true;
         this.startAnimate();
 
-        let time = Main.overview.visible ? 0 : Settings.prefs.animation_time;
+        let time = (!animate || Main.overview.visible) ? 0 : Settings.prefs.animation_time;
         let gap = Settings.prefs.window_gap;
         let x = gap; // init (ensures autostart apps in particular start properly gapped)
         let selectedIndex = this.selectedIndex();
@@ -863,7 +863,7 @@ export class Space extends Array {
         // if only one column on space, then center it
         if (centerIfOne && this.length === 1) {
             const mw = this.getWindows()[0];
-            centerWindow(mw, true, false, options?.preset);
+            centerWindow(mw, true, false, options?.preset, animate);
         }
 
         if (Main.overview.visible)
@@ -4049,7 +4049,18 @@ export function registerWindow(metaWindow) {
     });
 
     signals.connect(metaWindow, 'notify::maximized-horizontally', metaWindow => {
+        if (WindowState.isStabilizing(metaWindow)) {
+            if (isMaximized(metaWindow))
+                unmaximize(metaWindow);
+            return;
+        }
         if (Settings.prefs.maximize_within_tiling && isMaximized(metaWindow)) {
+            const space = spaces?.spaceOfWindow(metaWindow);
+            if (!space || space.indexOf(metaWindow) === -1) {
+                unmaximize(metaWindow);
+                return;
+            }
+
             unmaximize(metaWindow);
 
             // restore last layout frame
@@ -4760,7 +4771,8 @@ Opening "${metaWindow?.title}" on current space.`);
     metaWindow.unmake_above();
     if (isMaximized(metaWindow)) {
         unmaximize(metaWindow);
-        toggleMaximizeHorizontally(metaWindow);
+        if (!WindowState.isStabilizing(metaWindow))
+            toggleMaximizeHorizontally(metaWindow);
     }
 
     // run a simple layout in pre-prepare layout
@@ -4807,11 +4819,18 @@ Opening "${metaWindow?.title}" on current space.`);
      * after actor is shown on stage.
      */
     if (!existing) {
+        NiriDriver.cancelProperty(clone, 'x');
+        NiriDriver.cancelProperty(clone, 'y');
         clone.x = clone.targetX;
         clone.y = clone.targetY;
-        space.layout(!Main.overview.visible);
+        const isStabilizingSingle = WindowState.isStabilizing(metaWindow) && space.length === 1;
+        space.layout(!Main.overview.visible && !isStabilizingSingle);
 
         if (WindowState.isStabilizing(metaWindow)) {
+            if (space.length === 1) {
+                NiriDriver.cancelProperty(space.cloneContainer, 'x');
+                space.cloneContainer.x = space.targetX;
+            }
             connectSizeChanged(true);
             WindowState.setOnStabilized(metaWindow, () => {
                 delete metaWindow.preferredWidth;
@@ -5784,7 +5803,7 @@ function activateWindowAfterRendered(actor, mw) {
 /**
  * Centers the currently selected window.
  */
-export function centerWindow(metaWindow, horizontal = true, vertical = false, preset = undefined) {
+export function centerWindow(metaWindow, horizontal = true, vertical = false, preset = undefined, animate = true) {
     const frame = metaWindow.get_frame_rect();
     const space = spaces.spaceOfWindow(metaWindow);
     const monitor = space.monitor;
@@ -5801,6 +5820,7 @@ export function centerWindow(metaWindow, horizontal = true, vertical = false, pr
     } else {
         move_to(space, metaWindow, {
             x: targetX,
+            animate,
             preset,
         });
     }

@@ -516,6 +516,11 @@
         <summary>Original setting value (used for restore)</summary>
     </key>
 
+    <key type="s" name="restore-auto-maximize">
+        <default>''</default>
+        <summary>Original setting value (used for restore)</summary>
+    </key>
+
     <!-- Settings -->
     <key type="i" name="horizontal-margin">
       <default>20</default>

@@ -65,6 +65,7 @@ export function enable(extension) {
 export function disable() {
     disableOverrides();
     restoreRuntimeDisables();
+    runtimeDisables = [];
     actions.forEach(a => global.stage.add_action(a));
     actions = null;
 
@@ -671,9 +672,11 @@ export function saveRuntimeDisable(schemaSettings, key, disableValue) {
  * restore the original user settings).  These settings are then restored on disable().
  */
 export function setupRuntimeDisables() {
+    runtimeDisables = [];
     saveRuntimeDisable(mutterSettings, 'attach-modal-dialogs', false);
     saveRuntimeDisable(mutterSettings, 'workspaces-only-on-primary', false);
     saveRuntimeDisable(mutterSettings, 'edge-tiling', false);
+    saveRuntimeDisable(mutterSettings, 'auto-maximize', false);
 }
 
 /**

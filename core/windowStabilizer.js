@@ -18,6 +18,7 @@ import * as Scratch from '../tiling/scratch.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 
+const PRE_FIRST_FRAME_WATCHDOG_MS = 1500;
 const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
 const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;
 const GEOMETRY_TOLERANCE_PX = 2;
@@ -213,13 +214,10 @@ function onWindowCreated(_display, metaWindow) {
         actor.connect('damaged', () => checkConvergence(rec)),
     ]);
 
-    const deadlineMs = isSlowClient(metaWindow)
-        ? SLOW_CLIENT_STABILIZE_TIMEOUT_MS
-        : WAYLAND_STABILIZE_TIMEOUT_MS;
-
-    rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, deadlineMs, () => {
+    rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PRE_FIRST_FRAME_WATCHDOG_MS, () => {
         rec.timeoutId = 0;
-        scheduleTwoStageReveal(rec);
+        if (!rec.firstFrameSeen)
+            cleanupPending(metaWindow, true);
         return GLib.SOURCE_REMOVE;
     });
 }
@@ -311,6 +309,11 @@ function onFirstFrame(rec) {
         return;
     rec.firstFrameSeen = true;
 
+    if (rec.timeoutId) {
+        GLib.Source.remove(rec.timeoutId);
+        rec.timeoutId = 0;
+    }
+
     const { metaWindow } = rec;
 
     // Revalidate after first-frame when Wayland wm_class / transient hints are populated
@@ -368,10 +371,19 @@ function onFirstFrame(rec) {
     if (needsResize || needsMove)
         metaWindow.move_resize_frame(false, targetX, targetY, clampedW, clampedH);
 
-    if (!needsResize)
+    if (!needsResize) {
         scheduleTwoStageReveal(rec);
-    else
+    } else {
+        const deadlineMs = isSlowClient(metaWindow)
+            ? SLOW_CLIENT_STABILIZE_TIMEOUT_MS
+            : WAYLAND_STABILIZE_TIMEOUT_MS;
+        rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, deadlineMs, () => {
+            rec.timeoutId = 0;
+            scheduleTwoStageReveal(rec);
+            return GLib.SOURCE_REMOVE;
+        });
         checkConvergence(rec);
+    }
 }
 
 function checkConvergence(rec) {
@@ -440,7 +452,7 @@ function revealWindow(rec) {
     if (!animationsAllowed()) {
         metaWindow.clone.opacity = 255;
 
-        space.layout(true);
+        space.layout(space.length > 1);
         if (onStabilized)
             onStabilized();
         else
@@ -520,7 +532,7 @@ function revealWindow(rec) {
         },
     });
 
-    space.layout(true);
+    space.layout(space.length > 1);
     if (onStabilized)
         onStabilized();
     else

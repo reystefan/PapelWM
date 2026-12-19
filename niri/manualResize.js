@@ -206,7 +206,9 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     const destY = targetY !== null ? Math.round(targetY) : oldFrame.y;
 
     if (!enabled || Main.overview.visible || !animationsAllowed() || !space ||
-        space.indexOf(metaWindow) === -1 || !metaWindow.allows_resize()) {
+        space.indexOf(metaWindow) === -1 || !metaWindow.allows_resize() ||
+        WindowState.isStabilizing(metaWindow) ||
+        (metaWindow.clone && NiriDriver.isAnimating(metaWindow.clone, '_niri_open'))) {
         runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators);
         return { eligible: false };
     }

@@ -303,6 +303,7 @@ export class NiriMotionDriver {
             curveFn,
             lastUs: GLib.get_monotonic_time(),
             elapsedSec: 0.0,
+            firstTick: true,
             lastValue: from,
             lastVelocity: 0.0,
             onUpdate,
@@ -352,8 +353,12 @@ export class NiriMotionDriver {
 
                 // Timeline already wraps at 1000 ms and scales delta internally; integrate
                 // monotonic wall-clock delta once so slow_down_factor is never squared.
-                const dtSec = Math.max(0.0, (nowUs - track.lastUs) / 1e6);
+                let dtSec = Math.max(0.0, (nowUs - track.lastUs) / 1e6);
                 track.lastUs = nowUs;
+                if (track.kind === 'easing' && track.firstTick) {
+                    dtSec = Math.min(dtSec, 1.0 / 60.0);
+                    track.firstTick = false;
+                }
                 track.elapsedSec += dtSec / slowDown;
 
                 let value;

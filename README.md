@@ -5,7 +5,7 @@ Scrollable window tiling for **GNOME Shell 51 (Wayland)**, forked from [PaperWM]
 While technically a [GNOME Shell extension](https://extensions.gnome.org/about/), PapelWM builds a full scrollable tiling desktop workflow on top of GNOME Shell and Mutter.
 
 ### Highlights in this fork
-- **Niri-inspired motion & GPU shaders**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, plus `Clutter.ShaderEffect` open, close, and manual resize transitions respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
+- **Niri-inspired spring motion & resize transitions**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, `Clutter.ShaderEffect` crop-on-grow manual resize transitions, lightweight native Clutter window opening, and native GNOME Shell window closing — all respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
 - **Wayland open stabilizer**: eliminates pre-frame visual flashes, CSD offset jumps, and async `move_resize_frame` geometry glitches when opening Wayland/GTK4 and XWayland windows.
 - **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom (`Ctrl + scroll` cursor-anchored), GPU edge-fade shader, interactive column mini-minimap, and full intra/inter-workspace drag-and-drop.
 - **Modular ESModule architecture**: pure-JS shared schema/state/math primitives, strict `extension.js` vs `prefs.js` process isolation, automated `gnome-extensions pack` bundling, and native `node --test` unit coverage.

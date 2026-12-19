@@ -8,7 +8,6 @@ import * as WindowState from '../core/windowState.js';
 import { NIRI_PRESETS } from './math.js';
 import { NiriResizeCropEffect } from './shaders.js';
 import { driver as NiriDriver, animationsAllowed } from './driver.js';
-import { captureWindowSnapshot, disconnectSignalList } from './windowClose.js';
 
 const MIN_ANIMATED_RESIZE_PX = 10;
 const RESIZE_BUFFER_WAIT_MS = 48;
@@ -17,6 +16,58 @@ const RESIZE_CROP_EFFECT_NAME = 'papelwm-niri-resize-crop';
 const activeResizes = new Map();
 let bridge = null;
 let enabled = false;
+
+/**
+ * Capture an immutable GPU texture snapshot of a mapped, stage-attached Meta.WindowActor.
+ * @param {Meta.WindowActor} actor
+ * @returns {Clutter.Actor|null}
+ */
+export function captureWindowSnapshot(actor) {
+    if (!actor || actor.is_destroyed() || !actor.mapped || actor.get_stage() === null)
+        return null;
+    if (actor.width <= 0 || actor.height <= 0)
+        return null;
+
+    let content = null;
+    try {
+        content = actor.paint_to_content(null);
+    } catch (e) {
+        return null;
+    }
+    if (!content)
+        return null;
+
+    const metaWindow = actor.get_meta_window?.();
+    if (!metaWindow)
+        return null;
+
+    const frame = metaWindow.get_frame_rect();
+    const buffer = metaWindow.get_buffer_rect();
+
+    return new Clutter.Actor({
+        content,
+        x: buffer.x - frame.x,
+        y: buffer.y - frame.y,
+        width: buffer.width,
+        height: buffer.height,
+        reactive: false,
+    });
+}
+
+/**
+ * Disconnect and clear a tracked list of `[gobject, signalId]` tuples.
+ * @param {Array<[object, number]>} signalIds
+ */
+function disconnectSignalList(signalIds) {
+    for (const [obj, id] of signalIds) {
+        try {
+            obj.disconnect(id);
+        } catch (e) {
+            // Object may already be disposed on C side
+        }
+    }
+    signalIds.length = 0;
+}
 
 /**
  * Keep the window clone's shade and selection border aligned with the animated resize dimensions.
@@ -208,7 +259,10 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     if (!enabled || Main.overview.visible || !animationsAllowed() || !space ||
         space.indexOf(metaWindow) === -1 || !metaWindow.allows_resize() ||
         WindowState.isStabilizing(metaWindow) ||
-        (metaWindow.clone && NiriDriver.isAnimating(metaWindow.clone, '_niri_open'))) {
+        Boolean(metaWindow.clone && (
+            metaWindow.clone.get_transition('opacity') ||
+            metaWindow.clone.get_transition('scale-x')
+        ))) {
         runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators);
         return { eligible: false };
     }

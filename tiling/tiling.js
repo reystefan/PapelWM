@@ -1193,9 +1193,6 @@ export class Space extends Array {
         if (index === -1)
             return this.removeFloating(metaWindow);
 
-        if (WindowState.isUnmanaging(metaWindow))
-            NiriTransitions.prepareWindowClose(metaWindow, this);
-
         this.signals.disconnect(metaWindow);
 
         if (this.selectedWindow === metaWindow) {
@@ -3751,6 +3748,26 @@ export const Spaces = class Spaces extends Map {
         rec.firstFrameId = 0;
         rec.unmanagingId = 0;
         rec.destroyId = 0;
+    }
+
+    consumeUninsertedOverviewWindows() {
+        const adopted = [];
+        const laters = global.compositor.get_laters();
+        for (const [metaWindow, rec] of this._pendingCreatedWindows) {
+            if (rec.inserted || !WindowState.isOverviewPending(metaWindow))
+                continue;
+            if (rec.laterId) {
+                try {
+                    laters.remove(rec.laterId);
+                } catch (e) {
+                    // Later source may already be removed
+                }
+                rec.laterId = 0;
+            }
+            WindowState.setOverviewPending(metaWindow, false);
+            adopted.push(metaWindow);
+        }
+        return adopted;
     }
 
     handleOverviewPendingWindow(metaWindow) {

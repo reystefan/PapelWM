@@ -279,7 +279,7 @@ describe('NIRI_PRESETS', () => {
     it('is deeply frozen and every preset has valid parameters', () => {
         assert.equal(Object.isFrozen(NIRI_PRESETS), true);
         const entries = Object.entries(NIRI_PRESETS);
-        assert.ok(entries.length >= 8);
+        assert.ok(entries.length >= 6);
 
         for (const [name, preset] of entries) {
             assert.equal(Object.isFrozen(preset), true, `preset ${name} should be frozen`);

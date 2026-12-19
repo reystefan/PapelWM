@@ -54,10 +54,20 @@ export function enable(extension) {
 
     signals.connect(global.window_manager, 'map', (_wm, actor) => {
         const metaWindow = actor?.get_meta_window?.();
-        if (metaWindow && WindowState.isStabilizing(metaWindow)) {
+        if (!metaWindow)
+            return;
+        if (WindowState.isStabilizing(metaWindow)) {
             actor.remove_all_transitions();
             actor.opacity = 0;
             actor.set_scale(1.0, 1.0);
+        } else if (metaWindow.clone && (
+            metaWindow.clone.get_transition('opacity') ||
+            metaWindow.clone.get_transition('scale-x')
+        )) {
+            actor.remove_all_transitions();
+            actor.set_scale(1.0, 1.0);
+            actor.set_pivot_point(0, 0);
+            actor.hide();
         }
     });
 }
@@ -528,23 +538,22 @@ export function setupOverrides() {
     });
 
     /**
-     * Suppress/replace GNOME Shell's built-in map/destroy/resize actor animations
-     * for windows managed by PaperWM's stabilizer and Niri transitions.
+     * Suppress GNOME Shell's built-in map/resize actor animations for windows
+     * managed by PapelWM's stabilizer and manual resize transitions, while
+     * leaving window close (`_destroyWindow`) to GNOME Shell's native animation.
      *
-     * Why `_shouldAnimateActor` (with stack inspection) is required on GNOME Shell 51:
+     * Why `_shouldAnimateActor` (with stack inspection for `_mapWindow` in Overview)
+     * is required on GNOME Shell 51:
      * 1. `WindowManager` connects `this._shellwm.connect('map', this._mapWindow.bind(this))`
-     *    and `'destroy', this._destroyWindow.bind(this)` at shell startup (`ui/windowManager.js`),
-     *    so prototype overrides on `_mapWindow`/`_destroyWindow` are never invoked, and
-     *    extension listeners on `global.window_manager` run after `WindowManager` has already
-     *    queried `_shouldAnimateActor` and started its animation / `await _waitForOverviewToHide()`.
+     *    at shell startup (`ui/windowManager.js`), so prototype overrides on `_mapWindow`
+     *    are never invoked, and extension listeners on `global.window_manager` run after
+     *    `WindowManager` has already queried `_shouldAnimateActor` and entered
+     *    `await _waitForOverviewToHide()`.
      * 2. `_shouldAnimate()` returns `true` during `Main.overview.visible && Main.overview.closing`,
      *    which would otherwise enter `_waitForOverviewToHide()` on map.
      * 3. `_mapWindow`, `_destroyWindow`, `_minimizeWindow`, and `_unminimizeWindow` all pass
      *    the exact same `[NORMAL, DIALOG, MODAL_DIALOG]` `types` array, so `types` alone cannot
-     *    distinguish map vs. destroy vs. minimize without interfering with minimize/unminimize.
-     * 4. Calling `Main.wm.skipNextEffect(actor)` speculatively before `destroy` is non-deterministic
-     *    because `workspace::window-removed` has no guaranteed order relative to `destroy` and can
-     *    consume an unrelated `size-change` or `minimize` transition.
+     *    distinguish `_mapWindow` in Overview from other window transitions.
      */
     const WindowManagerClass = WindowManager.WindowManager ?? Main.wm?.constructor;
     if (typeof WindowManagerClass?.prototype?._shouldAnimateActor === 'function') {
@@ -564,28 +573,30 @@ export function setupOverrides() {
 
                 // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
                 const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
-                if (Main.overview.visible &&
-                    metaWindow.window_type === Meta.WindowType.NORMAL &&
-                    !metaWindow.is_override_redirect() &&
-                    stackFrames.some(line => line.includes('_mapWindow'))) {
-                    actor.remove_all_transitions();
-                    actor.opacity = 255;
-                    actor.set_scale(1.0, 1.0);
-                    actor.set_pivot_point(0, 0);
-                    return false;
-                }
+                if (stackFrames.some(line => line.includes('_mapWindow'))) {
+                    if (Main.overview.visible &&
+                        metaWindow.window_type === Meta.WindowType.NORMAL &&
+                        !metaWindow.is_override_redirect()) {
+                        actor.remove_all_transitions();
+                        actor.opacity = 255;
+                        actor.set_scale(1.0, 1.0);
+                        actor.set_pivot_point(0, 0);
+                        return false;
+                    }
 
-                if (!Main.overview.visible && stackFrames.some(line => line.includes('_destroyWindow'))) {
+                    const openingOnClone = Boolean(metaWindow.clone && (
+                        metaWindow.clone.get_transition('opacity') ||
+                        metaWindow.clone.get_transition('scale-x')
+                    ));
                     const space = Tiling.spaces?.spaceOfWindow(metaWindow);
-                    const shouldHandleClose = NiriTransitions.hasPendingClose(metaWindow) ||
-                        Boolean(space && space.indexOf(metaWindow) !== -1);
-                    if (shouldHandleClose) {
-                        const handled = NiriTransitions.animateWindowClose(metaWindow, actor, space);
-                        if (handled) {
-                            actor.remove_all_transitions();
+                    const isTiledWindow = Boolean(space && space.indexOf(metaWindow) !== -1);
+                    if (openingOnClone || isTiledWindow) {
+                        actor.remove_all_transitions();
+                        actor.set_scale(1.0, 1.0);
+                        actor.set_pivot_point(0, 0);
+                        if (openingOnClone)
                             actor.hide();
-                            return false;
-                        }
+                        return false;
                     }
                 }
             }

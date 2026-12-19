@@ -35,16 +35,6 @@ export const NIRI_PRESETS = Object.freeze({
         stiffness: 1000.0,
         epsilon: 0.001,
     }),
-    windowOpen: Object.freeze({
-        kind: 'easing',
-        durationMs: 150,
-        curve: 'ease-out-expo',
-    }),
-    windowClose: Object.freeze({
-        kind: 'easing',
-        durationMs: 150,
-        curve: 'ease-out-quad',
-    }),
 });
 
 export const EasingCurves = Object.freeze({

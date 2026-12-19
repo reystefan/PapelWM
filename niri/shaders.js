@@ -17,65 +17,6 @@ export function setIntUniform(effect, name, val) {
 }
 
 /**
- * Niri-style window open/close fragment shader via Clutter.ShaderEffect + Cogl.Snippet.
- */
-export const NiriOpenCloseEffect = GObject.registerClass({
-    GTypeName: 'PapelWMNiriOpenCloseEffect',
-}, class NiriOpenCloseEffect extends Clutter.ShaderEffect {
-    _init(mode = 'open') {
-        super._init();
-        this._mode = mode;
-        this._progress = mode === 'open' ? 0.0 : 1.0;
-        this._clampedProgress = this._progress;
-    }
-
-    setProgress(progress, clampedProgress = progress) {
-        this._progress = progress;
-        this._clampedProgress = clampedProgress;
-        const actor = this.get_actor();
-        if (actor) {
-            this.queue_repaint();
-            actor.queue_redraw();
-        }
-    }
-
-    vfunc_get_static_snippet() {
-        const declarations = `
-            uniform sampler2D tex;
-            uniform float niri_progress;
-            uniform float niri_clamped_progress;
-            uniform float niri_is_close;
-        `;
-        const code = `
-            float p = clamp(niri_clamped_progress, 0.0, 1.0);
-            float alpha = mix(p, 1.0 - p, niri_is_close);
-            vec2 uv = cogl_tex_coord_in[0].xy;
-
-            float zoom = mix(0.80, 1.0, alpha);
-            vec2 centered = (uv - vec2(0.5)) / max(zoom, 0.001) + vec2(0.5);
-
-            if (centered.x < 0.0 || centered.x > 1.0 || centered.y < 0.0 || centered.y > 1.0) {
-                cogl_color_out = vec4(0.0);
-            } else {
-                vec4 texel = texture2D(tex, centered);
-                cogl_color_out = texel * cogl_color_in * alpha;
-            }
-        `;
-        const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, declarations, null);
-        snippet.set_replace(code);
-        return snippet;
-    }
-
-    vfunc_paint_target(node, paintContext) {
-        setIntUniform(this, 'tex', 0);
-        setFloatUniform(this, 'niri_progress', this._progress);
-        setFloatUniform(this, 'niri_clamped_progress', this._clampedProgress);
-        setFloatUniform(this, 'niri_is_close', this._mode === 'close' ? 1.0 : 0.0);
-        super.vfunc_paint_target(node, paintContext);
-    }
-});
-
-/**
  * Progressive crop-on-grow / crossfade-on-shrink shader via Clutter.ShaderEffect + Cogl.Snippet.
  */
 export const NiriResizeCropEffect = GObject.registerClass({

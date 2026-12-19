@@ -7,12 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from './utils.js';
 import * as WindowState from './windowState.js';
-import {
-    driver as NiriDriver,
-    NIRI_PRESETS,
-    NiriOpenCloseEffect,
-    animationsAllowed,
-} from '../niri/animator.js';
+import { animationsAllowed } from '../niri/animator.js';
 import * as Navigator from '../tiling/navigator.js';
 import * as Scratch from '../tiling/scratch.js';
 import * as Tiling from '../tiling/tiling.js';
@@ -22,10 +17,11 @@ const PRE_FIRST_FRAME_WATCHDOG_MS = 1500;
 const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
 const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;
 const GEOMETRY_TOLERANCE_PX = 2;
-const OPEN_EFFECT_NAME = 'papelwm-niri-open';
+const OPEN_ANIMATION_DURATION_MS = 150;
+const OPEN_ANIMATION_SCALE = 0.94;
 
 const pendingWindows = new Map();
-const activeOpenClones = new Set();
+const activeOpenClones = new Map();
 let signals = null;
 let enabled = false;
 
@@ -157,15 +153,13 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
     }
 }
 
-function onWindowCreated(_display, metaWindow) {
-    if (!enabled || Main.overview.visible)
-        return;
-    if (!shouldStabilizeWindow(metaWindow))
-        return;
+function isOverviewOpen() {
+    return Main.overview.visible && !Main.overview.closing;
+}
 
-    const actor = metaWindow.get_compositor_private();
-    if (!actor || actor.is_destroyed())
-        return;
+function startStabilizingWindow(metaWindow, actor) {
+    if (pendingWindows.has(metaWindow))
+        return null;
 
     WindowState.setStabilizing(metaWindow, true);
 
@@ -186,6 +180,7 @@ function onWindowCreated(_display, metaWindow) {
         targetX: 0,
         targetY: 0,
         revealing: false,
+        waitingForOverviewHidden: false,
     };
     pendingWindows.set(metaWindow, rec);
 
@@ -220,6 +215,60 @@ function onWindowCreated(_display, metaWindow) {
             cleanupPending(metaWindow, true);
         return GLib.SOURCE_REMOVE;
     });
+
+    return rec;
+}
+
+function onWindowCreated(_display, metaWindow) {
+    if (!enabled || isOverviewOpen())
+        return;
+    if (!shouldStabilizeWindow(metaWindow))
+        return;
+
+    const actor = metaWindow.get_compositor_private();
+    if (!actor || actor.is_destroyed())
+        return;
+
+    startStabilizingWindow(metaWindow, actor);
+}
+
+function adoptPendingOverviewWindows() {
+    if (!enabled || isOverviewOpen())
+        return;
+
+    const pending = Tiling.spaces?.consumeUninsertedOverviewWindows?.();
+    if (!pending || pending.length === 0)
+        return;
+
+    for (const metaWindow of pending) {
+        if (!metaWindow || WindowState.isUnmanaging(metaWindow) || pendingWindows.has(metaWindow))
+            continue;
+        if (!shouldStabilizeWindow(metaWindow))
+            continue;
+
+        const actor = metaWindow.get_compositor_private();
+        if (!actor || actor.is_destroyed())
+            continue;
+
+        const rec = startStabilizingWindow(metaWindow, actor);
+        if (!rec)
+            continue;
+
+        if (metaWindow.clone)
+            metaWindow.clone.opacity = 0;
+
+        // If the client already committed a buffer before Overview started closing,
+        // first-frame will not fire again; drive convergence immediately on IDLE.
+        const frame = metaWindow.get_frame_rect();
+        if (actor.get_texture?.() && frame.width > 0 && frame.height > 0) {
+            rec.laterId = global.compositor.get_laters().add(Meta.LaterType.IDLE, () => {
+                rec.laterId = 0;
+                if (pendingWindows.get(metaWindow) === rec && !rec.firstFrameSeen)
+                    onFirstFrame(rec);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
 }
 
 function resolveSpaceForWindow(metaWindow) {
@@ -422,12 +471,43 @@ function scheduleTwoStageReveal(rec) {
 
 function revealWindow(rec) {
     const { metaWindow, actor } = rec;
+
+    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow)) {
+        cleanupPending(metaWindow, false);
+        return;
+    }
+
+    // Overview is currently closing (e.g., app launched from Overview/search):
+    // keep stabilizing until Overview finishes hiding so the window reveals cleanly
+    // on the workspace without racing Space's hidden handler or leaking _mapWindow.
+    if (Main.overview.visible && Main.overview.closing) {
+        const closingSpace = resolveSpaceForWindow(metaWindow);
+        if (closingSpace && closingSpace.indexOf(metaWindow) !== -1)
+            WindowState.setOverviewFocusOverride(closingSpace, metaWindow);
+
+        if (!rec.waitingForOverviewHidden) {
+            rec.waitingForOverviewHidden = true;
+            const hiddenId = Main.overview.connect('hidden', () => {
+                rec.waitingForOverviewHidden = false;
+                const idx = rec.signalIds.findIndex(([o, i]) => o === Main.overview && i === hiddenId);
+                if (idx !== -1)
+                    rec.signalIds.splice(idx, 1);
+                try {
+                    Main.overview.disconnect(hiddenId);
+                } catch (e) {
+                    // Ignore already-disconnected signal
+                }
+                if (pendingWindows.get(metaWindow) === rec)
+                    revealWindow(rec);
+            });
+            rec.signalIds.push([Main.overview, hiddenId]);
+        }
+        return;
+    }
+
     const onStabilized = WindowState.consumeOnStabilized(metaWindow);
 
     cleanupPending(metaWindow, false);
-
-    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
-        return;
 
     const space = resolveSpaceForWindow(metaWindow);
     if (!space || !metaWindow.clone || space.indexOf(metaWindow) === -1) {
@@ -441,7 +521,7 @@ function revealWindow(rec) {
     syncCloneCsdOffset(metaWindow);
     Tiling.allocateClone(metaWindow);
 
-    if (Main.overview.visible) {
+    if (isOverviewOpen()) {
         finalizeWindowForOverview(metaWindow);
         return;
     }
@@ -479,28 +559,76 @@ function revealWindow(rec) {
     const clone = metaWindow.clone;
     Tiling.animateWindow(metaWindow);
 
-    if (clone.get_effect(OPEN_EFFECT_NAME))
-        clone.remove_effect_by_name(OPEN_EFFECT_NAME);
+    const prevCancel = activeOpenClones.get(clone);
+    if (prevCancel)
+        prevCancel();
 
-    const effect = new NiriOpenCloseEffect('open');
-    clone.add_effect_with_name(OPEN_EFFECT_NAME, effect);
-    clone.opacity = 255;
-    activeOpenClones.add(clone);
+    let cloneDestroyed = false;
+    let settled = false;
+    let destroyId = 0;
 
-    // Start the open track before layout/ensureViewport so Easer.isEasing(clone)
+    const resetCloneVisuals = () => {
+        if (cloneDestroyed)
+            return;
+        clone.remove_transition('opacity');
+        clone.remove_transition('scale-x');
+        clone.remove_transition('scale-y');
+        clone.opacity = 255;
+        clone.set_scale(1.0, 1.0);
+        clone.set_pivot_point(0, 0);
+    };
+
+    const detachTracking = () => {
+        activeOpenClones.delete(clone);
+        if (destroyId && !cloneDestroyed) {
+            try {
+                clone.disconnect(destroyId);
+            } catch (e) {
+                // Clone may already be disposed on C side
+            }
+            destroyId = 0;
+        }
+    };
+
+    const cancelOpen = () => {
+        if (settled)
+            return;
+        settled = true;
+        detachTracking();
+        resetCloneVisuals();
+    };
+
+    activeOpenClones.set(clone, cancelOpen);
+    destroyId = clone.connect('destroy', () => {
+        cloneDestroyed = true;
+        destroyId = 0;
+        settled = true;
+        activeOpenClones.delete(clone);
+    });
+
+    clone.set_pivot_point(0.5, 0.5);
+    clone.opacity = 0;
+    clone.set_scale(OPEN_ANIMATION_SCALE, OPEN_ANIMATION_SCALE);
+
+    // Start the open transitions before layout/ensureViewport so Easer.isEasing(clone)
     // keeps Space.moveDone() from prematurely calling showWindow().
-    NiriDriver.animateEasing(clone, '_niri_open', NIRI_PRESETS.windowOpen, {
-        from: 0.0,
-        to: 1.0,
-        onUpdate: (_val, progress, clampedProgress) => {
-            effect.setProgress(progress, clampedProgress);
-        },
-        onComplete: () => {
-            activeOpenClones.delete(clone);
-            const cloneNow = metaWindow.clone;
-            if (cloneNow && cloneNow.get_effect(OPEN_EFFECT_NAME))
-                cloneNow.remove_effect_by_name(OPEN_EFFECT_NAME);
+    clone.ease({
+        opacity: 255,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        duration: OPEN_ANIMATION_DURATION_MS,
+        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        onStopped: isFinished => {
+            if (settled)
+                return;
+            settled = true;
+            detachTracking();
+            resetCloneVisuals();
 
+            if (!isFinished)
+                return;
+
+            const cloneNow = metaWindow.clone;
             if (WindowState.isUnmanaging(metaWindow) ||
                 !actor || actor.is_destroyed() ||
                 !cloneNow ||
@@ -524,11 +652,6 @@ function revealWindow(rec) {
             }
             currentSpace.applyClipToClone(metaWindow);
             Tiling.showWindow(metaWindow);
-        },
-        onStop: isDestroying => {
-            activeOpenClones.delete(clone);
-            if (!isDestroying && metaWindow.clone && metaWindow.clone.get_effect(OPEN_EFFECT_NAME))
-                metaWindow.clone.remove_effect_by_name(OPEN_EFFECT_NAME);
         },
     });
 
@@ -587,9 +710,12 @@ export function enable() {
     enabled = true;
     signals = new Utils.Signals();
     signals.connect(global.display, 'window-created', onWindowCreated);
+    signals.connect(Main.overview, 'hiding', () => {
+        adoptPendingOverviewWindows();
+    });
     signals.connect(Main.overview, 'showing', () => {
-        for (const clone of [...activeOpenClones])
-            NiriDriver.cancelProperty(clone, '_niri_open');
+        for (const cancel of [...activeOpenClones.values()])
+            cancel();
         activeOpenClones.clear();
 
         for (const [metaWindow, rec] of [...pendingWindows.entries()]) {
@@ -616,8 +742,8 @@ export function disable() {
         signals.destroy();
         signals = null;
     }
-    for (const clone of [...activeOpenClones])
-        NiriDriver.cancelProperty(clone, '_niri_open');
+    for (const cancel of [...activeOpenClones.values()])
+        cancel();
     activeOpenClones.clear();
     for (const metaWindow of [...pendingWindows.keys()])
         cleanupPending(metaWindow, true);

@@ -256,7 +256,7 @@ export class NiriMotionDriver {
         this._ensureTimeline();
     }
 
-    animateEasing(actor, key, preset = NIRI_PRESETS.windowOpen, options = {}) {
+    animateEasing(actor, key, preset = { durationMs: 150, curve: 'ease-out-quad' }, options = {}) {
         const {
             from = 0.0,
             to = 1.0,
@@ -277,7 +277,7 @@ export class NiriMotionDriver {
 
         const curveFn = typeof preset.curve === 'function'
             ? preset.curve
-            : (EasingCurves[preset.curve] || EasingCurves['ease-out-expo']);
+            : (EasingCurves[preset.curve] || EasingCurves['ease-out-quad']);
 
         const existingMap = this._tracks.get(actor);
         const prevTrack = existingMap?.get(key);

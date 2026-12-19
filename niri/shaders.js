@@ -51,7 +51,7 @@ export const NiriOpenCloseEffect = GObject.registerClass({
             float alpha = mix(p, 1.0 - p, niri_is_close);
             vec2 uv = cogl_tex_coord_in[0].xy;
 
-            float zoom = mix(0.94, 1.0, alpha);
+            float zoom = mix(0.80, 1.0, alpha);
             vec2 centered = (uv - vec2(0.5)) / max(zoom, 0.001) + vec2(0.5);
 
             if (centered.x < 0.0 || centered.x > 1.0 || centered.y < 0.0 || centered.y > 1.0) {

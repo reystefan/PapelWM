@@ -61,17 +61,17 @@ export class StripEdgeEffects {
 
     clearOverviewClip() {
         this._clipDesired = false;
-        const container = this._state.workspace?._container;
+        const container = this._state.getLiveContainer();
         if (this._clipApplied && container) {
             this._updatingClip = true;
             try {
                 container.remove_clip();
-            } catch (e) {
-                // Container may already be disposed
             } finally {
                 this._clipApplied = false;
                 this._updatingClip = false;
             }
+        } else {
+            this._clipApplied = false;
         }
     }
 
@@ -100,20 +100,12 @@ export class StripEdgeEffects {
         this._edgeFadeEffects.delete(preview);
 
         if (rec.destroyId !== 0 && rec.target) {
-            try {
-                rec.target.disconnect(rec.destroyId);
-            } catch (e) {
-                // Target may already be disposed
-            }
+            const destroyId = rec.destroyId;
+            rec.destroyId = 0;
+            rec.target.disconnect(destroyId);
         }
-        if (rec.target && rec.effect) {
-            try {
-                if (rec.effect.get_actor() === rec.target)
-                    rec.target.remove_effect(rec.effect);
-            } catch (e) {
-                // Target or effect may already be disposed
-            }
-        }
+        if (rec.target && rec.effect && rec.effect.get_actor() === rec.target)
+            rec.target.remove_effect(rec.effect);
     }
 
     clearAllEdgeFades() {

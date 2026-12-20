@@ -20,10 +20,9 @@ const GEOMETRY_TOLERANCE_PX = 2;
 const OPEN_ANIMATION_DURATION_MS = 150;
 const OPEN_ANIMATION_SCALE = 0.94;
 
-const pendingWindows = new Map();
-const activeOpenClones = new Map();
+let pendingWindows = null;
+let activeOpenClones = null;
 let signals = null;
-let enabled = false;
 
 /**
  * Determine whether a newly created window should pass through the
@@ -66,7 +65,7 @@ export function shouldStabilizeWindow(metaWindow) {
  * @returns {boolean}
  */
 export function isWindowStabilizing(metaWindow) {
-    return pendingWindows.has(metaWindow);
+    return pendingWindows?.has(metaWindow) ?? false;
 }
 
 function readSizeHint(hintResult) {
@@ -118,7 +117,7 @@ function isSlowClient(metaWindow) {
 }
 
 function cleanupPending(metaWindow, restoreOpacity = false) {
-    const rec = pendingWindows.get(metaWindow);
+    const rec = pendingWindows?.get(metaWindow);
     if (!rec)
         return;
 
@@ -126,19 +125,19 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
     WindowState.setStabilizing(metaWindow, false);
 
     if (rec.timeoutId) {
-        GLib.Source.remove(rec.timeoutId);
+        const timeoutId = rec.timeoutId;
         rec.timeoutId = 0;
+        GLib.Source.remove(timeoutId);
     }
     if (rec.laterId) {
-        global.compositor.get_laters().remove(rec.laterId);
+        const laterId = rec.laterId;
         rec.laterId = 0;
+        global.compositor.get_laters().remove(laterId);
     }
     for (const [obj, id] of rec.signalIds) {
-        try {
-            obj.disconnect(id);
-        } catch (e) {
-            // Object may already be disposed on C side during teardown
-        }
+        if (obj === rec.actor && (rec.actorDestroyed || obj.is_destroyed()))
+            continue;
+        obj.disconnect(id);
     }
     rec.signalIds.length = 0;
 
@@ -158,7 +157,7 @@ function isOverviewOpen() {
 }
 
 function startStabilizingWindow(metaWindow, actor) {
-    if (pendingWindows.has(metaWindow))
+    if (!pendingWindows || pendingWindows.has(metaWindow))
         return null;
 
     WindowState.setStabilizing(metaWindow, true);
@@ -170,6 +169,7 @@ function startStabilizingWindow(metaWindow, actor) {
     const rec = {
         metaWindow,
         actor,
+        actorDestroyed: false,
         signalIds: [],
         timeoutId: 0,
         laterId: 0,
@@ -194,7 +194,10 @@ function startStabilizingWindow(metaWindow, actor) {
     ]);
     rec.signalIds.push([
         actor,
-        actor.connect('destroy', () => cleanupPending(metaWindow, false)),
+        actor.connect('destroy', () => {
+            rec.actorDestroyed = true;
+            cleanupPending(metaWindow, false);
+        }),
     ]);
     rec.signalIds.push([
         actor,
@@ -220,7 +223,7 @@ function startStabilizingWindow(metaWindow, actor) {
 }
 
 function onWindowCreated(_display, metaWindow) {
-    if (!enabled || isOverviewOpen())
+    if (!signals || isOverviewOpen())
         return;
     if (!shouldStabilizeWindow(metaWindow))
         return;
@@ -233,7 +236,7 @@ function onWindowCreated(_display, metaWindow) {
 }
 
 function adoptPendingOverviewWindows() {
-    if (!enabled || isOverviewOpen())
+    if (!signals || isOverviewOpen())
         return;
 
     const pending = Tiling.spaces?.consumeUninsertedOverviewWindows();
@@ -263,7 +266,7 @@ function adoptPendingOverviewWindows() {
         if (actor.get_texture() && frame.width > 0 && frame.height > 0) {
             rec.laterId = global.compositor.get_laters().add(Meta.LaterType.IDLE, () => {
                 rec.laterId = 0;
-                if (pendingWindows.get(metaWindow) === rec && !rec.firstFrameSeen)
+                if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)
                     onFirstFrame(rec);
                 return GLib.SOURCE_REMOVE;
             });
@@ -490,14 +493,11 @@ function revealWindow(rec) {
             const hiddenId = Main.overview.connect('hidden', () => {
                 rec.waitingForOverviewHidden = false;
                 const idx = rec.signalIds.findIndex(([o, i]) => o === Main.overview && i === hiddenId);
-                if (idx !== -1)
+                if (idx !== -1) {
                     rec.signalIds.splice(idx, 1);
-                try {
                     Main.overview.disconnect(hiddenId);
-                } catch (e) {
-                    // Ignore already-disconnected signal
                 }
-                if (pendingWindows.get(metaWindow) === rec)
+                if (pendingWindows?.get(metaWindow) === rec)
                     revealWindow(rec);
             });
             rec.signalIds.push([Main.overview, hiddenId]);
@@ -559,7 +559,7 @@ function revealWindow(rec) {
     const clone = metaWindow.clone;
     Tiling.animateWindow(metaWindow);
 
-    const prevCancel = activeOpenClones.get(clone);
+    const prevCancel = activeOpenClones?.get(clone);
     if (prevCancel)
         prevCancel();
 
@@ -579,14 +579,11 @@ function revealWindow(rec) {
     };
 
     const detachTracking = () => {
-        activeOpenClones.delete(clone);
+        activeOpenClones?.delete(clone);
         if (destroyId && !cloneDestroyed) {
-            try {
-                clone.disconnect(destroyId);
-            } catch (e) {
-                // Clone may already be disposed on C side
-            }
+            const id = destroyId;
             destroyId = 0;
+            clone.disconnect(id);
         }
     };
 
@@ -598,12 +595,12 @@ function revealWindow(rec) {
         resetCloneVisuals();
     };
 
-    activeOpenClones.set(clone, cancelOpen);
+    activeOpenClones?.set(clone, cancelOpen);
     destroyId = clone.connect('destroy', () => {
         cloneDestroyed = true;
         destroyId = 0;
         settled = true;
-        activeOpenClones.delete(clone);
+        activeOpenClones?.delete(clone);
     });
 
     clone.set_pivot_point(0.5, 0.5);
@@ -707,28 +704,33 @@ function finalizeWindowForOverview(metaWindow) {
  * Enable the Wayland window opening stabilizer.
  */
 export function enable() {
-    enabled = true;
+    pendingWindows = new Map();
+    activeOpenClones = new Map();
     signals = new Utils.Signals();
     signals.connect(global.display, 'window-created', onWindowCreated);
     signals.connect(Main.overview, 'hiding', () => {
         adoptPendingOverviewWindows();
     });
     signals.connect(Main.overview, 'showing', () => {
-        for (const cancel of [...activeOpenClones.values()])
-            cancel();
-        activeOpenClones.clear();
+        if (activeOpenClones) {
+            for (const cancel of [...activeOpenClones.values()])
+                cancel();
+            activeOpenClones.clear();
+        }
 
-        for (const [metaWindow, rec] of [...pendingWindows.entries()]) {
-            const wasFirstFrameSeen = rec.firstFrameSeen;
-            const actor = rec.actor;
-            cleanupPending(metaWindow, true);
-            if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
-                continue;
+        if (pendingWindows) {
+            for (const [metaWindow, rec] of [...pendingWindows.entries()]) {
+                const wasFirstFrameSeen = rec.firstFrameSeen;
+                const actor = rec.actor;
+                cleanupPending(metaWindow, true);
+                if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
+                    continue;
 
-            if (!wasFirstFrameSeen)
-                Tiling.spaces?.handleOverviewPendingWindow(metaWindow);
-            else
-                finalizeWindowForOverview(metaWindow);
+                if (!wasFirstFrameSeen)
+                    Tiling.spaces?.handleOverviewPendingWindow(metaWindow);
+                else
+                    finalizeWindowForOverview(metaWindow);
+            }
         }
     });
 }
@@ -737,15 +739,20 @@ export function enable() {
  * Synchronously disable the stabilizer and restore any pending windows.
  */
 export function disable() {
-    enabled = false;
     if (signals) {
         signals.destroy();
         signals = null;
     }
-    for (const cancel of [...activeOpenClones.values()])
-        cancel();
-    activeOpenClones.clear();
-    for (const metaWindow of [...pendingWindows.keys()])
-        cleanupPending(metaWindow, true);
-    pendingWindows.clear();
+    if (activeOpenClones) {
+        for (const cancel of [...activeOpenClones.values()])
+            cancel();
+        activeOpenClones.clear();
+        activeOpenClones = null;
+    }
+    if (pendingWindows) {
+        for (const metaWindow of [...pendingWindows.keys()])
+            cleanupPending(metaWindow, true);
+        pendingWindows.clear();
+        pendingWindows = null;
+    }
 }

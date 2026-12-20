@@ -1135,11 +1135,13 @@ export class Space extends Array {
          * always positioned correctly (synced with clone position).
          */
         this.signals.connect(metaWindow, 'position-changed', w => {
-            if (inGrab || WindowState.isTransitioning(w))
+            if (inGrab || WindowState.isBusy(w))
                 return;
 
             let f = w.get_frame_rect();
             let clone = w.clone;
+            if (!clone)
+                return;
             let x = this.visibleX(w);
             let y = this.monitor.y + clone.targetY;
             x = Math.min(this.width - stack_margin, Math.max(stack_margin - f.width, x));
@@ -1162,18 +1164,13 @@ export class Space extends Array {
 
             // mismatch detected
             // move frame to ensure window position matches clone
-            try {
-                if (!w._pos_mismatch_count) {
-                    w._pos_mismatch_count = 0;
-                }
-                else {
-                    w._pos_mismatch_count += 1;
-                }
-                w.move_frame(true, x, y);
+            if (!w._pos_mismatch_count) {
+                w._pos_mismatch_count = 0;
             }
-            catch (ex) {
-
+            else {
+                w._pos_mismatch_count += 1;
             }
+            w.move_frame(true, x, y);
         });
 
         Utils.actor_reparent(metaWindow.clone, this.cloneContainer);
@@ -1833,12 +1830,7 @@ export class Space extends Array {
      */
     _getShowTopBarSetting() {
         const value = Settings.prefs.default_show_top_bar;
-        let userValue = true;
-        try {
-            userValue = this.settings.get_boolean('show-top-bar');
-        } catch (error) {
-
-        }
+        const userValue = this.settings ? this.settings.get_boolean('show-top-bar') : true;
         return value && userValue;
     }
 
@@ -1875,12 +1867,7 @@ export class Space extends Array {
      */
     _getShowPositionBar() {
         const value = Settings.prefs.show_window_position_bar;
-        let userValue = true;
-        try {
-            userValue = this.settings.get_boolean('show-position-bar');
-        } catch (error) {
-
-        }
+        const userValue = this.settings ? this.settings.get_boolean('show-position-bar') : true;
         return value && userValue;
     }
 
@@ -3722,26 +3709,17 @@ export const Spaces = class Spaces extends Map {
         WindowState.setOverviewPending(metaWindow, false);
 
         if (rec.laterId) {
-            try {
-                global.compositor.get_laters().remove(rec.laterId);
-            } catch (e) {
-                // Later source may already be removed
-            }
+            const laterId = rec.laterId;
             rec.laterId = 0;
+            global.compositor.get_laters().remove(laterId);
         }
-        for (const [obj, id] of [
-            [rec.actor, rec.firstFrameId],
-            [rec.metaWindow, rec.unmanagingId],
-            [rec.actor, rec.destroyId],
-        ]) {
-            if (!obj || !id)
-                continue;
-            try {
-                obj.disconnect(id);
-            } catch (e) {
-                // Object may already be disposed on C side
-            }
-        }
+        const actorAlive = Boolean(rec.actor && !rec.actorDestroyed && !rec.actor.is_destroyed());
+        if (actorAlive && rec.firstFrameId)
+            rec.actor.disconnect(rec.firstFrameId);
+        if (rec.metaWindow && rec.unmanagingId)
+            rec.metaWindow.disconnect(rec.unmanagingId);
+        if (actorAlive && rec.destroyId)
+            rec.actor.disconnect(rec.destroyId);
         rec.firstFrameId = 0;
         rec.unmanagingId = 0;
         rec.destroyId = 0;
@@ -3754,12 +3732,9 @@ export const Spaces = class Spaces extends Map {
             if (rec.inserted || !WindowState.isOverviewPending(metaWindow))
                 continue;
             if (rec.laterId) {
-                try {
-                    laters.remove(rec.laterId);
-                } catch (e) {
-                    // Later source may already be removed
-                }
+                const laterId = rec.laterId;
                 rec.laterId = 0;
+                laters.remove(laterId);
             }
             WindowState.setOverviewPending(metaWindow, false);
             adopted.push(metaWindow);
@@ -3819,12 +3794,9 @@ export const Spaces = class Spaces extends Map {
         rec.inserted = true;
         if (fromOverviewMap) {
             if (rec.laterId) {
-                try {
-                    global.compositor.get_laters().remove(rec.laterId);
-                } catch (e) {
-                    // Later source may already be removed
-                }
+                const laterId = rec.laterId;
                 rec.laterId = 0;
+                global.compositor.get_laters().remove(laterId);
             }
             WindowState.setOverviewPending(metaWindow, false);
         } else {
@@ -3860,6 +3832,7 @@ export const Spaces = class Spaces extends Map {
         const rec = {
             metaWindow,
             actor,
+            actorDestroyed: false,
             firstFrameId: 0,
             unmanagingId: 0,
             destroyId: 0,
@@ -3891,7 +3864,10 @@ export const Spaces = class Spaces extends Map {
             this._completePendingCreation(metaWindow);
         });
         rec.unmanagingId = metaWindow.connect('unmanaging', () => this.cancelPendingCreation(metaWindow));
-        rec.destroyId = actor.connect('destroy', () => this.cancelPendingCreation(metaWindow));
+        rec.destroyId = actor.connect('destroy', () => {
+            rec.actorDestroyed = true;
+            this.cancelPendingCreation(metaWindow);
+        });
 
         if (Main.overview.visible && !Main.overview.closing && !WindowState.isStabilizing(metaWindow))
             this.handleOverviewPendingWindow(metaWindow);

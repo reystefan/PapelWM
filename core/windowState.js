@@ -55,11 +55,7 @@ function cancelPendingPurge(id) {
     if (!cancel)
         return;
     pendingPurges.delete(id);
-    try {
-        cancel();
-    } catch {
-        // Ignore scheduler cancellation errors during teardown
-    }
+    cancel();
 }
 
 function evictIfFull() {
@@ -327,13 +323,8 @@ export function clearOverviewFocusOverride(space) {
 export function clearAll() {
     const cancels = [...pendingPurges.values()];
     pendingPurges.clear();
-    for (const cancel of cancels) {
-        try {
-            cancel();
-        } catch {
-            // Ignore scheduler cancellation errors during teardown
-        }
-    }
+    for (const cancel of cancels)
+        cancel();
     windowRecords.clear();
     overviewFocusOverrides.clear();
 }

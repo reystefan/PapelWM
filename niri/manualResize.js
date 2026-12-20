@@ -13,9 +13,8 @@ const MIN_ANIMATED_RESIZE_PX = 10;
 const RESIZE_BUFFER_WAIT_MS = 48;
 const RESIZE_CROP_EFFECT_NAME = 'papelwm-niri-resize-crop';
 
-const activeResizes = new Map();
+let activeResizes = null;
 let bridge = null;
-let enabled = false;
 
 /**
  * Capture an immutable GPU texture snapshot of a mapped, stage-attached Meta.WindowActor.
@@ -55,18 +54,21 @@ export function captureWindowSnapshot(actor) {
 }
 
 /**
- * Disconnect and clear a tracked list of `[gobject, signalId]` tuples.
- * @param {Array<[object, number]>} signalIds
+ * Disconnect and clear tracked signal connections for a resize state,
+ * skipping actors that have already been destroyed.
+ * @param {object} state
  */
-function disconnectSignalList(signalIds) {
-    for (const [obj, id] of signalIds) {
-        try {
-            obj.disconnect(id);
-        } catch (e) {
-            // Object may already be disposed on C side
-        }
+function disconnectStateSignals(state) {
+    for (const [obj, id] of state.signalIds) {
+        if (obj === state.actor && (state.actorDestroyed || obj.is_destroyed()))
+            continue;
+        if (obj === state.clone && state.cloneDestroyed)
+            continue;
+        if (obj === state.overlay && state.overlayDestroyed)
+            continue;
+        obj.disconnect(id);
     }
-    signalIds.length = 0;
+    state.signalIds.length = 0;
 }
 
 /**
@@ -175,7 +177,7 @@ export function updateVisualBlend(state, clampedProgress) {
  * @param {object} [options]
  */
 export function finishResizeState(metaWindow, showRealWindow = true, { fromDisable = false, skipCloneRestore = false } = {}) {
-    const state = activeResizes.get(metaWindow);
+    const state = activeResizes?.get(metaWindow);
     if (!state)
         return;
 
@@ -183,21 +185,19 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
     WindowState.setResizing(metaWindow, false);
 
     if (state.waitTimerId) {
-        GLib.Source.remove(state.waitTimerId);
+        const waitTimerId = state.waitTimerId;
         state.waitTimerId = 0;
+        GLib.Source.remove(waitTimerId);
     }
-    disconnectSignalList(state.signalIds);
+    disconnectStateSignals(state);
 
     if (!state.overlayDestroyed) {
         NiriDriver.cancelActor(state.overlay);
         state.overlayDestroyed = true;
-        try {
-            if (state.overlay.get_parent())
-                state.overlay.get_parent().remove_child(state.overlay);
-            state.overlay.destroy();
-        } catch (e) {
-            // Overlay may already be disposed
-        }
+        const parent = state.overlay.get_parent();
+        if (parent)
+            parent.remove_child(state.overlay);
+        state.overlay.destroy();
     }
 
     const clone = metaWindow.clone;
@@ -230,7 +230,7 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
 }
 
 function runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators) {
-    if (activeResizes.has(metaWindow))
+    if (activeResizes?.has(metaWindow))
         finishResizeState(metaWindow, true);
     if (customAllocators && space && space.indexOf(metaWindow) !== -1)
         space.layout(false, { customAllocators });
@@ -256,7 +256,7 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     const destX = targetX !== null ? Math.round(targetX) : oldFrame.x;
     const destY = targetY !== null ? Math.round(targetY) : oldFrame.y;
 
-    if (!enabled || Main.overview.visible || !animationsAllowed() || !space ||
+    if (!activeResizes || Main.overview.visible || !animationsAllowed() || !space ||
         space.indexOf(metaWindow) === -1 || !metaWindow.allows_resize() ||
         WindowState.isStabilizing(metaWindow) ||
         Boolean(metaWindow.clone && (
@@ -368,6 +368,8 @@ function createResizeOverlayState(metaWindow, actor, clone, space, oldFrame, sta
     const state = {
         metaWindow,
         actor,
+        actorDestroyed: false,
+        clone,
         space,
         overlay,
         overlayDestroyed: false,
@@ -404,7 +406,10 @@ function createResizeOverlayState(metaWindow, actor, clone, space, oldFrame, sta
         [actor, actor.connect('damaged', () => state.onBufferEvent?.())],
         [metaWindow, metaWindow.connect('unmanaging', () => finishResizeState(metaWindow, false))],
         [metaWindow, metaWindow.connect('unmanaged', () => finishResizeState(metaWindow, false))],
-        [actor, actor.connect('destroy', () => finishResizeState(metaWindow, false))],
+        [actor, actor.connect('destroy', () => {
+            state.actorDestroyed = true;
+            finishResizeState(metaWindow, false);
+        })],
         [clone, clone.connect('destroy', () => {
             state.cloneDestroyed = true;
             finishResizeState(metaWindow, false, { skipCloneRestore: true });
@@ -424,7 +429,7 @@ function armResizeBufferWait(state, destX, destY, clampedW, clampedH) {
     metaWindow._targetHeight = clampedH;
 
     const revealOrSyncNextBuffer = () => {
-        if (activeResizes.get(metaWindow) !== state || state.overlayDestroyed ||
+        if (activeResizes?.get(metaWindow) !== state || state.overlayDestroyed ||
             !state.actor || state.actor.is_destroyed())
             return;
 
@@ -435,7 +440,7 @@ function armResizeBufferWait(state, destX, destY, clampedW, clampedH) {
     };
 
     state.onBufferEvent = () => {
-        if (activeResizes.get(metaWindow) !== state)
+        if (activeResizes?.get(metaWindow) !== state)
             return;
 
         const curFrame = metaWindow.get_frame_rect();
@@ -479,7 +484,7 @@ function startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0)
     const generation = ++state.generation;
 
     const checkAllDone = () => {
-        if (activeResizes.get(metaWindow) !== state || state.generation !== generation)
+        if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
             return;
         if (doneW && doneH)
             finishResizeState(metaWindow, true);
@@ -492,7 +497,7 @@ function startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0)
             snapToPixel: true,
             scaleFactor,
             onUpdate: (w, _p, cp) => {
-                if (activeResizes.get(metaWindow) !== state || state.generation !== generation)
+                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
                     return;
                 state.curW = w;
                 updateVisualBlend(state, cp);
@@ -511,7 +516,7 @@ function startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0)
             snapToPixel: true,
             scaleFactor,
             onUpdate: (h, _p, cp) => {
-                if (activeResizes.get(metaWindow) !== state || state.generation !== generation)
+                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
                     return;
                 state.curH = h;
                 updateVisualBlend(state, cp);
@@ -607,7 +612,7 @@ export function animateManualResize(metaWindow, space, targetW, targetH, options
  * @returns {boolean}
  */
 export function isWindowResizing(metaWindow) {
-    return activeResizes.has(metaWindow);
+    return activeResizes?.has(metaWindow) ?? false;
 }
 
 /**
@@ -616,7 +621,7 @@ export function isWindowResizing(metaWindow) {
  * @returns {{ width: number, height: number } | null}
  */
 export function getResizeTarget(metaWindow) {
-    const state = activeResizes.get(metaWindow);
+    const state = activeResizes?.get(metaWindow);
     return state ? { width: state.targetW, height: state.targetH } : null;
 }
 
@@ -626,18 +631,19 @@ export function getResizeTarget(metaWindow) {
  */
 export function enable(hostBridge = null) {
     bridge = hostBridge;
-    enabled = true;
+    activeResizes = new Map();
 }
 
 /**
  * Synchronously tear down all active resize overlays and clear bridge references.
  */
 export function disable() {
-    enabled = false;
-
-    for (const metaWindow of [...activeResizes.keys()])
-        finishResizeState(metaWindow, true, { fromDisable: true });
-    activeResizes.clear();
+    if (activeResizes) {
+        for (const metaWindow of [...activeResizes.keys()])
+            finishResizeState(metaWindow, true, { fromDisable: true });
+        activeResizes.clear();
+        activeResizes = null;
+    }
 
     bridge = null;
 }

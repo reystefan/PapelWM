@@ -164,12 +164,9 @@ export class OverviewMinimap {
 
     _cancelMinimapLater() {
         if (this._minimapLaterId !== 0) {
-            try {
-                global.compositor.get_laters().remove(this._minimapLaterId);
-            } catch (e) {
-                // Later may already be removed
-            }
+            const id = this._minimapLaterId;
             this._minimapLaterId = 0;
+            global.compositor.get_laters().remove(id);
         }
     }
 
@@ -344,47 +341,32 @@ export class OverviewMinimap {
         this._minimapDragging = false;
         this._minimapTopologyKey = '';
         if (this._minimapTrack) {
-            if (this._minimapPanGesture) {
-                try {
-                    if (this._minimapPanGesture.get_actor() === this._minimapTrack)
-                        this._minimapTrack.remove_action(this._minimapPanGesture);
-                } catch (e) {
-                    // Track or gesture may already be disposed
-                }
-                this._minimapPanGesture = null;
-            }
-            if (this._minimapTrackDestroyId !== 0) {
-                try {
-                    this._minimapTrack.disconnect(this._minimapTrackDestroyId);
-                } catch (e) {
-                    // Track may already be disposed
-                }
-                this._minimapTrackDestroyId = 0;
-            }
-            try {
-                this._minimapTrack.destroy();
-            } catch (e) {
-                // Track may already be disposed
-            }
+            const track = this._minimapTrack;
             this._minimapTrack = null;
             this._minimapColumnsBox = null;
             this._minimapViewport = null;
+            if (this._minimapPanGesture) {
+                const gesture = this._minimapPanGesture;
+                this._minimapPanGesture = null;
+                if (gesture.get_actor() === track)
+                    track.remove_action(gesture);
+            }
+            if (this._minimapTrackDestroyId !== 0) {
+                const id = this._minimapTrackDestroyId;
+                this._minimapTrackDestroyId = 0;
+                track.disconnect(id);
+            }
+            track.destroy();
         }
         if (this._minimapLayer) {
-            if (this._minimapLayerDestroyId !== 0) {
-                try {
-                    this._minimapLayer.disconnect(this._minimapLayerDestroyId);
-                } catch (e) {
-                    // Layer may already be disposed
-                }
-                this._minimapLayerDestroyId = 0;
-            }
-            try {
-                this._minimapLayer.destroy();
-            } catch (e) {
-                // Layer may already be disposed
-            }
+            const layer = this._minimapLayer;
             this._minimapLayer = null;
+            if (this._minimapLayerDestroyId !== 0) {
+                const id = this._minimapLayerDestroyId;
+                this._minimapLayerDestroyId = 0;
+                layer.disconnect(id);
+            }
+            layer.destroy();
         }
     }
 }

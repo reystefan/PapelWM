@@ -11,6 +11,16 @@ export function getPointerWatcher() {
     return pointerWatcher;
 }
 
+/**
+ * Explicitly tear down the module-level PointerWatcher singleton.
+ */
+export function disable() {
+    if (!pointerWatcher)
+        return;
+    pointerWatcher.destroy();
+    pointerWatcher = null;
+}
+
 class PointerWatch {
     constructor(watcher, interval, callback) {
         this.watcher = watcher;
@@ -49,6 +59,15 @@ class PointerWatcher {
 
         this._watches.splice(index, 1);
         this._updateSource();
+        if (this._watches.length === 0 && pointerWatcher === this)
+            pointerWatcher = null;
+    }
+
+    destroy() {
+        this._watches.length = 0;
+        this._removeSource();
+        this._pointerX = null;
+        this._pointerY = null;
     }
 
     _updateSource() {
@@ -56,22 +75,19 @@ class PointerWatcher {
         if (this._watches.length === 0)
             return;
 
-        try {
-            this._cursorTracker = global.backend.get_cursor_tracker();
-            this._positionInvalidatedId = this._cursorTracker.connect(
-                'position-invalidated', () => this._updatePointer());
-        } catch {
-            this._cursorTracker = null;
-            this._positionInvalidatedId = 0;
-        }
+        this._cursorTracker = global.backend.get_cursor_tracker();
+        this._positionInvalidatedId = this._cursorTracker.connect(
+            'position-invalidated', () => this._updatePointer());
     }
 
     _removeSource() {
-        if (this._positionInvalidatedId) {
-            this._cursorTracker.disconnect(this._positionInvalidatedId);
+        if (this._positionInvalidatedId && this._cursorTracker) {
+            const id = this._positionInvalidatedId;
             this._positionInvalidatedId = 0;
+            this._cursorTracker.disconnect(id);
         }
 
+        this._positionInvalidatedId = 0;
         this._cursorTracker = null;
     }
 

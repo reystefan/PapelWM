@@ -72,6 +72,10 @@ export class WorkspaceStripState {
         this._panStartScrollX = 0;
 
         // Clutter 51 input controllers and signal handles
+        this._workspaceDestroyed = false;
+        this._container = null;
+        this._containerDestroyId = 0;
+        this._stateAdj = null;
         this._scrollController = null;
         this._scrollEventId = 0;
         this._panGesture = null;
@@ -82,6 +86,10 @@ export class WorkspaceStripState {
 
         this._attachControllers();
         this._attachClipSignals();
+    }
+
+    getLiveContainer() {
+        return this._container;
     }
 
     get dropTarget() {
@@ -137,6 +145,8 @@ export class WorkspaceStripState {
         wsActor.add_action(this._panGesture);
 
         this._destroyId = wsActor.connect('destroy', () => {
+            this._workspaceDestroyed = true;
+            this._destroyId = 0;
             this.destroy();
             this._host.onWorkspaceDestroyed(wsActor);
         });
@@ -149,7 +159,16 @@ export class WorkspaceStripState {
         if (!container || !lm)
             return;
 
+        this._container = container;
+        this._containerDestroyId = container.connect('destroy', () => {
+            this._container = null;
+            this._containerDestroyId = 0;
+            this._allocationId = 0;
+            this._hasClipId = 0;
+        });
+
         if (stateAdj) {
+            this._stateAdj = stateAdj;
             this._stateValueId = stateAdj.connect('notify::value', () => {
                 if (!this.workspace)
                     return;
@@ -650,71 +669,53 @@ export class WorkspaceStripState {
     }
 
     _detachSignalsAndActions() {
-        const container = this.workspace?._container;
+        const container = this._container;
         const lm = container?.layout_manager;
-        const stateAdj = lm?._stateAdjustment;
 
-        if (stateAdj && this._stateValueId !== 0) {
-            try {
-                stateAdj.disconnect(this._stateValueId);
-            } catch (e) {
-                // Adjustment may already be disposed
-            }
+        if (this._stateAdj && this._stateValueId !== 0) {
+            const id = this._stateValueId;
             this._stateValueId = 0;
+            this._stateAdj.disconnect(id);
         }
+        this._stateAdj = null;
 
         if (container) {
+            this._container = null;
+            if (this._containerDestroyId !== 0) {
+                const id = this._containerDestroyId;
+                this._containerDestroyId = 0;
+                container.disconnect(id);
+            }
             if (this._allocationId !== 0) {
-                try {
-                    container.disconnect(this._allocationId);
-                } catch (e) {
-                    // Container may already be disposed
-                }
+                const id = this._allocationId;
                 this._allocationId = 0;
+                container.disconnect(id);
             }
             if (this._hasClipId !== 0) {
-                try {
-                    container.disconnect(this._hasClipId);
-                } catch (e) {
-                    // Container may already be disposed
-                }
+                const id = this._hasClipId;
                 this._hasClipId = 0;
+                container.disconnect(id);
             }
         }
 
-        if (this.workspace) {
+        if (this.workspace && !this._workspaceDestroyed) {
             if (this._scrollEventId !== 0) {
-                try {
-                    this.workspace.disconnect(this._scrollEventId);
-                } catch (e) {
-                    // Workspace may already be disposed
-                }
+                const id = this._scrollEventId;
                 this._scrollEventId = 0;
+                this.workspace.disconnect(id);
             }
-            if (this._scrollController) {
-                try {
-                    if (this._scrollController.get_actor() === this.workspace)
-                        this.workspace.remove_action(this._scrollController);
-                } catch (e) {
-                    // Workspace or action may already be disposed
-                }
-            }
-            if (this._panGesture) {
-                try {
-                    if (this._panGesture.get_actor() === this.workspace)
-                        this.workspace.remove_action(this._panGesture);
-                } catch (e) {
-                    // Workspace or action may already be disposed
-                }
-            }
+            if (this._scrollController && this._scrollController.get_actor() === this.workspace)
+                this.workspace.remove_action(this._scrollController);
+            if (this._panGesture && this._panGesture.get_actor() === this.workspace)
+                this.workspace.remove_action(this._panGesture);
             if (this._destroyId !== 0) {
-                try {
-                    this.workspace.disconnect(this._destroyId);
-                } catch (e) {
-                    // Workspace may already be disposed
-                }
+                const id = this._destroyId;
                 this._destroyId = 0;
+                this.workspace.disconnect(id);
             }
+        } else {
+            this._scrollEventId = 0;
+            this._destroyId = 0;
         }
 
         return lm;
@@ -729,15 +730,11 @@ export class WorkspaceStripState {
 
         const lm = this._detachSignalsAndActions();
 
-        if (retriggerNativeLayout && this._host.isPaperStripLayout(lm)) {
-            try {
-                lm._layout = null;
-                lm._needsLayout = true;
-                lm._lastBox = null;
-                lm.layout_changed();
-            } catch (e) {
-                // LayoutManager may already be disposed
-            }
+        if (retriggerNativeLayout && !this._workspaceDestroyed && lm && this._host.isPaperStripLayout(lm)) {
+            lm._layout = null;
+            lm._needsLayout = true;
+            lm._lastBox = null;
+            lm.layout_changed();
         }
 
         this._scrollController = null;

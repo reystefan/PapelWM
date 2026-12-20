@@ -32,33 +32,29 @@ export function getSlowDownFactor() {
 
 export class NiriMotionDriver {
     constructor() {
-        this._tracks = new Map();
-        this._destroyIds = new Map();
+        this._tracks = null;
+        this._destroyIds = null;
         this._timeline = null;
         this._frameSignalId = 0;
-        this._enabled = false;
     }
 
     enable() {
-        this._enabled = true;
+        if (this._tracks)
+            return;
+        this._tracks = new Map();
+        this._destroyIds = new Map();
     }
 
     disable() {
-        this._enabled = false;
         this._stopTimeline();
 
-        const entries = [...this._tracks.entries()];
-        const destroyIds = [...this._destroyIds.entries()];
-        this._tracks.clear();
-        this._destroyIds.clear();
+        const entries = this._tracks ? [...this._tracks.entries()] : [];
+        const destroyIds = this._destroyIds ? [...this._destroyIds.entries()] : [];
+        this._tracks = null;
+        this._destroyIds = null;
 
-        for (const [actor, id] of destroyIds) {
-            try {
-                actor.disconnect(id);
-            } catch (e) {
-                // Actor may already be disposed on C side
-            }
-        }
+        for (const [actor, id] of destroyIds)
+            actor.disconnect(id);
 
         for (const [, propMap] of entries) {
             for (const track of propMap.values()) {
@@ -88,30 +84,24 @@ export class NiriMotionDriver {
     }
 
     _stopTimeline() {
-        if (!this._timeline)
+        const timeline = this._timeline;
+        if (!timeline)
             return;
-        if (this._frameSignalId) {
-            try {
-                this._timeline.disconnect(this._frameSignalId);
-            } catch (e) {
-                // Timeline may already be disposed
-            }
-            this._frameSignalId = 0;
-        }
-        try {
-            this._timeline.stop();
-        } catch (e) {
-            // Timeline may already be disposed
-        }
         this._timeline = null;
+        if (this._frameSignalId) {
+            const frameSignalId = this._frameSignalId;
+            this._frameSignalId = 0;
+            timeline.disconnect(frameSignalId);
+        }
+        timeline.stop();
     }
 
     _watchActor(actor) {
-        if (this._destroyIds.has(actor))
+        if (!this._destroyIds || this._destroyIds.has(actor))
             return;
         const id = actor.connect('destroy', () => {
-            this._destroyIds.delete(actor);
-            const propMap = this._tracks.get(actor);
+            this._destroyIds?.delete(actor);
+            const propMap = this._tracks?.get(actor);
             if (propMap) {
                 this._tracks.delete(actor);
                 for (const track of propMap.values()) {
@@ -122,32 +112,28 @@ export class NiriMotionDriver {
                     }
                 }
             }
-            if (this._tracks.size === 0)
+            if (!this._tracks || this._tracks.size === 0)
                 this._stopTimeline();
         });
         this._destroyIds.set(actor, id);
     }
 
     _detachActor(actor) {
-        this._tracks.delete(actor);
-        const destroyId = this._destroyIds.get(actor);
+        this._tracks?.delete(actor);
+        const destroyId = this._destroyIds?.get(actor);
         if (destroyId) {
             this._destroyIds.delete(actor);
-            try {
-                actor.disconnect(destroyId);
-            } catch (e) {
-                // Actor may already be disposed on C side
-            }
+            actor.disconnect(destroyId);
         }
     }
 
     getVelocity(actor, prop) {
-        const track = this._tracks.get(actor)?.get(prop);
+        const track = this._tracks?.get(actor)?.get(prop);
         return track ? track.lastVelocity : 0.0;
     }
 
     isAnimating(actor, prop = null) {
-        const propMap = this._tracks.get(actor);
+        const propMap = this._tracks?.get(actor);
         if (!propMap)
             return false;
         if (prop === null)
@@ -156,7 +142,7 @@ export class NiriMotionDriver {
     }
 
     getTarget(actor, prop) {
-        const track = this._tracks.get(actor)?.get(prop);
+        const track = this._tracks?.get(actor)?.get(prop);
         if (!track)
             return undefined;
         return track.kind === 'spring' ? track.target : track.to;
@@ -180,7 +166,7 @@ export class NiriMotionDriver {
         const minVelTol = isUnitProp ? 1e-3 : 0.5;
         const finalValue = snapToPixel ? snapValue(target, scaleFactor) : target;
 
-        if (!this._enabled || !animationsAllowed()) {
+        if (!this._tracks || !animationsAllowed()) {
             this.cancelProperty(actor, prop);
             if (!prop.startsWith('_niri_')) {
                 actor.remove_transition(clutterPropName(prop));
@@ -268,7 +254,7 @@ export class NiriMotionDriver {
         if (!actor)
             return;
 
-        if (!this._enabled || !animationsAllowed()) {
+        if (!this._tracks || !animationsAllowed()) {
             this.cancelProperty(actor, key);
             onUpdate?.(to, 1.0, 1.0);
             onComplete?.();
@@ -315,7 +301,7 @@ export class NiriMotionDriver {
     }
 
     cancelProperty(actor, prop) {
-        const propMap = this._tracks.get(actor);
+        const propMap = this._tracks?.get(actor);
         if (!propMap)
             return;
         const track = propMap.get(prop);
@@ -325,30 +311,32 @@ export class NiriMotionDriver {
         if (propMap.size === 0)
             this._detachActor(actor);
         track.onStop?.(false);
-        if (this._tracks.size === 0)
+        if (!this._tracks || this._tracks.size === 0)
             this._stopTimeline();
     }
 
     cancelActor(actor) {
-        const propMap = this._tracks.get(actor);
+        const propMap = this._tracks?.get(actor);
         if (!propMap)
             return;
         const tracks = [...propMap.values()];
         this._detachActor(actor);
         for (const track of tracks)
             track.onStop?.(false);
-        if (this._tracks.size === 0)
+        if (!this._tracks || this._tracks.size === 0)
             this._stopTimeline();
     }
 
     _tick() {
+        if (!this._tracks)
+            return;
         const nowUs = GLib.get_monotonic_time();
         const slowDown = getSlowDownFactor();
         const completedCallbacks = [];
 
         for (const [actor, propMap] of [...this._tracks.entries()]) {
             for (const [prop, track] of [...propMap.entries()]) {
-                if (propMap.get(prop) !== track)
+                if (!this._tracks || propMap.get(prop) !== track)
                     continue;
 
                 // Timeline already wraps at 1000 ms and scales delta internally; integrate
@@ -405,12 +393,12 @@ export class NiriMotionDriver {
                 }
             }
 
-            if (propMap.size === 0 && this._tracks.get(actor) === propMap)
+            if (propMap.size === 0 && this._tracks?.get(actor) === propMap)
                 this._detachActor(actor);
         }
 
         for (const cb of completedCallbacks) {
-            if (!this._enabled)
+            if (!this._tracks)
                 break;
             try {
                 cb();
@@ -419,7 +407,7 @@ export class NiriMotionDriver {
             }
         }
 
-        if (this._tracks.size === 0)
+        if (!this._tracks || this._tracks.size === 0)
             this._stopTimeline();
     }
 }

@@ -37,7 +37,7 @@ export function captureWindowSnapshot(actor) {
     if (!content)
         return null;
 
-    const metaWindow = actor.get_meta_window?.();
+    const metaWindow = actor.get_meta_window();
     if (!metaWindow)
         return null;
 
@@ -204,27 +204,27 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
     if (!skipCloneRestore && !state.cloneDestroyed && !WindowState.isUnmanaging(metaWindow) &&
         clone && clone.cloneActor) {
         clone.cloneActor.opacity = 255;
-        bridge?.syncCloneCsdOffset?.(metaWindow);
-        bridge?.allocateClone?.(metaWindow);
+        bridge?.syncCloneCsdOffset(metaWindow);
+        bridge?.allocateClone(metaWindow);
     }
 
     if (showRealWindow && !WindowState.isUnmanaging(metaWindow) && state.actor && !state.actor.is_destroyed()) {
         if (fromDisable) {
-            bridge?.showWindow?.(metaWindow);
+            bridge?.showWindow(metaWindow);
             return;
         }
 
         const actual = metaWindow.get_frame_rect();
         metaWindow._targetWidth = actual.width;
         metaWindow._targetHeight = actual.height;
-        bridge?.saveFullscreenFrame?.(metaWindow, true);
+        bridge?.saveFullscreenFrame(metaWindow, true);
 
         if (state.space && state.space.indexOf(metaWindow) !== -1) {
             if (Math.abs(actual.width - state.targetW) > 1 || Math.abs(actual.height - state.targetH) > 1)
                 state.space.layout(true, { preset: NIRI_PRESETS.windowResize });
             state.space.moveDone();
         } else {
-            bridge?.showWindow?.(metaWindow);
+            bridge?.showWindow(metaWindow);
         }
     }
 }
@@ -360,7 +360,7 @@ function createResizeOverlayState(metaWindow, actor, clone, space, oldFrame, sta
     overlay.add_child(prevSnapshot);
     overlay.add_child(nextClone);
 
-    bridge?.animateWindow?.(metaWindow);
+    bridge?.animateWindow(metaWindow);
     clone.cloneActor.opacity = 0;
     clone.add_child(overlay);
 
@@ -544,8 +544,8 @@ function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
     const workArea = space.workArea();
     const viewX = space.length === 1
         ? workArea.x + Math.round((workArea.width - clampedW) / 2)
-        : (bridge?.ensuredX ? bridge.ensuredX(metaWindow, space) : 0);
-    bridge?.move_to?.(space, metaWindow, {
+        : (bridge ? bridge.ensuredX(metaWindow, space) : 0);
+    bridge?.move_to(space, metaWindow, {
         x: viewX,
         animate: true,
         preset: NIRI_PRESETS.windowResize,

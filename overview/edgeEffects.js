@@ -47,7 +47,7 @@ export class StripEdgeEffects {
             return;
 
         const lm = container.layout_manager;
-        const [topOversize, bottomOversize] = lm?._sortedWindows?.[0]?.chromeHeights?.() ?? [0, 0];
+        const [topOversize, bottomOversize] = lm?._sortedWindows?.[0]?.chromeHeights() ?? [0, 0];
 
         this._clipDesired = true;
         this._updatingClip = true;
@@ -108,7 +108,7 @@ export class StripEdgeEffects {
         }
         if (rec.target && rec.effect) {
             try {
-                if (rec.effect.get_actor?.() === rec.target)
+                if (rec.effect.get_actor() === rec.target)
                     rec.target.remove_effect(rec.effect);
             } catch (e) {
                 // Target or effect may already be disposed

@@ -968,7 +968,7 @@ export class Space extends Array {
 
         ensureViewport(metaWindow, this, { force: true, animate: false });
         this.syncWindowFrames();
-        this.updateWindowPositionBar?.();
+        this.updateWindowPositionBar();
 
         return true;
     }
@@ -1236,7 +1236,7 @@ export class Space extends Array {
 
         this.emit('window-removed', metaWindow, index, row);
         if (Main.overview.visible)
-            OverviewDnd.notifySpaceTopologyChanged?.(this, this.selectedWindow);
+            OverviewDnd.notifySpaceTopologyChanged(this, this.selectedWindow);
         return true;
     }
 
@@ -2579,7 +2579,7 @@ export const Spaces = class Spaces extends Map {
             (display, metaWindow, _user_data) => this.window_created(metaWindow));
 
         this.signals.connect(global.window_manager, 'map', (_wm, actor) => {
-            const metaWindow = actor?.get_meta_window?.();
+            const metaWindow = actor?.get_meta_window();
             if (metaWindow && Main.overview.visible && !Main.overview.closing)
                 this.scheduleOverviewWindowInsertion(metaWindow);
         });
@@ -3779,8 +3779,8 @@ export const Spaces = class Spaces extends Map {
         WindowState.setOverviewPending(metaWindow, true);
         const actor = metaWindow.get_compositor_private();
         const frame = metaWindow.get_frame_rect();
-        if (actor && !actor.is_destroyed?.() &&
-            (actor.get_texture?.() || (frame.width > 0 && frame.height > 0))) {
+        if (actor && !actor.is_destroyed() &&
+            (actor.get_texture() || (frame.width > 0 && frame.height > 0))) {
             this.scheduleOverviewWindowInsertion(metaWindow);
         }
     }
@@ -3811,7 +3811,7 @@ export const Spaces = class Spaces extends Map {
             return;
 
         const actor = metaWindow.get_compositor_private();
-        if (!actor || actor.is_destroyed?.()) {
+        if (!actor || actor.is_destroyed()) {
             this.cancelPendingCreation(metaWindow);
             return;
         }
@@ -3963,7 +3963,7 @@ export function isFloating(metaWindow) {
         return false;
     }
     let space = spaces.spaceOfWindow(metaWindow);
-    return space.isFloating?.(metaWindow) ?? false;
+    return space?.isFloating(metaWindow) ?? false;
 }
 
 export function isScratch(metaWindow) {
@@ -4592,7 +4592,7 @@ export function add_handler(ws, metaWindow) {
             const pendingTarget = OverviewDnd.consumePendingInterDrop(metaWindow, targetSpace);
             if (pendingTarget && targetSpace.indexOf(metaWindow) >= 0) {
                 targetSpace.moveWindowInOverview(metaWindow, pendingTarget);
-                OverviewDnd.notifySpaceTopologyChanged?.(targetSpace, metaWindow);
+                OverviewDnd.notifySpaceTopologyChanged(targetSpace, metaWindow);
             }
         }
     }

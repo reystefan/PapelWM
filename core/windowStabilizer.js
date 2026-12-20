@@ -236,7 +236,7 @@ function adoptPendingOverviewWindows() {
     if (!enabled || isOverviewOpen())
         return;
 
-    const pending = Tiling.spaces?.consumeUninsertedOverviewWindows?.();
+    const pending = Tiling.spaces?.consumeUninsertedOverviewWindows();
     if (!pending || pending.length === 0)
         return;
 
@@ -260,7 +260,7 @@ function adoptPendingOverviewWindows() {
         // If the client already committed a buffer before Overview started closing,
         // first-frame will not fire again; drive convergence immediately on IDLE.
         const frame = metaWindow.get_frame_rect();
-        if (actor.get_texture?.() && frame.width > 0 && frame.height > 0) {
+        if (actor.get_texture() && frame.width > 0 && frame.height > 0) {
             rec.laterId = global.compositor.get_laters().add(Meta.LaterType.IDLE, () => {
                 rec.laterId = 0;
                 if (pendingWindows.get(metaWindow) === rec && !rec.firstFrameSeen)
@@ -679,7 +679,7 @@ export function syncCloneCsdOffset(metaWindow) {
 }
 
 function finalizeWindowForOverview(metaWindow) {
-    const actor = metaWindow?.get_compositor_private?.();
+    const actor = metaWindow?.get_compositor_private();
     if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
         return;
 
@@ -698,7 +698,7 @@ function finalizeWindowForOverview(metaWindow) {
         WindowState.setOverviewFocusOverride(space, metaWindow);
         space.layout(false);
         Tiling.ensureViewport(space.selectedWindow, space, { force: true, animate: false });
-        Tiling.spaces?.cancelPendingCreation?.(metaWindow);
+        Tiling.spaces?.cancelPendingCreation(metaWindow);
         OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
     }
 }
@@ -726,7 +726,7 @@ export function enable() {
                 continue;
 
             if (!wasFirstFrameSeen)
-                Tiling.spaces?.handleOverviewPendingWindow?.(metaWindow);
+                Tiling.spaces?.handleOverviewPendingWindow(metaWindow);
             else
                 finalizeWindowForOverview(metaWindow);
         }

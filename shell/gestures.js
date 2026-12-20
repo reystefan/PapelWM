@@ -416,7 +416,7 @@ export function update(space, dx, t) {
 export function done(space, event = null) {
     const isCancel =
         space.hState === Clutter.TouchpadGesturePhase.CANCEL ||
-        event?.type?.() === Clutter.EventType.TOUCH_CANCEL;
+        event?.type() === Clutter.EventType.TOUCH_CANCEL;
     const staleUs = lastSwipeUs === 0 ? Infinity : (GLib.get_monotonic_time() - lastSwipeUs);
     const initialVelocity = (isCancel || staleUs > 80000 || !Number.isFinite(smoothedVx))
         ? 0

@@ -97,48 +97,44 @@ export class WorkspaceStripState {
         if (!wsActor)
             return;
 
-        if (Clutter.ScrollController && Clutter.ScrollControllerFlags) {
-            this._scrollController = new Clutter.ScrollController({
-                flags: Clutter.ScrollControllerFlags.SCROLL_HORIZONTAL,
-            });
-            this._scrollController.connect(
-                'scroll',
-                (_controller, _sprite, _source, dx, dy) => this._onHorizontalScroll(dx, dy)
-            );
-            wsActor.add_action(this._scrollController);
-        }
+        this._scrollController = new Clutter.ScrollController({
+            flags: Clutter.ScrollControllerFlags.SCROLL_HORIZONTAL,
+        });
+        this._scrollController.connect(
+            'scroll',
+            (_controller, _sprite, _source, dx, dy) => this._onHorizontalScroll(dx, dy)
+        );
+        wsActor.add_action(this._scrollController);
 
         this._scrollEventId = wsActor.connect('scroll-event', (_actor, event) => this._onScrollEvent(event));
 
-        if (Clutter.PanGesture) {
-            this._panGesture = new Clutter.PanGesture({
-                pan_axis: Clutter.PanAxis.X,
-                begin_threshold: 4,
-                required_button: Clutter.BUTTON_SECONDARY ?? 3,
-            });
+        this._panGesture = new Clutter.PanGesture({
+            pan_axis: Clutter.PanAxis.X,
+            begin_threshold: 4,
+            required_button: Clutter.BUTTON_SECONDARY,
+        });
 
-            this._panGesture.connect('may-recognize', () => {
-                return Boolean(
-                    Main.overview.visible &&
-                    !this._host.isDragActive() &&
-                    this.canScroll() &&
-                    this._host.isPaperStripLayout(this.workspace?._container?.layout_manager)
-                );
-            });
-            this._panGesture.connect('recognize', () => {
-                this.markUserScrolled();
-                this.stopScroll();
-                this._panStartScrollX = this.scrollX;
-            });
-            this._panGesture.connect('pan-update', gesture => {
-                const delta = gesture.get_accumulated_delta();
-                if (!delta)
-                    return;
-                const stripDelta = -delta.get_x() / Math.max(0.1, this.scale);
-                this.setScrollImmediate(this._panStartScrollX + stripDelta);
-            });
-            wsActor.add_action(this._panGesture);
-        }
+        this._panGesture.connect('may-recognize', () => {
+            return Boolean(
+                Main.overview.visible &&
+                !this._host.isDragActive() &&
+                this.canScroll() &&
+                this._host.isPaperStripLayout(this.workspace?._container?.layout_manager)
+            );
+        });
+        this._panGesture.connect('recognize', () => {
+            this.markUserScrolled();
+            this.stopScroll();
+            this._panStartScrollX = this.scrollX;
+        });
+        this._panGesture.connect('pan-update', gesture => {
+            const delta = gesture.get_accumulated_delta();
+            if (!delta)
+                return;
+            const stripDelta = -delta.get_x() / Math.max(0.1, this.scale);
+            this.setScrollImmediate(this._panStartScrollX + stripDelta);
+        });
+        wsActor.add_action(this._panGesture);
 
         this._destroyId = wsActor.connect('destroy', () => {
             this.destroy();
@@ -253,7 +249,7 @@ export class WorkspaceStripState {
         } else if (direction === Clutter.ScrollDirection.SMOOTH) {
             const [, dy] = event.get_scroll_delta();
             if (Math.abs(dy) > 0.001) {
-                if (event.get_scroll_source?.() !== Clutter.ScrollSource.WHEEL)
+                if (event.get_scroll_source() !== Clutter.ScrollSource.WHEEL)
                     zoomDelta = -dy * ZOOM_SCROLL_STEP;
                 else
                     return Clutter.EVENT_STOP;
@@ -331,7 +327,7 @@ export class WorkspaceStripState {
                 const [, dy] = event.get_scroll_delta();
                 if (Math.abs(dy) > 0.001) {
                     this.markUserScrolled();
-                    if (event.get_scroll_source?.() !== Clutter.ScrollSource.WHEEL)
+                    if (event.get_scroll_source() !== Clutter.ScrollSource.WHEEL)
                         this._scrollByStripDelta(dy * WHEEL_SCROLL_STEP_PX);
                     return Clutter.EVENT_STOP;
                 }
@@ -630,7 +626,7 @@ export class WorkspaceStripState {
 
     findCenterColumnWindow(space) {
         if (!this.virtualColumns.length)
-            return space?.findBestVisibleWindow?.() ?? null;
+            return space?.findBestVisibleWindow() ?? null;
 
         const visW = this.getVisibleStripWidth();
         const viewCenterX = this.scrollX + (this.workAreaOffsetX ?? 0) + visW / 2;
@@ -646,7 +642,7 @@ export class WorkspaceStripState {
             }
         }
         if (!bestCol || bestCol.windows.length === 0)
-            return space?.findBestVisibleWindow?.() ?? null;
+            return space?.findBestVisibleWindow() ?? null;
 
         if (space?.selectedWindow && bestCol.windows.some(w => w.metaWindow === space.selectedWindow))
             return space.selectedWindow;
@@ -697,7 +693,7 @@ export class WorkspaceStripState {
             }
             if (this._scrollController) {
                 try {
-                    if (this._scrollController.get_actor?.() === this.workspace)
+                    if (this._scrollController.get_actor() === this.workspace)
                         this.workspace.remove_action(this._scrollController);
                 } catch (e) {
                     // Workspace or action may already be disposed
@@ -705,7 +701,7 @@ export class WorkspaceStripState {
             }
             if (this._panGesture) {
                 try {
-                    if (this._panGesture.get_actor?.() === this.workspace)
+                    if (this._panGesture.get_actor() === this.workspace)
                         this.workspace.remove_action(this._panGesture);
                 } catch (e) {
                     // Workspace or action may already be disposed

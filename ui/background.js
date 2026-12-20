@@ -20,6 +20,7 @@ import Cogl from 'gi://Cogl';
 import GDesktopEnums from 'gi://GDesktopEnums';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Glycin from 'gi://Gly';
 import GObject from 'gi://GObject';
 import GnomeBG from 'gi://GnomeBG';
 import GnomeDesktop from 'gi://GnomeDesktop';
@@ -32,11 +33,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
 import * as Utils from '../core/utils.js';
-
-const LegacyBackgroundImageCache = Meta.BackgroundImageCache;
-const Glycin = LegacyBackgroundImageCache
-    ? null
-    : (await import('gi://Gly')).default;
 
 const PRIMARY_COLOR_KEY = 'primary-color';
 const SECONDARY_COLOR_KEY = 'secondary-color';
@@ -227,7 +223,7 @@ class BackgroundTextureCache {
                 colorState = Clutter.ColorStateParams.new_from_cicp(
                     global.stage.context, clutterCicp);
             } catch (e) {
-                logError(e, 'Failed to create color state from CICP');
+                console.error('Failed to create color state from CICP:', e);
             }
         }
 
@@ -450,10 +446,7 @@ export const Background = GObject.registerClass({
         let signalId = this._cache.connect('file-changed',
             (cache, changedFile) => {
                 if (changedFile.equal(file)) {
-                    let imageCache = LegacyBackgroundImageCache
-                        ? LegacyBackgroundImageCache.get_default()
-                        : getBackgroundTextureCache();
-                    imageCache.purge(changedFile);
+                    getBackgroundTextureCache().purge(changedFile);
                     this._emitChangedSignal();
                 }
             });
@@ -467,53 +460,7 @@ export const Background = GObject.registerClass({
         }
     }
 
-    _updateAnimation() {
-        if (!LegacyBackgroundImageCache) {
-            this._updateAnimationWithTextures();
-            return;
-        }
-
-        this._updateAnimationTimeoutId = 0;
-
-        this._animation.update(this._layoutManager.monitors[this._monitorIndex]);
-        let files = this._animation.keyFrameFiles;
-
-        let finish = () => {
-            this._setLoaded();
-            if (files.length > 1) {
-                this.set_blend(files[0], files[1],
-                    this._animation.transitionProgress,
-                    this._style);
-            } else if (files.length > 0) {
-                this.set_file(files[0], this._style);
-            } else {
-                this.set_file(null, this._style);
-            }
-            this._queueUpdateAnimation();
-        };
-
-        let cache = LegacyBackgroundImageCache.get_default();
-        let numPendingImages = files.length;
-        for (let i = 0; i < files.length; i++) {
-            this._watchFile(files[i]);
-            let image = cache.load(files[i]);
-            if (image.is_loaded()) {
-                numPendingImages--;
-                if (numPendingImages === 0)
-                    finish();
-            } else {
-                // eslint-disable-next-line no-loop-func
-                let id = image.connect('loaded', () => {
-                    image.disconnect(id);
-                    numPendingImages--;
-                    if (numPendingImages === 0)
-                        finish();
-                });
-            }
-        }
-    }
-
-    async _updateAnimationWithTextures() {
+    async _updateAnimation() {
         this._updateAnimationTimeoutId = 0;
         this._animation.update(this._layoutManager.monitors[this._monitorIndex]);
         const files = this._animation.keyFrameFiles;
@@ -546,7 +493,7 @@ export const Background = GObject.registerClass({
             this._queueUpdateAnimation();
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                logError(e, 'Failed to load animation');
+                console.error('Failed to load animation:', e);
             this._setLoaded();
         }
     }
@@ -599,28 +546,7 @@ export const Background = GObject.registerClass({
         });
     }
 
-    _loadImage(file) {
-        if (!LegacyBackgroundImageCache) {
-            this._loadImageTexture(file);
-            return;
-        }
-
-        this.set_file(file, this._style);
-        this._watchFile(file);
-
-        let cache = LegacyBackgroundImageCache.get_default();
-        let image = cache.load(file);
-        if (image.is_loaded()) {
-            this._setLoaded();
-        } else {
-            let id = image.connect('loaded', () => {
-                this._setLoaded();
-                image.disconnect(id);
-            });
-        }
-    }
-
-    async _loadImageTexture(file) {
+    async _loadImage(file) {
         this._watchFile(file);
 
         try {
@@ -630,7 +556,7 @@ export const Background = GObject.registerClass({
             this._setLoaded();
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                logError(e, 'Failed to load background');
+                console.error('Failed to load background:', e);
             this._setLoaded();
         }
     }

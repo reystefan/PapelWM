@@ -116,25 +116,15 @@ export function setBackgroundImage(actor, resource_path) {
 export const DispatcherMode = { NONE: 0, POINTER: 1, KEYBOARD: 2 };
 
 export function is_wayland_compositor() {
-    if (typeof Meta.is_wayland_compositor === 'function')
-        return Meta.is_wayland_compositor()
-
-    return true // GNOME 50+ is always a Wayland compositor
+    return true;
 }
 
 /**
- * Backwards compatible function.  Attempts to use Cogl.Color with a fallback
- * to Clutter.Color.
+ * Parses a color string into a Cogl.Color.
  * @param {String} colorString
  */
 export function color_from_string(colorString) {
-    try {
-        // Gnome 47+ merged Clutter.Color into Cogl.Color
-        return Cogl.Color.from_string(colorString);
-    } catch (error) {
-        // fallback for Gnome 45, 46
-        return Clutter.Color.from_string(colorString);
-    }
+    return Cogl.Color.from_string(colorString);
 }
 
 
@@ -287,8 +277,7 @@ export function warpPointerToMonitor(monitor, params = { center: false, ripple: 
  * Optionally shows a ripple effect after warp.
  */
 export function warpPointer(x, y, ripple = true) {
-    const seat = (global.stage.get_context?.().get_backend() ??
-        Clutter.get_default_backend()).get_default_seat();
+    const seat = global.stage.get_context().get_backend().get_default_seat();
     seat.warp_pointer(x, y);
     if (ripple) {
         warpRipple.playAnimation(x, y);
@@ -469,15 +458,8 @@ export function later_remove(id) {
     }
 }
 
-/**
- * Backwards compatible Display.grab_accelerator function.
- */
 export function grab_accelerator(keystr, keyBindingFlags = Meta.KeyBindingFlags.NONE) {
-    if (Display.grab_accelerator.length > 1) {
-        return Display.grab_accelerator(keystr, keyBindingFlags);
-    } else  {
-        return Display.grab_accelerator(keystr);
-    }
+    return Display.grab_accelerator(keystr, keyBindingFlags);
 }
 
 /**

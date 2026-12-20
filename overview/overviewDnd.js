@@ -49,7 +49,7 @@ const OVERRIDE_SCOPE = 'overview-dnd';
 
 const stripHost = {
     invalidateStripSlots: (workspace, rebuildTopology = false) => invalidateStripSlots(workspace, rebuildTopology),
-    getSpaceForWorkspace: metaWorkspace => host?.getSpaces?.()?.spaceOf(metaWorkspace) ?? null,
+    getSpaceForWorkspace: metaWorkspace => host?.getSpaces()?.spaceOf(metaWorkspace) ?? null,
     laterAdd: (laterType, cb) => Utils.later_add(laterType, cb),
     isPaperStripLayout: layoutManager => isPaperStripLayout(layoutManager),
     isDragActive: () => Boolean(activeDrag),
@@ -70,12 +70,10 @@ export function shouldAnimate() {
  * Read pointer coordinates and modifier mask via Meta.CursorTracker (GNOME Shell 51).
  */
 function getPointerCoordsAndMods() {
-    const tracker = cursorTracker ?? global.backend?.get_cursor_tracker?.();
-    if (tracker?.get_pointer) {
-        const [point, mods] = tracker.get_pointer();
-        if (point)
-            return [point.x, point.y, mods ?? 0];
-    }
+    const tracker = cursorTracker ?? global.backend.get_cursor_tracker();
+    const [point, mods] = tracker.get_pointer();
+    if (point)
+        return [point.x, point.y, mods ?? 0];
     return global.get_pointer();
 }
 
@@ -88,7 +86,7 @@ function isDraggablePaperWindow(metaWindow) {
         return false;
     if (metaWindow.window_type !== Meta.WindowType.NORMAL)
         return false;
-    if (metaWindow.is_on_all_workspaces() && !host?.isScratchWindow?.(metaWindow))
+    if (metaWindow.is_on_all_workspaces() && !host?.isScratchWindow(metaWindow))
         return false;
     return true;
 }
@@ -100,7 +98,7 @@ function findAncestorWorkspace(actor) {
             return cur;
         if (cur._delegate instanceof Workspace.Workspace)
             return cur._delegate;
-        cur = cur.get_parent?.() ?? null;
+        cur = cur.get_parent();
     }
     return null;
 }
@@ -180,7 +178,7 @@ export function getStateForLayout(layoutManager) {
     if (!workspaceStates || !layoutManager)
         return null;
     const container = layoutManager._container;
-    const ws = container?.get_parent?.();
+    const ws = container?.get_parent();
     if (ws && ws instanceof Workspace.Workspace)
         return getOrCreateWorkspaceState(ws);
 
@@ -286,7 +284,7 @@ export function syncWindowAddedToOverview(space, metaWindow) {
         if (ws.metaWorkspace !== metaWorkspace && ws.metaWorkspace !== null)
             continue;
 
-        ws._doAddWindow?.(metaWindow);
+        ws._doAddWindow(metaWindow);
 
         if (space && ws.metaWorkspace === space.workspace && ws.monitorIndex === space.monitor?.index) {
             const lm = ws._container?.layout_manager;
@@ -306,7 +304,7 @@ export function syncWindowAddedToOverview(space, metaWindow) {
         if (!thumb || thumb._removed)
             continue;
         if (thumb.metaWorkspace === metaWorkspace && thumb.monitorIndex === monitorIndex)
-            thumb._doAddWindow?.(metaWindow);
+            thumb._doAddWindow(metaWindow);
     }
 
     if (space)
@@ -340,7 +338,7 @@ function installPrototypeOverride(cls, methodName, fnFactory) {
 }
 
 function connectSettingsSignals(_extension) {
-    const extSettings = _extension?.getSettings?.();
+    const extSettings = _extension?.getSettings();
     if (extSettings) {
         for (const key of [
             'overview-adaptive-zoom',
@@ -395,7 +393,7 @@ function registerDragMonitor() {
 function registerLayoutOverrides() {
     // Intercept _getWindowSlots (GJS ignores post-registerClass vfunc_allocate overrides)
     installPrototypeOverride(Workspace.WorkspaceLayout, '_getWindowSlots', savedOrig => function(containerBox) {
-        const orig = host?.getSavedPrototype?.(Workspace.WorkspaceLayout, '_getWindowSlots') ?? savedOrig;
+        const orig = host?.getSavedPrototype(Workspace.WorkspaceLayout, '_getWindowSlots') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, containerBox);
 
@@ -427,13 +425,13 @@ function registerLayoutOverrides() {
 
 function registerDragOverrides() {
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragBegin', savedOrig => function(...args) {
-        const orig = host?.getSavedPrototype?.(WindowPreview.WindowPreview, '_onDragBegin') ?? savedOrig;
+        const orig = host?.getSavedPrototype(WindowPreview.WindowPreview, '_onDragBegin') ?? savedOrig;
         if (!workspaceStates)
             return orig.apply(this, args);
 
         const ws = findAncestorWorkspace(this) ?? this._workspace ?? null;
         const metaWindow = this.metaWindow ?? null;
-        const space = metaWindow ? host?.getSpaces?.()?.spaceOfWindow(metaWindow) : null;
+        const space = metaWindow ? host?.getSpaces()?.spaceOfWindow(metaWindow) : null;
 
         if (ws && isDraggablePaperWindow(metaWindow) && isPaperStripLayout(ws._container?.layout_manager)) {
             activeDrag = {
@@ -459,7 +457,7 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragCancelled', savedOrig => function(...args) {
-        const orig = host?.getSavedPrototype?.(WindowPreview.WindowPreview, '_onDragCancelled') ?? savedOrig;
+        const orig = host?.getSavedPrototype(WindowPreview.WindowPreview, '_onDragCancelled') ?? savedOrig;
         if (!workspaceStates)
             return orig.apply(this, args);
 
@@ -468,7 +466,7 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragEnd', savedOrig => function(...args) {
-        const orig = host?.getSavedPrototype?.(WindowPreview.WindowPreview, '_onDragEnd') ?? savedOrig;
+        const orig = host?.getSavedPrototype(WindowPreview.WindowPreview, '_onDragEnd') ?? savedOrig;
         if (!workspaceStates)
             return orig.apply(this, args);
 
@@ -478,14 +476,14 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(Workspace.Workspace, 'handleDragOver', savedOrig => function(source, actor, x, y, time) {
-        const orig = host?.getSavedPrototype?.(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
+        const orig = host?.getSavedPrototype(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
 
         if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
             return orig.call(this, source, actor, x, y, time);
 
-        const targetSpace = host?.getSpaces?.()?.spaceOf(this.metaWorkspace);
+        const targetSpace = host?.getSpaces()?.spaceOf(this.metaWorkspace);
         if (!targetSpace || targetSpace.monitor?.index !== this.monitorIndex)
             return orig.call(this, source, actor, x, y, time);
 
@@ -517,14 +515,14 @@ function registerDragOverrides() {
     });
 
     installPrototypeOverride(Workspace.Workspace, 'acceptDrop', savedOrig => function(source, actor, x, y, time) {
-        const orig = host?.getSavedPrototype?.(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
+        const orig = host?.getSavedPrototype(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
 
         if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
             return orig.call(this, source, actor, x, y, time);
 
-        const targetSpace = host?.getSpaces?.()?.spaceOf(this.metaWorkspace);
+        const targetSpace = host?.getSpaces()?.spaceOf(this.metaWorkspace);
         if (!targetSpace || targetSpace.monitor?.index !== this.monitorIndex)
             return orig.call(this, source, actor, x, y, time);
 
@@ -539,7 +537,7 @@ function registerDragOverrides() {
         }
 
         const dropTarget = { ...state.dropTarget };
-        const isScratch = Boolean(host?.isScratchWindow?.(metaWindow));
+        const isScratch = Boolean(host?.isScratchWindow(metaWindow));
         const sameMonitor = metaWindow.get_monitor() === this.monitorIndex;
         const sameWs = metaWindow.get_workspace() === this.metaWorkspace;
         const isSameWorkspace = sameMonitor && (
@@ -553,7 +551,7 @@ function registerDragOverrides() {
             restoreWindowPreviewToContainer(this, source, actor);
 
             if (isScratch)
-                host?.unmakeScratch?.(metaWindow);
+                host?.unmakeScratch(metaWindow);
 
             targetSpace.moveWindowInOverview(metaWindow, dropTarget);
 
@@ -587,19 +585,19 @@ function registerDragOverrides() {
         }
 
         if (isScratch)
-            host?.unmakeScratch?.(metaWindow);
+            host?.unmakeScratch(metaWindow);
 
         return orig.call(this, source, actor, x, y, time);
     });
 
     installPrototypeOverride(Workspace.Workspace, '_onCloneSelected', savedOrig => function(clone, time) {
-        const orig = host?.getSavedPrototype?.(Workspace.Workspace, '_onCloneSelected') ?? savedOrig;
+        const orig = host?.getSavedPrototype(Workspace.Workspace, '_onCloneSelected') ?? savedOrig;
         if (!workspaceStates)
             return orig.call(this, clone, time);
 
         const metaWindow = clone?.metaWindow;
-        const space = metaWindow ? host?.getSpaces?.()?.spaceOfWindow(metaWindow) : null;
-        if (space && !host?.isScratchWindow?.(metaWindow) && space.indexOf(metaWindow) >= 0) {
+        const space = metaWindow ? host?.getSpaces()?.spaceOfWindow(metaWindow) : null;
+        if (space && !host?.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
             WindowState.clearOverviewFocusOverride(space);
             const state = workspaceStates.get(this);
             state?.stopZoom();
@@ -609,7 +607,7 @@ function registerDragOverrides() {
                 space.cloneContainer.x = desiredTargetX;
             }
             space.selectedWindow = metaWindow;
-            host?.ensureViewport?.(metaWindow, space, { force: true, animate: false });
+            host?.ensureViewport(metaWindow, space, { force: true, animate: false });
             if (state && state.zoomFactor >= 0.999)
                 state.setScrollImmediate(-(space.targetX ?? 0));
             space.syncWindowFrames();
@@ -652,7 +650,7 @@ function registerOverviewLifecycleSignals() {
             state.stopScroll();
             state.stopZoom();
             state.clearFollowWindow();
-            const space = host?.getSpaces?.()?.spaceOf(state.metaWorkspace);
+            const space = host?.getSpaces()?.spaceOf(state.metaWorkspace);
             if (space && space.monitor?.index === state.monitorIndex) {
                 if (state._userScrolled) {
                     if (state.zoomFactor >= 0.999) {
@@ -660,7 +658,7 @@ function registerOverviewLifecycleSignals() {
                         space.targetX = desiredTargetX;
                         space.cloneContainer.x = desiredTargetX;
                         if (!space.selectedWindow || !space.isFullyVisible(space.selectedWindow)) {
-                            const best = space.findBestVisibleWindow?.();
+                            const best = space.findBestVisibleWindow();
                             if (best)
                                 space.selectedWindow = best;
                         }
@@ -671,7 +669,7 @@ function registerOverviewLifecycleSignals() {
                         if (best) {
                             space.selectedWindow = best;
                             WindowState.setOverviewFocusOverride(space, best);
-                            host?.ensureViewport?.(best, space, { force: true, animate: false });
+                            host?.ensureViewport(best, space, { force: true, animate: false });
                         }
                     }
                 }
@@ -705,7 +703,7 @@ function registerOverviewLifecycleSignals() {
 export function enable(_extension) {
     signals = new Utils.Signals();
     workspaceStates = new Map();
-    cursorTracker = global.backend?.get_cursor_tracker?.() ?? null;
+    cursorTracker = global.backend.get_cursor_tracker();
     activeDrag = null;
     pendingInterDrop = null;
 
@@ -753,7 +751,7 @@ export function disable() {
         workspaceStates = null;
     }
 
-    host?.unregisterScope?.(OVERRIDE_SCOPE);
+    host?.unregisterScope(OVERRIDE_SCOPE);
 
     host = null;
     cursorTracker = null;

@@ -1,3 +1,4 @@
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
@@ -6,13 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Patches from '../shell/patches.js';
 import * as Tiling from './tiling.js';
 
-let DesktopAppInfo;
-try {
-    ({ DesktopAppInfo } = (await import('gi://GioUnix')).default);
-} catch {
-    // GioUnix was split out of Gio in GLib 2.80 (GNOME 46).
-    ({ DesktopAppInfo } = (await import('gi://Gio')).default);
-}
+const { DesktopAppInfo } = GioUnix;
 
 /*
   Application functionality, like global new window actions etc.

@@ -53,7 +53,7 @@ export function enable(extension) {
     setupActions();
 
     signals.connect(global.window_manager, 'map', (_wm, actor) => {
-        const metaWindow = actor?.get_meta_window?.();
+        const metaWindow = actor?.get_meta_window();
         if (!metaWindow)
             return;
         if (WindowState.isStabilizing(metaWindow)) {
@@ -555,56 +555,53 @@ export function setupOverrides() {
      *    the exact same `[NORMAL, DIALOG, MODAL_DIALOG]` `types` array, so `types` alone cannot
      *    distinguish `_mapWindow` in Overview from other window transitions.
      */
-    const WindowManagerClass = WindowManager.WindowManager ?? Main.wm?.constructor;
-    if (typeof WindowManagerClass?.prototype?._shouldAnimateActor === 'function') {
-        registerOverridePrototype(WindowManagerClass, '_shouldAnimateActor', function (actor, types) {
-            const metaWindow = actor?.get_meta_window?.();
-            if (metaWindow) {
-                const stabilizing = Boolean(WindowState.isStabilizing(metaWindow));
-                const resizing = Boolean(
-                    WindowState.isResizing(metaWindow) || NiriTransitions.isWindowResizing(metaWindow)
-                );
-                if (stabilizing || resizing) {
+    registerOverridePrototype(WindowManager.WindowManager, '_shouldAnimateActor', function (actor, types) {
+        const metaWindow = actor?.get_meta_window();
+        if (metaWindow) {
+            const stabilizing = Boolean(WindowState.isStabilizing(metaWindow));
+            const resizing = Boolean(
+                WindowState.isResizing(metaWindow) || NiriTransitions.isWindowResizing(metaWindow)
+            );
+            if (stabilizing || resizing) {
+                actor.remove_all_transitions();
+                if (stabilizing)
+                    actor.opacity = 0;
+                return false;
+            }
+
+            // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
+            const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
+            if (stackFrames.some(line => line.includes('_mapWindow'))) {
+                if (Main.overview.visible &&
+                    metaWindow.window_type === Meta.WindowType.NORMAL &&
+                    !metaWindow.is_override_redirect()) {
                     actor.remove_all_transitions();
-                    if (stabilizing)
-                        actor.opacity = 0;
+                    actor.opacity = 255;
+                    actor.set_scale(1.0, 1.0);
+                    actor.set_pivot_point(0, 0);
                     return false;
                 }
 
-                // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
-                const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
-                if (stackFrames.some(line => line.includes('_mapWindow'))) {
-                    if (Main.overview.visible &&
-                        metaWindow.window_type === Meta.WindowType.NORMAL &&
-                        !metaWindow.is_override_redirect()) {
-                        actor.remove_all_transitions();
-                        actor.opacity = 255;
-                        actor.set_scale(1.0, 1.0);
-                        actor.set_pivot_point(0, 0);
-                        return false;
-                    }
-
-                    const openingOnClone = Boolean(metaWindow.clone && (
-                        metaWindow.clone.get_transition('opacity') ||
-                        metaWindow.clone.get_transition('scale-x')
-                    ));
-                    const space = Tiling.spaces?.spaceOfWindow(metaWindow);
-                    const isTiledWindow = Boolean(space && space.indexOf(metaWindow) !== -1);
-                    if (openingOnClone || isTiledWindow) {
-                        actor.remove_all_transitions();
-                        actor.set_scale(1.0, 1.0);
-                        actor.set_pivot_point(0, 0);
-                        if (openingOnClone)
-                            actor.hide();
-                        return false;
-                    }
+                const openingOnClone = Boolean(metaWindow.clone && (
+                    metaWindow.clone.get_transition('opacity') ||
+                    metaWindow.clone.get_transition('scale-x')
+                ));
+                const space = Tiling.spaces?.spaceOfWindow(metaWindow);
+                const isTiledWindow = Boolean(space && space.indexOf(metaWindow) !== -1);
+                if (openingOnClone || isTiledWindow) {
+                    actor.remove_all_transitions();
+                    actor.set_scale(1.0, 1.0);
+                    actor.set_pivot_point(0, 0);
+                    if (openingOnClone)
+                        actor.hide();
+                    return false;
                 }
             }
+        }
 
-            const saved = getSavedPrototype(WindowManagerClass, '_shouldAnimateActor');
-            return saved.call(this, actor, types);
-        });
-    }
+        const saved = getSavedPrototype(WindowManager.WindowManager, '_shouldAnimateActor');
+        return saved.call(this, actor, types);
+    });
 }
 
 /**

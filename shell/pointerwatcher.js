@@ -1,13 +1,8 @@
-import GLib from 'gi://GLib';
-
 let pointerWatcher = null;
 
 /**
- * Return a pointer watcher that works before and after GNOME Shell 51.
- *
- * GNOME Shell 51 removed its private pointerWatcher.js module in favour of
- * Meta.CursorTracker's position-invalidated signal. Older Shell releases do
- * not expose that signal, so use the former polling behaviour as a fallback.
+ * Return a pointer watcher backed by Meta.CursorTracker's
+ * position-invalidated signal (GNOME Shell 51).
  *
  * @returns {PointerWatcher}
  */
@@ -33,7 +28,6 @@ class PointerWatcher {
         this._watches = [];
         this._cursorTracker = null;
         this._positionInvalidatedId = 0;
-        this._timeoutId = 0;
         this._pointerX = null;
         this._pointerY = null;
     }
@@ -62,28 +56,14 @@ class PointerWatcher {
         if (this._watches.length === 0)
             return;
 
-        // This is the GNOME Shell 51 path. Connecting can fail on older
-        // releases where CursorTracker does not yet expose this signal.
         try {
             this._cursorTracker = global.backend.get_cursor_tracker();
             this._positionInvalidatedId = this._cursorTracker.connect(
                 'position-invalidated', () => this._updatePointer());
-            return;
         } catch {
             this._cursorTracker = null;
             this._positionInvalidatedId = 0;
         }
-
-        const interval = Math.min(...this._watches.map(watch => watch.interval));
-        this._timeoutId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT,
-            interval,
-            () => {
-                this._updatePointer();
-                return GLib.SOURCE_CONTINUE;
-            });
-        GLib.Source.set_name_by_id(
-            this._timeoutId, '[papelwm] pointer watcher');
     }
 
     _removeSource() {
@@ -93,11 +73,6 @@ class PointerWatcher {
         }
 
         this._cursorTracker = null;
-
-        if (this._timeoutId) {
-            GLib.source_remove(this._timeoutId);
-            this._timeoutId = 0;
-        }
     }
 
     _getPointer() {

@@ -19,8 +19,7 @@ const display = global.display;
 let Seat = null;
 let keybindSettings;
 export function enable(extension) {
-    Seat = (global.stage.get_context?.().get_backend() ??
-        Clutter.get_default_backend()).get_default_seat();
+    Seat = global.stage.get_context().get_backend().get_default_seat();
     // restore previous keybinds (in case failed to restore last time, e.g. gnome crash etc)
     Settings.updateOverrides();
 
@@ -371,11 +370,7 @@ export function byId(mutterId) {
 }
 
 export function asKeyHandler(actionHandler) {
-    if (Utils.version[0] >= 48) {
-        return (display, mw, evt, binding) => actionHandler(mw, Tiling.spaces.selectedSpace, { display, binding });
-    } else {
-        return (display, mw, binding) => actionHandler(mw, Tiling.spaces.selectedSpace, { display, binding });
-    }
+    return (display, mw, evt, binding) => actionHandler(mw, Tiling.spaces.selectedSpace, { display, binding });
 }
 
 export function impliedOptions(options) {
@@ -507,8 +502,7 @@ export function unbindkey(actionIdOrKeystr) {
 }
 
 export function devirtualizeMask(gdkVirtualMask) {
-    const seat = Seat ?? (global.stage.get_context?.().get_backend() ??
-        Clutter.get_default_backend()).get_default_seat();
+    const seat = Seat ?? global.stage.get_context().get_backend().get_default_seat();
     const keymap = seat.get_keymap();
     let [success, rawMask] = keymap.map_virtual_modifiers(gdkVirtualMask);
     if (!success)

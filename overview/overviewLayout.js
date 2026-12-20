@@ -318,7 +318,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
 
     computeLayout(windows, _layoutParams = {}) {
         const space = this._space;
-        const draggedWindow = OverviewDnd.getActiveDraggedWindow?.() ?? null;
+        const draggedWindow = OverviewDnd.getActiveDraggedWindow();
         const isDraggingThisSpace = Boolean(
             draggedWindow &&
             (space.indexOf(draggedWindow) !== -1 || space.isFloating(draggedWindow))

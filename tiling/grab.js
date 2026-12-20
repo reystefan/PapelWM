@@ -18,16 +18,10 @@ import * as Gestures from '../shell/gestures.js';
 export let grabbed = false;
 
 /**
- * Sets the cursor type to Grabbing or Default, going through each enum type.
+ * Sets the cursor type to Grabbing or Default.
  */
 function setCursorGrabbing(cursorType) {
-    if (Utils.version[0] >= 50) {
-        global.stage.set_cursor_type(cursorType ? Clutter.CursorType.GRABBING : Clutter.CursorType.DEFAULT);
-    } else if (Utils.version[0] >= 48) {
-        global.display.set_cursor(cursorType ? Meta.Cursor.GRABBING : Meta.Cursor.DEFAULT)
-    } else {
-        global.display.set_cursor(cursorType ? Meta.Cursor.MOVE_OR_RESIZE_WINDOW : Meta.Cursor.DEFAULT)
-    }
+    global.stage.set_cursor_type(cursorType ? Clutter.CursorType.GRABBING : Clutter.CursorType.DEFAULT);
 }
 
 let dragDriftTimeout;
@@ -156,16 +150,13 @@ export function disable() {
 }
 
 /**
- * Returns a virtual keyboard that can be used to
- * "escape" of a drag operation when `grab_end_op` is unavailable
- * (i.e. as of Gnome 44 where `grab_end_op` was removed).
+ * Returns a virtual keyboard used to escape a Mutter drag operation.
  * @returns Clutter.VirtualInputDevice
-*/
+ */
 let virtualKeyboard;
 export function getVirtualKeyboard() {
     if (!virtualKeyboard) {
-        virtualKeyboard = (global.stage.get_context?.().get_backend() ??
-            Clutter.get_default_backend())
+        virtualKeyboard = global.stage.get_context().get_backend()
             .get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
     }
@@ -199,7 +190,6 @@ export class MoveGrab {
         cancelPendingGrabCleanups(this.window);
         grabbed = true;
         this._mutterGrabActive = true;
-        global.display.end_grab_op?.(global.get_current_time());
         setCursorGrabbing(true);
         this.dispatcher = new Navigator.getActionDispatcher(DispatcherMode.POINTER);
         this.actor = this.dispatcher.actor;
@@ -572,9 +562,7 @@ export class MoveGrab {
         grabbed = null;
         Utils.timeout_remove(dragDriftTimeout);
         dragDriftTimeout = null;
-        const needsMutterGrabCancel = !global.display.end_grab_op &&
-            this.wasTiled &&
-            this._mutterGrabActive;
+        const needsMutterGrabCancel = this.wasTiled && this._mutterGrabActive;
         this._mutterGrabActive = false;
         this.signals.destroy();
         this.signals = null;

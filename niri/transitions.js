@@ -3,6 +3,8 @@ import * as ManualResize from './manualResize.js';
 export {
     captureWindowSnapshot,
     animateManualResize,
+    animateLayoutResize,
+    cancelWindowResize,
     isWindowResizing,
     getResizeTarget,
 } from './manualResize.js';

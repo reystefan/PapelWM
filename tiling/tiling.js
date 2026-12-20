@@ -582,7 +582,7 @@ export class Space extends Array {
                 height
             );
             let [, relayout, y] = space.layoutColumnSimple(
-                windows, x, y0, targetWidth, targetHeights, time, preset, scaleFactor
+                windows, x, y0, targetWidth, targetHeights, time, preset, scaleFactor, false
             );
             needRelayout = needRelayout || relayout;
             return y;
@@ -608,7 +608,7 @@ export class Space extends Array {
     }
 
     layoutColumnSimple(windows, x, y0, targetWidth, targetHeights, time,
-        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0) {
+        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true) {
         let space = this;
         let y = y0;
 
@@ -641,17 +641,38 @@ export class Space extends Array {
             }
 
             if (resizable) {
+                const isResizing = WindowState.isResizing(mw);
                 const hasNewTarget = mw._targetWidth !== targetWidth || mw._targetHeight !== targetHeight;
                 const targetReached = f.width === targetWidth && f.height === targetHeight;
+                const canResize = !WindowState.isStabilizing(mw) &&
+                    !WindowState.isEndingGrab(mw) &&
+                    !WindowState.isUnmanaging(mw) &&
+                    !(inGrab && inGrab.window === mw);
 
-                // Update targets (NB: must happen before resize request)
-                mw._targetWidth = targetWidth;
-                mw._targetHeight = targetHeight;
-
-                if (!WindowState.isTransitioning(mw) &&
-                    !targetReached && hasNewTarget) {
-                    // Explanation for `hasNewTarget` check in commit message
-                    mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
+                if (canResize && (isResizing || (!targetReached && hasNewTarget))) {
+                    if (animateResizes && time > 0 && !Main.overview.visible) {
+                        const animated = NiriTransitions.animateLayoutResize(
+                            mw, space, targetWidth, targetHeight, {
+                                targetX: f.x,
+                                targetY: f.y,
+                                cropOnGrow: true,
+                            }
+                        );
+                        if (!animated) {
+                            mw._targetWidth = targetWidth;
+                            mw._targetHeight = targetHeight;
+                        }
+                    } else {
+                        if (isResizing)
+                            NiriTransitions.cancelWindowResize(mw, !Main.overview.visible);
+                        mw._targetWidth = targetWidth;
+                        mw._targetHeight = targetHeight;
+                        if (!targetReached || isResizing)
+                            mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
+                    }
+                } else if (!isResizing) {
+                    mw._targetWidth = targetWidth;
+                    mw._targetHeight = targetHeight;
                 }
             } else {
                 mw.move_frame(true, space.monitor.x, space.monitor.y);
@@ -721,9 +742,11 @@ export class Space extends Array {
         const scaleFactor = getMonitorScaleFactor(this.monitor);
 
         this._inLayout = true;
-        this.startAnimate();
 
         let time = (!animate || Main.overview.visible) ? 0 : Settings.prefs.animation_time;
+        const animateResizes = time > 0 &&
+            !(inGrab instanceof Grab.ResizeGrab) &&
+            (options?.animateResizes ?? true);
         let gap = Settings.prefs.window_gap;
         let x = gap; // init (ensures autostart apps in particular start properly gapped)
         let selectedIndex = this.selectedIndex();
@@ -805,7 +828,7 @@ export class Space extends Array {
                 let targetHeights = allocator(column, availableHeight, selectedInColumn);
                 [resultingWidth, relayout] =
                     this.layoutColumnSimple(column, x, y0, targetWidth, targetHeights, time,
-                        preset, scaleFactor);
+                        preset, scaleFactor, animateResizes);
             }
 
             if (relayout) {
@@ -823,6 +846,7 @@ export class Space extends Array {
         // final gap add - required to resolve https://github.com/paperwm/PaperWM/issues/684
         x += gap;
 
+        this.startAnimate();
         this._inLayout = false;
         let oldWidth = this.cloneContainer.width;
         let min = workArea.x;
@@ -1203,11 +1227,15 @@ export class Space extends Array {
         const column = this[index];
         const row = column.indexOf(metaWindow);
         column.splice(row, 1);
-        if (column.length === 0) {
+        const hadSiblings = column.length > 0;
+        if (!hadSiblings) {
             this.splice(index, 1);
         }
 
         this.visible.splice(this.visible.indexOf(metaWindow), 1);
+
+        if (WindowState.isResizing(metaWindow))
+            NiriTransitions.cancelWindowResize(metaWindow, false);
 
         const clone = metaWindow.clone;
         // this.cloneContainer.remove_child(clone);
@@ -1223,7 +1251,7 @@ export class Space extends Array {
         if (actor)
             actor.remove_clip();
 
-        this.layout();
+        this.layout(true, hadSiblings ? { preset: NIRI_PRESETS.windowResize } : undefined);
         if (this.selectedWindow) {
             ensureViewport(this.selectedWindow, this);
         } else {
@@ -1616,7 +1644,8 @@ export class Space extends Array {
     }
 
     moveDone(focusedWindowCallback = _focusedWindow => { }) {
-        if (Math.abs(this.cloneContainer.x - this.targetX) > 1e-3 ||
+        if (this._inLayout ||
+            Math.abs(this.cloneContainer.x - this.targetX) > 1e-3 ||
             Math.abs(this.actor.y) > 1e-3 ||
             Navigator.navigating || inPreview ||
             Main.overview.visible ||
@@ -1674,10 +1703,12 @@ export class Space extends Array {
 
         this.fixOverlays();
 
-        // See startAnimate
-        Main.layoutManager.untrackChrome(this.background);
-
-        this._isAnimating = false;
+        const hasActiveResize = this.getWindows().some(w => WindowState.isResizing(w));
+        if (!hasActiveResize) {
+            // See startAnimate
+            Main.layoutManager.untrackChrome(this.background);
+            this._isAnimating = false;
+        }
 
         if (this.selectedWindow && this.selectedWindow === display.focus_window) {
             let index = this.indexOf(this.selectedWindow);
@@ -1688,7 +1719,8 @@ export class Space extends Array {
             focusedWindowCallback(display.focus_window);
         }
 
-        this.emit('move-done');
+        if (!hasActiveResize)
+            this.emit('move-done');
     }
 
     /**
@@ -6048,6 +6080,7 @@ export function slurp(metaWindow, insertAt = SlurpInsertPosition.BOTTOM) {
             [to]: allocateEqualHeight,
         },
         ensure: false,
+        preset: NIRI_PRESETS.windowResize,
     });
 }
 
@@ -6095,8 +6128,10 @@ export function barf(metaWindow, expelWindow) {
     }
     space.splice(to, 0, [expelWindow]);
 
+    const remainingCol = space.indexOf(metaWindow);
     space.layout(true, {
-        customAllocators: { [space.indexOf(metaWindow)]: allocateEqualHeight, ensure: false },
+        customAllocators: remainingCol !== -1 ? { [remainingCol]: allocateEqualHeight } : undefined,
+        preset: NIRI_PRESETS.windowResize,
     });
 }
 

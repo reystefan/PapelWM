@@ -1,3 +1,11 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Shortcut capture logic adapted from GNOME Control Center cc-keyboard-shortcut-editor.c
+ * (Copyright (C) GNOME Control Center / GNOME Shell authors)
+ * Copyright (C) 2017-2026 PaperWM contributors
+ * Copyright (C) 2026 PapelWM contributors
+ */
+
 import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';

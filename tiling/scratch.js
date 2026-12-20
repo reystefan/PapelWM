@@ -20,7 +20,7 @@ export function enable() {
     WindowMenu.WindowMenu.prototype._buildMenu =
         function (window) {
             let item;
-            item = this.addAction(_('Scratch'), () => {
+            item = this.addAction('Scratch', () => {
                 toggle(window);
             });
             if (isScratchWindow(window))

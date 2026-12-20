@@ -414,7 +414,6 @@ export class Space extends Array {
 
         let workspace = this.workspace;
         let prevSpace = saveState.getPrevSpaceByUUID(this.uuid);
-        console.info(`restore by uuid: ${this.uuid}, prevSpace name: ${prevSpace?.name}`);
 
         // get previous focus mode (if exists)
         const focusMode = prevSpace?.focusMode;
@@ -2761,7 +2760,6 @@ export const Spaces = class Spaces extends Map {
         // add any new / need workspaces that were present from prev state
         let prevNSpaces = saveState?.prevSpaces?.size ?? 0;
         let addSpaces = Math.max(0, prevNSpaces - workspaceManager.n_workspaces);
-        console.info(`nPrevSpaces ${prevNSpaces}, current nSpaces ${workspaceManager.n_workspaces}, need to add ${addSpaces}`);
         for (let i = 0; i < addSpaces; i++) {
             workspaceManager.append_new_workspace(false, global.get_current_time());
         }
@@ -2779,7 +2777,6 @@ export const Spaces = class Spaces extends Map {
 
                 let space = this.spaceOfIndex(spaceIndex);
                 if (space) {
-                    console.info(`${space.name} restored to monitor ${monitor.connector}`);
                     this.setMonitors(monitor, space);
                     space.setMonitor(monitor);
                     mru = mru.filter(s => s !== space);
@@ -3849,7 +3846,6 @@ export const Spaces = class Spaces extends Map {
 
         metaWindow.unmapped = true;
 
-        console.debug('window-created', metaWindow?.title);
         let actor = metaWindow.get_compositor_private();
         if (WindowState.isStabilizing(metaWindow)) {
             if (metaWindow.clone)
@@ -5290,7 +5286,6 @@ export function getDefaultFocusMode() {
 
 // `MetaWindow::focus` handling
 export function focus_handler(metaWindow) {
-    console.debug("focus:", metaWindow?.title);
     if (Scratch.isScratchWindow(metaWindow)) {
         setAllWorkspacesInactive();
         Scratch.makeScratch(metaWindow);
@@ -5414,7 +5409,6 @@ export function focus_handler(metaWindow) {
  */
 export function minimizeHandler(metaWindow) {
     if (metaWindow.minimized) {
-        console.debug('minimized', metaWindow?.title);
         // check if was tiled
         if (isTiled(metaWindow)) {
             metaWindow._tiled_on_minimize = true;
@@ -5422,7 +5416,6 @@ export function minimizeHandler(metaWindow) {
         Scratch.makeScratch(metaWindow);
     }
     else {
-        console.debug('unminimized', metaWindow?.title);
         if (metaWindow._tiled_on_minimize) {
             delete metaWindow._tiled_on_minimize;
             Utils.later_add(Meta.LaterType.IDLE, () => {

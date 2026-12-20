@@ -1,3 +1,10 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Derived from GNOME Shell js/ui/background.js (Copyright (C) GNOME Shell authors)
+ * Copyright (C) 2017-2026 PaperWM contributors
+ * Copyright (C) 2026 PapelWM contributors
+ */
+
 /**
  * This is a copy and modification of Gnome shell's background.js (keeping only the
  * relevant parts).

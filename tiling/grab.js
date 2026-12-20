@@ -192,8 +192,6 @@ export class MoveGrab {
     }
 
     begin({ center } = {}) {
-        console.debug("#grab", "begin");
-
         this.center = center;
         if (grabbed)
             return;
@@ -269,7 +267,6 @@ export class MoveGrab {
 
         this.center = center;
         this.dnd = true;
-        console.debug("#grab", "begin DnD");
         const minimaps = Navigator.getNavigator().minimaps;
         for (const [k, m] of [...minimaps.entries()]) {
             if (typeof m === 'number') {
@@ -575,7 +572,6 @@ export class MoveGrab {
         grabbed = null;
         Utils.timeout_remove(dragDriftTimeout);
         dragDriftTimeout = null;
-        console.debug("#grab", "end");
         const needsMutterGrabCancel = !global.display.end_grab_op &&
             this.wasTiled &&
             this._mutterGrabActive;

@@ -350,7 +350,7 @@ export function setupOverrides() {
     });
 
 
-    registerOverridePrototype(Workspace.Workspace, '_isOverviewWindow', win => {
+    registerOverridePrototype(Workspace.Workspace, '_isOverviewWindow', function (win) {
         win = win.meta_window ?? win; // should be metawindow, but get if not
         // upstream (gnome value result - whta it would have done)
         const saved = getSavedPrototype(Workspace.Workspace, '_isOverviewWindow');
@@ -695,9 +695,6 @@ export function setupRuntimeDisables() {
  * PaperWM was enabled.
  */
 export function restoreRuntimeDisables() {
-    if (Main.sessionMode.isLocked) {
-        return;
-    }
     runtimeDisables.forEach(restore => {
         try {
             restore();

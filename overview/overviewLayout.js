@@ -1,3 +1,10 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * UnalignedLayoutStrategy derived from GNOME Shell js/ui/workspace.js (Copyright (C) GNOME Shell authors)
+ * Copyright (C) 2017-2026 PaperWM contributors
+ * Copyright (C) 2026 PapelWM contributors
+ */
+
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';

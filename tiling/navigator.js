@@ -80,14 +80,12 @@ class ActionDispatcher {
     mode;
 
     constructor() {
-        console.debug("#dispatch", "created");
         this.signals = new Utils.Signals();
         this.actor = Tiling.spaces.spaceContainer;
         this.actor.reactive = true;
         this.navigator = getNavigator();
 
         if (grab) {
-            console.debug("#dispatch", "already in grab");
             return;
         }
 
@@ -308,8 +306,6 @@ let index = 0;
 export let navigator;
 class NavigatorClass {
     constructor() {
-        console.debug("#navigator", "nav created");
-
         /**
          * Hint for using take window mode (used in `takeWindow`).
          */
@@ -439,7 +435,7 @@ class NavigatorClass {
         if (!this.was_accepted) {
             // Abort the navigation
             this.space = from;
-            if (this.startWindow && this._startWindow.get_compositor_private())
+            if (this._startWindow && this._startWindow.get_compositor_private())
                 selected = this._startWindow;
             else
                 selected = display.focus_window;

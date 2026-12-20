@@ -80,6 +80,7 @@ gnome-extensions pack --force -o "$PACK_TMPDIR" \
     --extra-source=resources \
     --extra-source=config \
     --extra-source=LICENSE \
+    --extra-source=NOTICE \
     .
 BUNDLE_PATH="${PACK_TMPDIR}/${EXT_UUID}.shell-extension.zip"
 if [[ ! -f "$BUNDLE_PATH" ]]; then
@@ -96,6 +97,7 @@ const required = [
     "prefs.js",
     "stylesheet.css",
     "LICENSE",
+    "NOTICE",
     "shared/schema.js",
     "config/user.css",
     "prefs/Settings.ui",
@@ -107,6 +109,7 @@ const forbidden = [
     /\.sh$/,
     /^config\/user\.js$/,
     /^schemas\/gschemas\.compiled$/,
+    /^resources\/logo\.png$/,
 ];
 const errors = [];
 for (const req of required) {

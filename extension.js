@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2017-2026 PaperWM contributors (https://github.com/paperwm/PaperWM)
+ * Copyright (C) 2026 PapelWM contributors (https://github.com/reystefan/PapelWM)
+ */
+
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -197,10 +203,13 @@ export default class PapelWM extends Extension {
      * Reloads user.css styles (if user.css is present in `~/.config/<slug>/`).
      */
     enableUserStylesheet() {
-        this.#userStylesheet = this.getConfigDir().get_child("user.css");
-        if (this.#userStylesheet.query_exists(null)) {
+        const userStylesheet = this.getConfigDir().get_child("user.css");
+        if (userStylesheet.query_exists(null)) {
             let themeContext = St.ThemeContext.get_for_stage(global.stage);
-            themeContext.get_theme().load_stylesheet(this.#userStylesheet);
+            themeContext.get_theme().load_stylesheet(userStylesheet);
+            this.#userStylesheet = userStylesheet;
+        } else {
+            this.#userStylesheet = null;
         }
     }
 

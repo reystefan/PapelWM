@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -17,8 +18,10 @@ const PRE_FIRST_FRAME_WATCHDOG_MS = 1500;
 const WAYLAND_STABILIZE_TIMEOUT_MS = 120;
 const SLOW_CLIENT_STABILIZE_TIMEOUT_MS = 160;
 const GEOMETRY_TOLERANCE_PX = 2;
+// Mirror GNOME Shell's native _mapWindow (SHOW_WINDOW_ANIMATION_TIME) for NORMAL windows.
 const OPEN_ANIMATION_DURATION_MS = 150;
-const OPEN_ANIMATION_SCALE = 0.94;
+const OPEN_ANIMATION_SCALE_X = 0.01;
+const OPEN_ANIMATION_SCALE_Y = 0.05;
 
 const pendingWindows = new Map();
 const activeOpenClones = new Map();
@@ -606,9 +609,13 @@ function revealWindow(rec) {
         activeOpenClones.delete(clone);
     });
 
-    clone.set_pivot_point(0.5, 0.5);
+    // Same shape as GNOME Shell's native map: grow from the bottom center,
+    // skipping the scale when the user asked for reduced motion.
+    const useMotion = St.Settings.get().reducedMotion !== St.ReducedMotion.REDUCE;
+    clone.set_pivot_point(0.5, 1.0);
     clone.opacity = 0;
-    clone.set_scale(OPEN_ANIMATION_SCALE, OPEN_ANIMATION_SCALE);
+    if (useMotion)
+        clone.set_scale(OPEN_ANIMATION_SCALE_X, OPEN_ANIMATION_SCALE_Y);
 
     // Start the open transitions before layout/ensureViewport so Easer.isEasing(clone)
     // keeps Space.moveDone() from prematurely calling showWindow().
@@ -617,7 +624,7 @@ function revealWindow(rec) {
         scale_x: 1.0,
         scale_y: 1.0,
         duration: OPEN_ANIMATION_DURATION_MS,
-        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        mode: Clutter.AnimationMode.EASE_OUT_EXPO,
         onStopped: isFinished => {
             if (settled)
                 return;

@@ -1283,6 +1283,8 @@ export class Space extends Array {
         let i = this._floating.indexOf(metaWindow);
         if (i === -1)
             return false;
+        if (WindowState.isResizing(metaWindow))
+            NiriTransitions.cancelWindowResize(metaWindow, false);
         this._floating.splice(i, 1);
         // this.actor.remove_child(metaWindow.clone);
         Utils.actor_remove_child(this.actor, metaWindow.clone);
@@ -1699,7 +1701,10 @@ export class Space extends Array {
             showWindow(w);
         });
 
-        this._floating.forEach(showWindow);
+        this._floating.forEach(w => {
+            if (!WindowState.isTransitioning(w))
+                showWindow(w);
+        });
 
         this.fixOverlays();
 
@@ -1765,6 +1770,8 @@ export class Space extends Array {
         });
 
         this._floating.forEach(w => {
+            if (WindowState.isResizing(w))
+                return;
             let f = w.get_frame_rect();
             if (!animateWindow(w))
                 return;
@@ -5561,63 +5568,67 @@ export function toggleMaximizeHorizontally(metaWindow) {
 
 export function resizeHInc(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
+    if (!metaWindow)
+        return;
 
-    let maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-    let step = Math.floor(maxHeight * 0.1);
-    let currentHeight = Math.round(curHeight / step) * step;
-    let targetHeight = Math.min(currentHeight + step, maxHeight);
-    let targetY = frame.y;
-
-    if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow);
-    }
-
+    const space = spaces.spaceOfWindow(metaWindow);
     const i = space ? space.indexOf(metaWindow) : -1;
-    if (i > -1 && space[i].length > 1) {
-        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
-            targetX: frame.x,
-            targetY,
-            cropOnGrow: true,
-        });
-    } else {
-        // Space.layout will ensure the window is moved if necessary
-        metaWindow.move_resize_frame(true, frame.x, targetY, frame.width, targetHeight);
-    }
+    if (i > -1 && space[i].length === 1)
+        return;
+
+    const frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
+    const workArea = space
+        ? space.workArea()
+        : metaWindow.get_workspace().get_work_area_for_monitor(metaWindow.get_monitor());
+
+    const maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
+    const step = Math.floor(maxHeight * 0.1);
+    const currentHeight = Math.round(curHeight / step) * step;
+    const targetHeight = Math.min(currentHeight + step, maxHeight);
+    const targetY = frame.y;
+
+    if (isMaximized(metaWindow))
+        unmaximize(metaWindow);
+
+    NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+        targetX: frame.x,
+        targetY,
+        cropOnGrow: true,
+    });
 }
 
 export function resizeHDec(metaWindow) {
     metaWindow = metaWindow || display.focus_window;
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
+    if (!metaWindow)
+        return;
 
-    let maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-    let step = Math.floor(maxHeight * 0.1);
-    let currentHeight = Math.round(curHeight / step) * step;
-    let minHeight = step;
-    let targetHeight = Math.max(currentHeight - step, minHeight);
-    let targetY = frame.y;
-
-    if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow);
-    }
-
+    const space = spaces.spaceOfWindow(metaWindow);
     const i = space ? space.indexOf(metaWindow) : -1;
-    if (i > -1 && space[i].length > 1) {
-        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
-            targetX: frame.x,
-            targetY,
-            cropOnGrow: true,
-        });
-    } else {
-        // Space.layout will ensure the window is moved if necessary
-        metaWindow.move_resize_frame(true, frame.x, targetY, frame.width, targetHeight);
-    }
+    if (i > -1 && space[i].length === 1)
+        return;
+
+    const frame = metaWindow.get_frame_rect();
+    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
+    const workArea = space
+        ? space.workArea()
+        : metaWindow.get_workspace().get_work_area_for_monitor(metaWindow.get_monitor());
+
+    const maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
+    const step = Math.floor(maxHeight * 0.1);
+    const currentHeight = Math.round(curHeight / step) * step;
+    const minHeight = step;
+    const targetHeight = Math.max(currentHeight - step, minHeight);
+    const targetY = frame.y;
+
+    if (isMaximized(metaWindow))
+        unmaximize(metaWindow);
+
+    NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+        targetX: frame.x,
+        targetY,
+        cropOnGrow: true,
+    });
 }
 
 export function resizeWInc(metaWindow) {
@@ -5782,10 +5793,16 @@ export function cycleWindowHeightDirection(metaWindow, direction) {
         }
     } else {
         // Not in tiling
-        let workspace = metaWindow.get_workspace();
-        let available = workspace.get_work_area_for_monitor(metaWindow.get_monitor()).height;
-        let targetHeight = calcTargetHeight(available);
-        metaWindow.move_resize_frame(true, frame.x, frame.y, frame.width, targetHeight);
+        const workspace = metaWindow.get_workspace();
+        const available = workspace.get_work_area_for_monitor(metaWindow.get_monitor()).height;
+        const targetHeight = calcTargetHeight(available);
+        if (isMaximized(metaWindow))
+            unmaximize(metaWindow);
+        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+            targetX: frame.x,
+            targetY: frame.y,
+            cropOnGrow: true,
+        });
     }
 }
 

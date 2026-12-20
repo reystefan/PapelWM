@@ -151,7 +151,8 @@ export function updateVisualBlend(state, clampedProgress) {
 
     state.lastClampedProgress = clampedProgress;
     state.overlay.set_size(state.curW, state.curH);
-    syncOverlaySelection(state.metaWindow.clone, state.metaWindow, state.curW, state.curH);
+    if (state.isTiled)
+        syncOverlaySelection(state.metaWindow.clone, state.metaWindow, state.curW, state.curH);
 
     if (!state.newBufferReady) {
         state.prevSnapshot.opacity = 255;
@@ -221,7 +222,11 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
 
     if (showRealWindow && !WindowState.isUnmanaging(metaWindow) && state.actor && !state.actor.is_destroyed()) {
         if (fromDisable) {
-            bridge?.showWindow(metaWindow);
+            if (!metaWindow.minimized &&
+                (metaWindow.is_on_all_workspaces() ||
+                 metaWindow.get_workspace() === global.workspace_manager.get_active_workspace())) {
+                bridge?.showWindow(metaWindow);
+            }
             return;
         }
 
@@ -246,11 +251,12 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
             return;
         }
 
+        const isTiled = Boolean(state.space && state.space.indexOf(metaWindow) !== -1);
         metaWindow._targetWidth = actual.width;
         metaWindow._targetHeight = actual.height;
-        bridge?.saveFullscreenFrame(metaWindow, true);
+        bridge?.saveFullscreenFrame(metaWindow, isTiled);
 
-        if (state.space && state.space.indexOf(metaWindow) !== -1) {
+        if (isTiled) {
             if (sizeMismatch)
                 state.space.layout(true, { preset: NIRI_PRESETS.windowResize });
             state.space.moveDone();
@@ -297,12 +303,13 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
         return { eligible: false, alreadyActive: true };
     }
 
+    const isTiled = Boolean(space && space.indexOf(metaWindow) !== -1);
     const cloneOpenTransition = Boolean(metaWindow.clone && (
         metaWindow.clone.get_transition('opacity') ||
         metaWindow.clone.get_transition('scale-x')
     ));
-    if (!activeResizes || Main.overview.visible || !animationsAllowed() || !space ||
-        space.indexOf(metaWindow) === -1 || !metaWindow.allows_resize() ||
+    if (!activeResizes || Main.overview.visible || !animationsAllowed() ||
+        (fromLayout && !isTiled) || !metaWindow.allows_resize() ||
         WindowState.isStabilizing(metaWindow) ||
         WindowState.isEndingGrab(metaWindow) ||
         WindowState.isUnmanaging(metaWindow) ||
@@ -312,21 +319,23 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     }
 
     const actor = metaWindow.get_compositor_private();
-    const clone = metaWindow.clone;
-    if (!actor || actor.is_destroyed() || !clone) {
+    const clone = isTiled ? metaWindow.clone : null;
+    if (!actor || actor.is_destroyed() || (isTiled && !clone)) {
         runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout);
         return { eligible: false, alreadyActive: false };
     }
 
     const startW = existing ? existing.curW : oldFrame.width;
     const startH = existing ? existing.curH : oldFrame.height;
+    const startX = existing ? existing.curX : oldFrame.x;
+    const startY = existing ? existing.curY : oldFrame.y;
     const dw = Math.abs(clampedW - startW);
     const dh = Math.abs(clampedH - startH);
 
     if (dw <= MIN_ANIMATED_RESIZE_PX && dh <= MIN_ANIMATED_RESIZE_PX) {
         if (existing)
             finishResizeState(metaWindow, true);
-        if (!fromLayout && customAllocators) {
+        if (!fromLayout && customAllocators && isTiled) {
             space.layout(true, { preset: NIRI_PRESETS.windowResize, customAllocators });
         } else if (!fromLayout || oldFrame.width !== clampedW || oldFrame.height !== clampedH || existing) {
             metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
@@ -343,8 +352,11 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
         destX,
         destY,
         existing,
+        isTiled,
         startW,
         startH,
+        startX,
+        startY,
         actor,
         clone,
         cropOnGrow,
@@ -353,10 +365,12 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     };
 }
 
-function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clampedH, cropOnGrow, fromLayout) {
+function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clampedH, destX, destY, cropOnGrow, fromLayout) {
     // Reuse the live overlay in-place because the real actor is hidden during resize
     const vx0 = NiriDriver.getVelocity(existing.overlay, '_niri_resize_w');
     const vy0 = NiriDriver.getVelocity(existing.overlay, '_niri_resize_h');
+    const vPosX0 = existing.isTiled ? 0.0 : NiriDriver.getVelocity(existing.overlay, '_niri_resize_x');
+    const vPosY0 = existing.isTiled ? 0.0 : NiriDriver.getVelocity(existing.overlay, '_niri_resize_y');
     NiriDriver.cancelActor(existing.overlay);
 
     existing.space = space;
@@ -364,6 +378,8 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
     existing.startH = startH;
     existing.targetW = clampedW;
     existing.targetH = clampedH;
+    existing.targetX = destX;
+    existing.targetY = destY;
     existing.cropOnGrow = cropOnGrow;
     existing.fromLayout = fromLayout;
     existing.growing = clampedW >= startW && clampedH >= startH;
@@ -371,24 +387,27 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
     if (existing.newBufferReady)
         existing.keepNextVisible = true;
 
-    return { state: existing, vx0, vy0 };
+    return { state: existing, vx0, vy0, vPosX0, vPosY0 };
 }
 
 function createResizeOverlayState(
-    metaWindow, actor, clone, space, oldFrame, startW, startH, clampedW, clampedH, cropOnGrow, fromLayout = false
+    metaWindow, actor, clone, space, oldFrame,
+    startW, startH, clampedW, clampedH,
+    isTiled, startX, startY, destX, destY,
+    cropOnGrow, fromLayout = false
 ) {
     if (actor.mapped)
         actor.remove_clip();
 
-    const prevSnapshot = captureWindowSnapshot(actor, clone);
+    const prevSnapshot = captureWindowSnapshot(actor, metaWindow.clone ?? null);
     if (!prevSnapshot)
         return null;
 
     WindowState.setResizing(metaWindow, true);
 
     const overlay = new Clutter.Actor({
-        x: 0,
-        y: 0,
+        x: isTiled ? 0 : startX,
+        y: isTiled ? 0 : startY,
         width: startW,
         height: startH,
         clip_to_allocation: true,
@@ -407,9 +426,19 @@ function createResizeOverlayState(
     overlay.add_child(prevSnapshot);
     overlay.add_child(nextClone);
 
-    bridge?.animateWindow(metaWindow);
-    clone.cloneActor.opacity = 0;
-    clone.add_child(overlay);
+    if (isTiled) {
+        bridge?.animateWindow(metaWindow);
+        clone.cloneActor.opacity = 0;
+        clone.add_child(overlay);
+    } else {
+        if (metaWindow.clone?.cloneActor)
+            metaWindow.clone.cloneActor.opacity = 0;
+        if (actor.get_parent() === global.window_group)
+            global.window_group.insert_child_above(overlay, actor);
+        else
+            Main.uiGroup.insert_child_above(overlay, global.window_group);
+        actor.hide();
+    }
 
     const initBuf = metaWindow.get_buffer_rect();
     const state = {
@@ -418,6 +447,7 @@ function createResizeOverlayState(
         actorDestroyed: false,
         clone,
         space,
+        isTiled,
         overlay,
         overlayDestroyed: false,
         cloneDestroyed: false,
@@ -428,8 +458,12 @@ function createResizeOverlayState(
         startH,
         targetW: clampedW,
         targetH: clampedH,
+        targetX: destX,
+        targetY: destY,
         curW: startW,
         curH: startH,
+        curX: startX,
+        curY: startY,
         frameOffsetX: Math.max(0, oldFrame.x - initBuf.x),
         frameOffsetY: Math.max(0, oldFrame.y - initBuf.y),
         nextFrameW: Math.max(1, oldFrame.width),
@@ -458,21 +492,29 @@ function createResizeOverlayState(
             if (state.onBufferEvent)
                 state.onBufferEvent();
         })],
+        [metaWindow, metaWindow.connect('notify::minimized', () => {
+            if (metaWindow.minimized)
+                finishResizeState(metaWindow, false);
+        })],
         [metaWindow, metaWindow.connect('unmanaging', () => finishResizeState(metaWindow, false))],
         [metaWindow, metaWindow.connect('unmanaged', () => finishResizeState(metaWindow, false))],
         [actor, actor.connect('destroy', () => {
             state.actorDestroyed = true;
             finishResizeState(metaWindow, false);
         })],
-        [clone, clone.connect('destroy', () => {
-            state.cloneDestroyed = true;
-            finishResizeState(metaWindow, false, { skipCloneRestore: true });
-        })],
         [overlay, overlay.connect('destroy', () => {
             state.overlayDestroyed = true;
             finishResizeState(metaWindow, false, { skipCloneRestore: true });
         })]
     );
+    if (isTiled) {
+        state.signalIds.push(
+            [clone, clone.connect('destroy', () => {
+                state.cloneDestroyed = true;
+                finishResizeState(metaWindow, false, { skipCloneRestore: true });
+            })]
+        );
+    }
 
     return state;
 }
@@ -537,22 +579,35 @@ function armResizeBufferWait(state, destX, destY, clampedW, clampedH) {
     });
 }
 
-function startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0) {
+function startResizeSprings(state, startW, startH, clampedW, clampedH, startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0) {
     const { metaWindow, space } = state;
-    const scaleFactor = Main.layoutManager.monitors[space.monitor.index]?.geometry_scale || 1.0;
+    const monitorIndex = space ? space.monitor.index : metaWindow.get_monitor();
+    const scaleFactor = Main.layoutManager.monitors[monitorIndex]?.geometry_scale || 1.0;
 
     let doneW = Math.abs(clampedW - startW) < 1;
     let doneH = Math.abs(clampedH - startH) < 1;
+    let doneX = state.isTiled || Math.abs(destX - startX) < 1;
+    let doneY = state.isTiled || Math.abs(destY - startY) < 1;
     if (doneW)
         state.curW = clampedW;
     if (doneH)
         state.curH = clampedH;
+    if (!state.isTiled) {
+        if (doneX) {
+            state.curX = destX;
+            state.overlay.x = destX;
+        }
+        if (doneY) {
+            state.curY = destY;
+            state.overlay.y = destY;
+        }
+    }
     const generation = ++state.generation;
 
     const checkAllDone = () => {
         if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
             return;
-        if (doneW && doneH)
+        if (doneW && doneH && doneX && doneY)
             finishResizeState(metaWindow, true);
     };
 
@@ -594,7 +649,45 @@ function startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0)
         });
     }
 
-    if (doneW && doneH) {
+    if (!doneX) {
+        NiriDriver.animateSpring(state.overlay, '_niri_resize_x', destX, NIRI_PRESETS.windowResize, {
+            from: startX,
+            initialVelocity: vPosX0,
+            snapToPixel: true,
+            scaleFactor,
+            onUpdate: x => {
+                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
+                    return;
+                state.curX = x;
+                state.overlay.x = x;
+            },
+            onComplete: () => {
+                doneX = true;
+                checkAllDone();
+            },
+        });
+    }
+
+    if (!doneY) {
+        NiriDriver.animateSpring(state.overlay, '_niri_resize_y', destY, NIRI_PRESETS.windowResize, {
+            from: startY,
+            initialVelocity: vPosY0,
+            snapToPixel: true,
+            scaleFactor,
+            onUpdate: y => {
+                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
+                    return;
+                state.curY = y;
+                state.overlay.y = y;
+            },
+            onComplete: () => {
+                doneY = true;
+                checkAllDone();
+            },
+        });
+    }
+
+    if (doneW && doneH && doneX && doneY) {
         checkAllDone();
         return false;
     }
@@ -603,6 +696,9 @@ function startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0)
 }
 
 function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
+    if (!space || space.indexOf(metaWindow) === -1)
+        return;
+
     const layoutOptions = {
         preset: NIRI_PRESETS.windowResize,
         ensure: false,
@@ -630,23 +726,29 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
 
     const {
         oldFrame, clampedW, clampedH, destX, destY,
-        existing, startW, startH, actor, clone, cropOnGrow, customAllocators, fromLayout,
+        existing, isTiled, startW, startH, startX, startY,
+        actor, clone, cropOnGrow, customAllocators, fromLayout,
     } = req;
 
     let state;
     let vx0 = 0.0;
     let vy0 = 0.0;
+    let vPosX0 = 0.0;
+    let vPosY0 = 0.0;
 
-    if (existing && !existing.overlayDestroyed) {
-        ({ state, vx0, vy0 } = reuseResizeOverlayState(
-            existing, space, startW, startH, clampedW, clampedH, cropOnGrow, fromLayout
+    if (existing && !existing.overlayDestroyed && existing.isTiled === isTiled) {
+        ({ state, vx0, vy0, vPosX0, vPosY0 } = reuseResizeOverlayState(
+            existing, space, startW, startH, clampedW, clampedH, destX, destY, cropOnGrow, fromLayout
         ));
     } else {
         if (existing)
-            finishResizeState(metaWindow, false);
+            finishResizeState(metaWindow, existing.isTiled !== isTiled);
 
         state = createResizeOverlayState(
-            metaWindow, actor, clone, space, oldFrame, startW, startH, clampedW, clampedH, cropOnGrow, fromLayout
+            metaWindow, actor, clone, space, oldFrame,
+            startW, startH, clampedW, clampedH,
+            isTiled, startX, startY, destX, destY,
+            cropOnGrow, fromLayout
         );
         if (!state) {
             runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout);
@@ -656,8 +758,10 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
 
     armResizeBufferWait(state, destX, destY, clampedW, clampedH);
 
-    const started = startResizeSprings(state, startW, startH, clampedW, clampedH, vx0, vy0);
-    if (started && !fromLayout)
+    const started = startResizeSprings(
+        state, startW, startH, clampedW, clampedH, startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0
+    );
+    if (started && !fromLayout && isTiled)
         syncNeighborsForResize(metaWindow, space, clampedW, customAllocators);
 
     return started;
@@ -741,8 +845,8 @@ export function enable(hostBridge = null) {
     overviewShowingId = Main.overview.connect('showing', () => {
         if (!activeResizes)
             return;
-        for (const metaWindow of [...activeResizes.keys()])
-            finishResizeState(metaWindow, false);
+        for (const [metaWindow, state] of [...activeResizes.entries()])
+            finishResizeState(metaWindow, !state.isTiled);
     });
 }
 

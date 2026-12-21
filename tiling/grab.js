@@ -25,14 +25,29 @@ function setCursorGrabbing(cursorType) {
 }
 
 let dragDriftTimeout;
+let activeMoveGrab = null;
 const pendingGrabCleanups = new Set();
 const activeLaterIds = new Set();
+const activeEndEases = new Set();
 
-function cancelPendingGrabCleanups(targetWindow = null) {
+function sendMutterGrabEscape() {
+    let time = Clutter.get_current_event_time();
+    // Fakes an 'Escape' keypress to break Mutter's Wayland grab (works for both Touch and Pointer)
+    getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
+    getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
+}
+
+function cancelPendingGrabCleanups(targetWindow = null, forceEscape = false) {
     for (const entry of [...pendingGrabCleanups]) {
         if (targetWindow === null || entry.metaWindow === targetWindow) {
-            entry.cancel();
+            entry.cancel(forceEscape);
         }
+    }
+}
+
+export function abortActiveGrab() {
+    if (activeMoveGrab) {
+        activeMoveGrab.abort();
     }
 }
 
@@ -47,10 +62,11 @@ function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
     let redrawLaterId = 0;
     let cancelled = false;
     let triggered = false;
+    let escapeSent = false;
 
     const entry = {
         metaWindow,
-        cancel() {
+        cancel(forceEscape = false) {
             if (cancelled)
                 return;
             cancelled = true;
@@ -73,6 +89,10 @@ function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
             }
             WindowState.setEndingGrab(metaWindow, false);
             pendingGrabCleanups.delete(entry);
+            if (forceEscape && !escapeSent) {
+                escapeSent = true;
+                sendMutterGrabEscape();
+            }
         },
     };
 
@@ -131,10 +151,8 @@ function scheduleMutterGrabCancel(metaWindow, isTiledDrop) {
             pendingGrabCleanups.delete(entry);
         }
 
-        let time = Clutter.get_current_event_time();
-        // Fakes an 'Escape' keypress to break Mutter's Wayland grab (works for both Touch and Pointer)
-        getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
-        getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
+        escapeSent = true;
+        sendMutterGrabEscape();
     });
 }
 
@@ -143,7 +161,13 @@ export function enable() {
 }
 
 export function disable() {
-    cancelPendingGrabCleanups();
+    abortActiveGrab();
+    for (const actor of [...activeEndEases]) {
+        activeEndEases.delete(actor);
+        Easer.removeEase(actor);
+    }
+    activeEndEases.clear();
+    cancelPendingGrabCleanups(null, true);
     for (const id of activeLaterIds) {
         Utils.later_remove(id);
     }
@@ -193,6 +217,7 @@ export class MoveGrab {
             return;
 
         cancelPendingGrabCleanups(this.window);
+        activeMoveGrab = this;
         grabbed = true;
         this._mutterGrabActive = true;
         setCursorGrabbing(true);
@@ -563,7 +588,65 @@ export class MoveGrab {
         }
     }
 
+    abort() {
+        if (activeMoveGrab === this) {
+            activeMoveGrab = null;
+        }
+        grabbed = null;
+        Utils.timeout_remove(dragDriftTimeout);
+        dragDriftTimeout = null;
+        const needsMutterGrabCancel = this._mutterGrabActive;
+        this._mutterGrabActive = false;
+
+        if (this.signals) {
+            this.signals.destroy();
+            this.signals = null;
+        }
+
+        const metaWindow = this.window;
+        this.window = null;
+
+        this.zoneActors.forEach(actor => {
+            Easer.removeEase(actor);
+            actor.destroy();
+        });
+        this.zoneActors.clear();
+        this.dndTargets = [];
+
+        if (metaWindow) {
+            const actor = metaWindow.get_compositor_private();
+            const clone = metaWindow.clone;
+            if (clone) {
+                Easer.removeEase(clone);
+                clone.opacity = clone.__oldOpacity ?? 255;
+                clone.set_scale(1, 1);
+                clone.set_pivot_point(0, 0);
+            }
+            if (actor && !actor.is_destroyed()) {
+                Easer.removeEase(actor);
+                actor.opacity = 255;
+                actor.set_scale(1, 1);
+                actor.set_pivot_point(0, 0);
+            }
+            WindowState.setEndingGrab(metaWindow, false);
+        }
+
+        Tiling.setInGrab(false);
+        if (this.dispatcher) {
+            Navigator.dismissDispatcher(DispatcherMode.POINTER);
+            this.dispatcher = null;
+        }
+        setCursorGrabbing(false);
+
+        if (needsMutterGrabCancel) {
+            sendMutterGrabEscape();
+        }
+    }
+
     end() {
+        if (activeMoveGrab === this) {
+            activeMoveGrab = null;
+        }
         grabbed = null;
         Utils.timeout_remove(dragDriftTimeout);
         dragDriftTimeout = null;
@@ -587,7 +670,11 @@ export class MoveGrab {
             WindowState.setEndingGrab(metaWindow, true);
         }
 
-        this.zoneActors.forEach(actor => actor.destroy());
+        this.zoneActors.forEach(actor => {
+            Easer.removeEase(actor);
+            actor.destroy();
+        });
+        this.zoneActors.clear();
         let params = {
             time: Settings.prefs.animation_time,
             scale_x: 1,
@@ -620,7 +707,10 @@ export class MoveGrab {
                 actor.set_pivot_point(0, 0);
 
                 // Tiling.animateWindow(metaWindow);
+                activeEndEases.add(clone);
                 params.onStopped = () => {
+                    if (!activeEndEases.delete(clone) || metaWindow.clone !== clone)
+                        return;
                     space.moveDone();
                     clone.set_pivot_point(0, 0);
                 };
@@ -653,10 +743,16 @@ export class MoveGrab {
 
                 const halftime = 0.5 * Settings.prefs.animation_time;
                 params.time = halftime;
-                params.onComplete = () => {
+                activeEndEases.add(actor);
+                params.onStopped = isFinished => {
+                    if (!activeEndEases.delete(actor) || !isFinished)
+                        return;
+                    activeEndEases.add(actor);
                     Easer.addEase(actor, {
                         time: halftime,
-                        onComplete: () => {
+                        onStopped: finished => {
+                            if (!activeEndEases.delete(actor) || !finished)
+                                return;
                             Scratch.unmakeScratch(metaWindow);
                         },
                     });
@@ -676,7 +772,10 @@ export class MoveGrab {
             actor.set_pivot_point(0, 0);
 
             Tiling.animateWindow(metaWindow);
+            activeEndEases.add(clone);
             params.onStopped = () => {
+                if (!activeEndEases.delete(clone) || metaWindow.clone !== clone)
+                    return;
                 space.moveDone();
                 clone.set_pivot_point(0, 0);
             };
@@ -744,6 +843,9 @@ export class MoveGrab {
 
         this.dndTarget = zone;
         this.zoneActors.add(zone.actor);
+        this.signals.connect(zone.actor, 'destroy', () => {
+            this.zoneActors.delete(zone.actor);
+        });
         const raise = () => Utils.actor_raise(zone.actor);
 
         let params = {

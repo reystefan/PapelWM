@@ -141,6 +141,11 @@ export default class PapelWM extends Extension {
      */
     prepareForDisable() {
         /**
+         * Abort any active MoveGrab before finishing navigation so Navigator
+         * teardown does not trigger beginDnD() or leave a suspended Mutter grab.
+         */
+        Grab.abortActiveGrab();
+        /**
          * Finish any navigation (e.g. workspace switch view).
          * Can put PapelWM in a breakable state of lock/disable
          * while navigating.

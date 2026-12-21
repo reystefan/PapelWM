@@ -95,6 +95,9 @@ class ActionDispatcher {
             throw new Error('Could not grab modal');
         }
 
+        this.signals.connect(this.actor, 'destroy', () => {
+            this.actor = null;
+        });
         this.signals.connect(this.actor, 'key-press-event', this._keyPressEvent.bind(this));
         this.signals.connect(this.actor, 'key-release-event', this._keyReleaseEvent.bind(this));
 
@@ -279,6 +282,9 @@ class ActionDispatcher {
     }
 
     destroy() {
+        if (dispatcher === this) {
+            dispatcher = null;
+        }
         Utils.timeout_remove(this._noModsTimeoutId);
         this._noModsTimeoutId = null;
         Utils.timeout_remove(this._doActionTimeout);
@@ -286,19 +292,25 @@ class ActionDispatcher {
 
         try {
             if (grab) {
-                Main.popModal(grab);
+                const currentGrab = grab;
                 grab = null;
+                Main.popModal(currentGrab);
             }
         } catch (e) {
             console.debug("Failed to release grab: ", e);
         }
 
-        this.actor.reactive = false;
-        this.signals.destroy();
-        this.signals = null;
-        // We have already destroyed the navigator
-        getNavigator().destroy();
-        dispatcher = null;
+        if (this.actor) {
+            this.actor.reactive = false;
+            this.actor = null;
+        }
+        if (this.signals) {
+            this.signals.destroy();
+            this.signals = null;
+        }
+        if (navigator) {
+            navigator.destroy();
+        }
     }
 }
 
@@ -528,6 +540,9 @@ export function getNavigator() {
 export function finishNavigation(force = true) {
     if (navigator) {
         navigator.finish(force);
+    }
+    if (dispatcher && force) {
+        dispatcher.destroy();
     }
 }
 

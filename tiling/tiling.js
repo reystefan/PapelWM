@@ -110,14 +110,32 @@ let gsettings, backgroundSettings, interfaceSettings;
 let displayConfig;
 let saveState;
 let startupTimeoutId, timerId, fullscreenStartTimeout, stackSlurpTimeout, workspaceChangeTimeouts;
-let monitorChangeTimeout, driftTimeout, initIdleLaterId;
+let monitorChangeTimeout, driftTimeout, initIdleLaterId, activeLaters;
 let workspaceSettings;
 export let inGrab;
+
+function scheduleLater(type, callback) {
+    if (!activeLaters)
+        return 0;
+
+    let id = 0;
+    id = Utils.later_add(type, () => {
+        if (!activeLaters || !activeLaters.delete(id))
+            return GLib.SOURCE_REMOVE;
+        callback();
+        return GLib.SOURCE_REMOVE;
+    });
+    if (id)
+        activeLaters.add(id);
+    return id;
+}
+
 export function enable(extension) {
     inGrab = false;
+    activeLaters = new Set();
 
     displayConfig = new Utils.DisplayConfig();
-    saveState = saveState ?? new SaveState();
+    saveState = new SaveState();
 
     gsettings = extension.getSettings();
     backgroundSettings = new Gio.Settings({
@@ -230,6 +248,12 @@ export function enable(extension) {
 export function disable() {
     Utils.later_remove(initIdleLaterId);
     initIdleLaterId = 0;
+    if (activeLaters) {
+        for (const id of activeLaters)
+            Utils.later_remove(id);
+        activeLaters.clear();
+        activeLaters = null;
+    }
     Utils.timeout_remove(startupTimeoutId);
     startupTimeoutId = null;
     Utils.timeout_remove(timerId);
@@ -251,6 +275,8 @@ export function disable() {
     signals = null;
 
     saveState.prepare();
+    saveState.clear();
+    saveState = null;
     displayConfig.downgradeGnomeMonitors();
     displayConfig = null;
     spaces.destroy();
@@ -288,6 +314,7 @@ export class Space extends Array {
         this.visible = [];
         this._floating = [];
         this._populated = false;
+        this._pendingBackgroundLoadedId = 0;
 
         // default focusMode (can be overriden by saved user pref in Space.init method)
         this.focusMode = FocusModes.DEFAULT;
@@ -320,8 +347,8 @@ export class Space extends Array {
             name: 'panel',
             style_class: 'space-workspace-indicator',
         });
-        signals.connect(workspaceIndicator, 'button-press-event', () => Main.overview.toggle());
-        signals.connect(workspaceIndicator, 'scroll-event', (_actor, event) => {
+        this.signals.connect(workspaceIndicator, 'button-press-event', () => Main.overview.toggle());
+        this.signals.connect(workspaceIndicator, 'scroll-event', (_actor, event) => {
             const direction = event.get_scroll_direction();
             switch (direction) {
             case Clutter.ScrollDirection.DOWN:
@@ -347,6 +374,10 @@ export class Space extends Array {
             style_class: 'papelwm-selection tile-preview',
         });
         this.selection = selection;
+        this.signals.connect(selection, 'destroy', () => {
+            if (this.selection === selection)
+                this.selection = null;
+        });
         // initial state is shown (unless border-size is 0)
         if (Settings.prefs.selection_border_size <= 0) {
             this.hideSelection();
@@ -387,7 +418,7 @@ export class Space extends Array {
             style_class: 'papelwm-window-position-bar-backdrop',
             reactive: true,
         });
-        signals.connect(this.windowPositionBarBackdrop, 'scroll-event', (_actor, event) => {
+        this.signals.connect(this.windowPositionBarBackdrop, 'scroll-event', (_actor, event) => {
             Topbar.topBarScrollAction(event);
         });
         this.windowPositionBar = new St.Widget({
@@ -1964,6 +1995,10 @@ border-radius: ${borderWidth}px;
 
         // Cancel any pending (still-loading) background
         if (this._pendingBackground) {
+            if (this._pendingBackgroundLoadedId) {
+                this._pendingBackground.disconnect(this._pendingBackgroundLoadedId);
+                this._pendingBackgroundLoadedId = 0;
+            }
             this._pendingBackground.destroy();
             this._pendingBackground = null;
         }
@@ -2047,16 +2082,18 @@ border-radius: ${borderWidth}px;
             });
         };
 
-        let loadedId = newMetaBackground.connect('loaded', () => {
-            newMetaBackground.disconnect(loadedId);
-            loadedId = 0;
+        this._pendingBackgroundLoadedId = newMetaBackground.connect('loaded', () => {
+            if (this._pendingBackground === newMetaBackground && this._pendingBackgroundLoadedId) {
+                newMetaBackground.disconnect(this._pendingBackgroundLoadedId);
+                this._pendingBackgroundLoadedId = 0;
+            }
             applyTransition();
         });
         // Image may already be loaded from cache (isLoaded set synchronously)
         if (newMetaBackground.isLoaded) {
-            if (loadedId) {
-                newMetaBackground.disconnect(loadedId);
-                loadedId = 0;
+            if (this._pendingBackground === newMetaBackground && this._pendingBackgroundLoadedId) {
+                newMetaBackground.disconnect(this._pendingBackgroundLoadedId);
+                this._pendingBackgroundLoadedId = 0;
             }
             applyTransition();
         }
@@ -2529,14 +2566,36 @@ border-radius: ${borderWidth}px;
             this._bgTransitionActor.remove_all_transitions();
             this._bgTransitionActor = null;
         }
-        this._pendingBackground?.destroy();
-        this._pendingBackground = null;
+        if (this._pendingBackground) {
+            if (this._pendingBackgroundLoadedId) {
+                this._pendingBackground.disconnect(this._pendingBackgroundLoadedId);
+                this._pendingBackgroundLoadedId = 0;
+            }
+            this._pendingBackground.destroy();
+            this._pendingBackground = null;
+        }
+        this._pendingBackgroundLoadedId = 0;
         this._bgTransitionOldBackground?.destroy();
         this._bgTransitionOldBackground = null;
         this.metaBackground?.destroy();
         this.metaBackground = null;
         this.background.destroy();
         this.background = null;
+        if (this.selection) {
+            this.selection.get_parent()?.remove_child(this.selection);
+            this.selection.destroy();
+            this.selection = null;
+        }
+        if (this.windowPositionBar) {
+            this.windowPositionBar.get_parent()?.remove_child(this.windowPositionBar);
+            this.windowPositionBar.destroy();
+            this.windowPositionBar = null;
+        }
+        if (this.windowPositionBarBackdrop) {
+            this.windowPositionBarBackdrop.get_parent()?.remove_child(this.windowPositionBarBackdrop);
+            this.windowPositionBarBackdrop.destroy();
+            this.windowPositionBarBackdrop = null;
+        }
         this.cloneContainer.destroy();
         this.cloneContainer = null;
         this.clip.destroy();
@@ -2764,7 +2823,7 @@ export const Spaces = class Spaces extends Map {
         Utils.later_remove(this._monitorsRestoreLaterId);
         this._monitorsRestoreLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
             this._monitorsRestoreLaterId = 0;
-            if (!this.signals)
+            if (!this.signals || !saveState)
                 return GLib.SOURCE_REMOVE;
             if (saveState.hasPrevTargetX()) {
                 for (let [uuid, targetX] of saveState.prevTargetX) {
@@ -4272,7 +4331,7 @@ export function addResizeHandler(metaWindow) {
         return;
     }
     signals.connect(metaWindow, 'size-changed', mw => {
-        Utils.later_add(Meta.LaterType.RESIZE, () => {
+        scheduleLater(Meta.LaterType.RESIZE, () => {
             resizeHandler(mw);
         });
     });
@@ -4474,7 +4533,7 @@ class SaveState {
      * Updates save state based on current monitors, spaces, and layouts.
      */
     update(save = true) {
-        if (!save) {
+        if (!save || !spaces) {
             return;
         }
 
@@ -4505,8 +4564,10 @@ class SaveState {
      * Prepares state for restoring on next enable.
      */
     prepare() {
-        this.update();
-        this.prevSpaces.forEach(space => {
+        if (!spaces) {
+            return;
+        }
+        spaces.forEach(space => {
             let windows = space.getWindows();
             let selected = windows.indexOf(space.selectedWindow);
             if (selected === -1)
@@ -4519,6 +4580,12 @@ class SaveState {
                 windows[i].lower();
             }
         });
+    }
+
+    clear() {
+        this.prevMonitors.clear();
+        this.prevSpaces.clear();
+        this.prevTargetX.clear();
     }
 }
 
@@ -4914,7 +4981,9 @@ Opening "${metaWindow?.title}" on current space.`);
         else {
             delete metaWindow.focusOnOpen;
             console.debug("#winprops", "focusing space of inserted window");
-            Utils.later_add(Meta.LaterType.IDLE, () => {
+            scheduleLater(Meta.LaterType.IDLE, () => {
+                if (!spaces || WindowState.isUnmanaging(metaWindow))
+                    return;
                 spaces.spaceOfWindow(metaWindow)?.activateWithFocus(metaWindow, false, true);
             });
         }
@@ -5218,7 +5287,9 @@ export function grabBegin(metaWindow, type) {
         // NOTE: Keyboard grab moves the cursor, but it happens after grab
         // signals have run. Simply delay the dnd so it will get the correct
         // pointer coordinates.
-        Utils.later_add(Meta.LaterType.IDLE, () => {
+        scheduleLater(Meta.LaterType.IDLE, () => {
+            if (!spaces || !inGrab)
+                return;
             inGrab.begin();
             inGrab.beginDnD();
         });
@@ -5433,7 +5504,9 @@ export function minimizeHandler(metaWindow) {
     else {
         if (metaWindow._tiled_on_minimize) {
             delete metaWindow._tiled_on_minimize;
-            Utils.later_add(Meta.LaterType.IDLE, () => {
+            scheduleLater(Meta.LaterType.IDLE, () => {
+                if (!spaces || WindowState.isUnmanaging(metaWindow))
+                    return;
                 Scratch.unmakeScratch(metaWindow);
             });
         }
@@ -6336,7 +6409,9 @@ export function takeWindow(metaWindow, space, options = {}) {
             // activate last metaWindow after taken windows inserted
             let firstWindow = navigator._moving.find(v => v !== undefined);
             if (firstWindow) {
-                Utils.later_add(Meta.LaterType.IDLE, () => {
+                scheduleLater(Meta.LaterType.IDLE, () => {
+                    if (!spaces || WindowState.isUnmanaging(firstWindow))
+                        return;
                     Main.activateWindow(firstWindow);
                 });
             }

@@ -2724,13 +2724,13 @@ export const Spaces = class Spaces extends Map {
             this.clickOverlays.push(overlay);
         }
 
-        let finish = () => {
+        let finish = (goneSpaces = []) => {
             /**
              * Gnome may select a workspace that just had it monitor removed (gone).
              * This this case find the next most recent space that's maintained it's
              * monitor, and select that.
              */
-            let recent = this.mru().filter(s => !monitorGoneSpaces.includes(s));
+            let recent = this.mru().filter(s => !goneSpaces.includes(s));
             let activeSpace = recent?.[0] ?? this.monitors.get(primary);
             activeSpace.activate(false, false);
 
@@ -2836,7 +2836,7 @@ export const Spaces = class Spaces extends Map {
             }
         });
 
-        finish();
+        finish(monitorGoneSpaces);
     }
 
     /**

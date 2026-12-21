@@ -26,13 +26,150 @@ import * as Stackoverlay from '../ui/stackoverlay.js';
 import { ClickOverlay } from '../ui/stackoverlay.js';
 import * as Background from '../ui/background.js';
 
-function getMonitorScaleFactor(monitor) {
-    return Main.layoutManager.monitors[monitor?.index]?.geometry_scale || 1.0;
-}
+import {
+    stack_margin,
+    PreviewMode,
+    FocusModes,
+    CycleWindowSizesDirection,
+    SlurpInsertPosition,
+    StackPositions,
+    getMonitorScaleFactor,
+    snapToPhysicalPixel,
+    fitProportionally,
+    rotated,
+} from './constants.js';
+import {
+    setHost as setWindowPredicatesHost,
+    isTiled,
+    isTransient,
+    hasTransient,
+    isFloating,
+    isScratch,
+    isMaximized,
+    isMaximizedHorizontal,
+    unmaximize,
+    is_override_redirect,
+    allocateDefault,
+    allocateEqualHeight,
+    sortWindows,
+} from './windowPredicates.js';
+import {
+    setHost as setViewportHost,
+    focusMonitor,
+    getOpenWindowPositionIndex,
+    animateDown,
+    ensuredX,
+    ensureViewport,
+    updateSelection,
+    move_to,
+    setAllWorkspacesInactive,
+    getDefaultFocusMode,
+} from './viewport.js';
+import {
+    setHost as setResizeCommandsHost,
+    toggleMaximizeHorizontally,
+    resizeHInc,
+    resizeHDec,
+    resizeWInc,
+    resizeWDec,
+    getCycleWindowWidths,
+    cycleWindowWidth,
+    cycleWindowWidthBackwards,
+    cycleWindowWidthDirection,
+    cycleWindowHeight,
+    cycleWindowHeightBackwards,
+    cycleWindowHeightDirection,
+} from './resizeCommands.js';
+import {
+    setHost as setWindowCommandsHost,
+    activateNthWindow,
+    activateFirstWindow,
+    activateLastWindow,
+    activateWindowAfterRendered,
+    centerWindow,
+    activateWindowUnderCursor,
+    setFocusMode,
+    switchToNextFocusMode,
+    slurp,
+    barf,
+    selectPreviousSpace,
+    selectPreviousSpaceBackwards,
+    movePreviousSpace,
+    movePreviousSpaceBackwards,
+    selectDownSpace,
+    selectUpSpace,
+    switchDownOrElseWorkspace,
+    switchUpOrElseWorkspace,
+    moveDownSpace,
+    moveUpSpace,
+    takeWindow,
+    cycleWorkspaceSettings,
+    defwinprop,
+} from './windowCommands.js';
 
-function snapToPhysicalPixel(value, scaleFactor) {
-    return Math.round(value * scaleFactor) / scaleFactor;
-}
+export {
+    stack_margin,
+    PreviewMode,
+    FocusModes,
+    CycleWindowSizesDirection,
+    SlurpInsertPosition,
+    StackPositions,
+    fitProportionally,
+    rotated,
+    isTiled,
+    isTransient,
+    hasTransient,
+    isFloating,
+    isScratch,
+    isMaximized,
+    is_override_redirect,
+    allocateDefault,
+    allocateEqualHeight,
+    sortWindows,
+    focusMonitor,
+    getOpenWindowPositionIndex,
+    animateDown,
+    ensuredX,
+    ensureViewport,
+    updateSelection,
+    move_to,
+    setAllWorkspacesInactive,
+    getDefaultFocusMode,
+    toggleMaximizeHorizontally,
+    resizeHInc,
+    resizeHDec,
+    resizeWInc,
+    resizeWDec,
+    getCycleWindowWidths,
+    cycleWindowWidth,
+    cycleWindowWidthBackwards,
+    cycleWindowWidthDirection,
+    cycleWindowHeight,
+    cycleWindowHeightBackwards,
+    cycleWindowHeightDirection,
+    activateNthWindow,
+    activateFirstWindow,
+    activateLastWindow,
+    centerWindow,
+    activateWindowUnderCursor,
+    setFocusMode,
+    switchToNextFocusMode,
+    slurp,
+    barf,
+    selectPreviousSpace,
+    selectPreviousSpaceBackwards,
+    movePreviousSpace,
+    movePreviousSpaceBackwards,
+    selectDownSpace,
+    selectUpSpace,
+    switchDownOrElseWorkspace,
+    switchUpOrElseWorkspace,
+    moveDownSpace,
+    moveUpSpace,
+    takeWindow,
+    cycleWorkspaceSettings,
+    defwinprop,
+};
 
 const workspaceManager = global.workspace_manager;
 const display = global.display;
@@ -42,21 +179,7 @@ export let spaces;
 
 let borderWidth = 8;
 
-// Mutter prevints windows from being placed further off the screen than 75 pixels.
-export const stack_margin = 75;
-
-// Some features use this to determine if to sizes is considered equal. ie. `abs(w1 - w2) < sizeSlack`
-let sizeSlack = 30;
-
-export const PreviewMode = { NONE: 0, STACK: 1, SEQUENTIAL: 2 }; // export
 export let inPreview = PreviewMode.NONE; // export
-
-// DEFAULT mode is normal/original PaperWM window focus behaviour
-export const FocusModes = { DEFAULT: 0, CENTER: 1, EDGE: 2 }; // export
-
-export const CycleWindowSizesDirection = { FORWARD: 0, BACKWARDS: 1 };
-
-export const SlurpInsertPosition = { BOTTOM: 0, TOP: 1, ABOVE: 2, BELOW: 3 };
 
 /**
    Scrolled and tiled per monitor workspace.
@@ -133,6 +256,34 @@ function scheduleLater(type, callback) {
 export function enable(extension) {
     inGrab = false;
     activeLaters = new Set();
+
+    setWindowPredicatesHost({
+        getSpaces: () => spaces,
+        isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
+    });
+    setViewportHost({
+        getSpaces: () => spaces,
+        getInPreview: () => inPreview,
+        allocateClone,
+    });
+    setResizeCommandsHost({
+        getSpaces: () => spaces,
+    });
+    setWindowCommandsHost({
+        getSpaces: () => spaces,
+        getBackgroundGroup: () => backgroundGroup,
+        getWorkspaceSettings: () => workspaceSettings,
+        getNavigator: () => Navigator.getNavigator(),
+        getActionDispatcher: mode => Navigator.getActionDispatcher(mode),
+        dismissDispatcher: mode => Navigator.dismissDispatcher(mode),
+        animateWindow,
+        insertWindow,
+        callbackOnActorShow,
+        connectOneShot: (obj, signal, callback) => signals.connectOneShot(obj, signal, callback),
+        scheduleLater,
+        easeScratch: (metaWindow, x, y) => Scratch.easeScratch(metaWindow, x, y),
+        setTopbarFocusMode: mode => Topbar.focusButton.setFocusMode(mode),
+    });
 
     displayConfig = new Utils.DisplayConfig();
     saveState = new SaveState();
@@ -288,6 +439,11 @@ export function disable() {
     backgroundSettings = null;
     interfaceSettings = null;
     workspaceSettings = null;
+
+    setWindowCommandsHost(null);
+    setResizeCommandsHost(null);
+    setViewportHost(null);
+    setWindowPredicatesHost(null);
 }
 
 /**
@@ -770,7 +926,7 @@ export class Space extends Array {
         const callback = options?.callback;
         const preset = options?.preset || NIRI_PRESETS.windowMovement;
         const viewPreset = options?.preset || NIRI_PRESETS.horizontalViewMovement;
-        const scaleFactor = getMonitorScaleFactor(this.monitor);
+        const scaleFactor = getMonitorScaleFactor(this.monitor, Main.layoutManager.monitors);
 
         this._inLayout = true;
 
@@ -2605,15 +2761,6 @@ border-radius: ${borderWidth}px;
 
 addSignalMethods(Space.prototype);
 
-// static object
-export const StackPositions = {
-    top: 0.01,
-    up: 0.035,
-    selected: 0.1,
-    down: 0.95,
-    bottom: 1.1,
-};
-
 /**
    A `Map` to store all `Spaces`'s, indexed by the corresponding workspace.
 */
@@ -3295,7 +3442,7 @@ export const Spaces = class Spaces extends Map {
         const scale = 1;
         const padding_percentage = 4;
         const to = monitorSpaces.indexOf(toSpace);
-        const scaleFactor = getMonitorScaleFactor(currentMonitor);
+        const scaleFactor = getMonitorScaleFactor(currentMonitor, Main.layoutManager.monitors);
         let completionAttached = false;
 
         monitorSpaces.forEach((space, i) => {
@@ -3973,105 +4120,6 @@ export const Spaces = class Spaces extends Map {
 };
 addSignalMethods(Spaces.prototype);
 
-/**
- * Return true if a window is tiled (e.g. not floating, not scratch, not transient).
- * @param metaWindow
- */
-export function isTiled(metaWindow) {
-    if (
-        !metaWindow ||
-        metaWindow?.is_on_all_workspaces() ||
-        isFloating(metaWindow) ||
-        isScratch(metaWindow) ||
-        isTransient(metaWindow)
-    ) {
-        return false;
-    }
-
-    return true;
-}
-
-/**
- * Transient windows are connected to a parent window and take focus.
- * On Wayland it takes entire focus (can't focus parent window while it's open).
- * @param metaWindow
- * @returns
- */
-export function isTransient(metaWindow) {
-    if (!metaWindow) {
-        return false;
-    }
-    if (metaWindow.get_transient_for()) {
-        return true;
-    }
-    else {
-        return false;
-    }
-}
-
-/**
- * Returns true if a metaWindow has at least one transient window.
- * @param metaWindow
- * @returns
- */
-export function hasTransient(metaWindow) {
-    if (!metaWindow) {
-        return false;
-    }
-    let hasTransient = false;
-    metaWindow.foreach_transient(_t => {
-        hasTransient = true;
-    });
-
-    return hasTransient;
-}
-
-/**
- * Conveniece method for checking if a window is floating.
- * Will determine what space this window is on.
- * @param metaWindow
- * @returns
- */
-export function isFloating(metaWindow) {
-    if (!metaWindow) {
-        return false;
-    }
-    let space = spaces.spaceOfWindow(metaWindow);
-    return space?.isFloating(metaWindow) ?? false;
-}
-
-export function isScratch(metaWindow) {
-    if (!metaWindow) {
-        return false;
-    }
-    return Scratch.isScratchWindow(metaWindow);
-}
-
-export function isMaximized(metaWindow) {
-    return Boolean(metaWindow?.is_maximized());
-}
-
-function isMaximizedHorizontal(metaWindow) {
-    return Boolean(metaWindow?.maximized_horizontally);
-}
-
-function unmaximize(metaWindow) {
-    if (!metaWindow) {
-        return;
-    }
-    metaWindow.unmaximize();
-}
-
-export function is_override_redirect(metaWindow) {
-    // Note: is_overrride_redirect() seem to be false for all wayland windows
-    const windowType = metaWindow.windowType;
-    return (
-        metaWindow.is_override_redirect() ||
-        windowType === Meta.WindowType.DROPDOWN_MENU ||
-        windowType === Meta.WindowType.TOOLTIP
-    );
-}
-
 export function registerWindow(metaWindow) {
     if (is_override_redirect(metaWindow)) {
         return false;
@@ -4590,14 +4638,6 @@ class SaveState {
 }
 
 /**
- * Return the currently focused monitor (or more specifically, the current
- * active space's monitor).
- */
-export function focusMonitor() {
-    return spaces?.activeSpace?.monitor;
-}
-
-/**
  * Convenience method to run a callback method when an actor is shown the stage.
  * Uses a `connectOneShot` signal.
  * @param actor
@@ -5008,270 +5048,6 @@ Opening "${metaWindow?.title}" on current space.`);
     }
 }
 
-/**
- * Gets the window index to add a new window in the space:
- * { RIGHT: 0, LEFT: 1, START: 2, END: 3 };
- */
-export function getOpenWindowPositionIndex(space) {
-    let index = -1; // init (-1 -> at beginning)
-    if (space?.selectedWindow) {
-        index = space.indexOf(space.selectedWindow);
-    }
-
-    const pos = Settings.prefs.open_window_position;
-    switch (pos) {
-    case Settings.OpenWindowPositions.LEFT:
-        return index;
-    case Settings.OpenWindowPositions.START:
-        return 0;
-    case Settings.OpenWindowPositions.END:
-        // get number of columns in space
-        return space.length + 1;
-    default:
-        return index + 1;
-    }
-}
-
-export function animateDown(metaWindow) {
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
-    Easer.addEase(metaWindow.clone, {
-        y: workArea.y,
-        time: Settings.prefs.animation_time,
-    });
-}
-
-export function ensuredX(meta_window, space) {
-    let index = space.indexOf(meta_window);
-    let last = space.selectedWindow;
-    let lastIndex = space.indexOf(last);
-    let neighbour = Math.abs(lastIndex - index) <= 1;
-
-    let monitor = space.monitor;
-    let frame = meta_window.get_frame_rect();
-    let clone = meta_window.clone;
-    const width = (WindowState.isResizing(meta_window) && meta_window._targetWidth > 0)
-        ? meta_window._targetWidth
-        : frame.width;
-
-    let x;
-    if (neighbour || space.isVisible(meta_window) || meta_window.lastFrame === undefined)
-        x = Math.round(clone.targetX) + space.targetX;
-    else
-        x = meta_window.lastFrame.x - monitor.x;
-    let workArea = space.workArea();
-    let min = workArea.x;
-    let max = min + workArea.width;
-
-    if (space.focusMode === FocusModes.CENTER) {
-        // window switching should centre focus
-        x = workArea.x + Math.round(workArea.width / 2 - width / 2);
-    } else if (meta_window.fullscreen) {
-        x = 0;
-    } else if (space.focusMode === FocusModes.EDGE) {
-        // Align to the closest edge, with special cases for
-        // only (center), first (left), and last (right) windows
-        if (index === 0 && space.length === 1)
-            x = min + Math.round((workArea.width - width) / 2);
-        else if (index === 0 || (Math.abs(x - min) < Math.abs(x + width - max) &&
-            index !== space.length - 1))
-            x = min + Settings.prefs.horizontal_margin;
-        else
-            x = max - Settings.prefs.horizontal_margin - width;
-    } else if (width > workArea.width * 0.9 - 2 * (Settings.prefs.horizontal_margin + Settings.prefs.window_gap)) {
-        // Consider the window to be wide and center it
-        x = min + Math.round((workArea.width - width) / 2);
-    } else if (x + Settings.prefs.horizontal_margin + width > max) {
-        // Align to the right prefs.horizontal_margin
-        x = max - Settings.prefs.horizontal_margin - width;
-    } else if (x < min + Settings.prefs.horizontal_margin) {
-        // Align to the left prefs.horizontal_margin
-        x = min + Settings.prefs.horizontal_margin;
-    } else if (x + width === max) {
-        // When opening new windows at the end, in the background, we want to
-        // show some minimup margin
-        x = max - Settings.prefs.minimum_margin - width;
-    } else if (x === min) {
-        // Same for the start (though the case isn't as common)
-        x = min + Settings.prefs.minimum_margin;
-    }
-
-    return x;
-}
-
-/**
-   Make sure that `meta_window` is in view, scrolling the space if needed.
- * @param meta_window
- * @param {Space} space
- * @param {Object} options
- * @param {boolean} options.force
- * @param {boolean} options.moveto if true, executes a move_to animated action
- * @returns
- */
-export function ensureViewport(meta_window, space, options = {}) {
-    space = space ?? spaces.spaceOfWindow(meta_window);
-    let force = options?.force ?? false;
-    let moveto = options?.moveto ?? true;
-    let animate = options?.animate ?? true;
-    let ensureAnimation = options.ensureAnimation ?? Settings.EnsureViewportAnimation.TRANSLATE;
-    let callback = options.callback ?? function () { };
-
-    let index = space.indexOf(meta_window);
-    if (index === -1 || space.length === 0)
-        return undefined;
-
-    if (space.selectedWindow.fullscreen &&
-        !meta_window.fullscreen) {
-        animateDown(space.selectedWindow);
-    }
-    let x = ensuredX(meta_window, space);
-
-    space.selectedWindow = meta_window;
-    let selected = space.selectedWindow;
-    if (!inPreview && selected.fullscreen) {
-        let y = 0;
-        let currentTargetY = Easer.getTarget(selected.clone, 'y');
-        if (!space.isVisible(selected)) {
-            NiriDriver.cancelProperty(selected.clone, 'y');
-            selected.clone.y = y;
-        } else if (currentTargetY !== y && Math.abs(selected.clone.y - y) > 1e-3) {
-            Easer.springTo(selected.clone, { y }, NIRI_PRESETS.windowMovement, {
-                snapToPixel: true,
-                scaleFactor: getMonitorScaleFactor(space.monitor),
-                onComplete: space.moveDone.bind(space),
-            });
-        }
-    }
-
-    if (moveto) {
-        move_to(space, meta_window, {
-            x,
-            force,
-            animate,
-            ensureAnimation,
-            preset: options.preset,
-            callback,
-        });
-    }
-
-    selected.raise();
-    Utils.actor_raise(selected.clone);
-    updateSelection(space, meta_window);
-    space.emit('select');
-}
-
-export function updateSelection(space, metaWindow) {
-    if (!metaWindow) {
-        return;
-    }
-    let clone = metaWindow.clone;
-    let cloneActor = clone.cloneActor;
-
-    // first set all selections inactive
-    // this means not active workspaces are shown as inactive
-    setAllWorkspacesInactive();
-
-    // if metawindow has transient window(s) and it's NOT focused,
-    // don't update visual selection (since transient is actually focused)
-    if (hasTransient(metaWindow) && metaWindow !== display.focus_window) {
-        space.setSelectionInactive();
-    }
-    else {
-        // then set the new selection active
-        space.setSelectionActive();
-    }
-
-    space.updateWindowPositionBar();
-
-    if (space.selection.get_parent() === clone)
-        return;
-    Utils.actor_reparent(space.selection, clone);
-    clone.set_child_below_sibling(space.selection, cloneActor);
-    allocateClone(metaWindow);
-}
-
-/**
- * Move the column containing @meta_window to x, y and propagate the change
- * in @space. Coordinates are relative to monitor and y is optional.
- */
-export function move_to(space, metaWindow, options = {}) {
-    let x = options.x ?? 0;
-    let force = options.force ?? false;
-    let animate = options.animate ?? true;
-    let ensureAnimation = options.ensureAnimation ?? Settings.EnsureViewportAnimation.TRANSLATE;
-    let callback = options.callback ?? function () { };
-    if (space.indexOf(metaWindow) === -1)
-        return;
-
-    const scaleFactor = getMonitorScaleFactor(space.monitor);
-    const preset = options.preset || NIRI_PRESETS.horizontalViewMovement;
-    const hasInitialVelocity = options.initialVelocity !== undefined &&
-        Math.abs(options.initialVelocity) >= 1.0;
-
-    let clone = metaWindow.clone;
-    let target = snapToPhysicalPixel(x - clone.targetX, scaleFactor);
-    if (Math.abs(target - space.targetX) <= 1e-3 && !force && !hasInitialVelocity) {
-        options.onStopped?.(true);
-        space.moveDone();
-        callback();
-        return;
-    }
-
-    const done = () => {
-        space.moveDone();
-        space.fixOverlays(metaWindow);
-        callback();
-    };
-
-    space.targetX = target;
-    if ((Math.abs(space.cloneContainer.x - target) <= 1e-3 && !hasInitialVelocity) ||
-        Main.overview.visible) {
-        // Do the move immediately, and let the overview take care of animation
-        Easer.removeEase(space.cloneContainer);
-        space.cloneContainer.x = target;
-        if (Main.overview.visible)
-            space.syncWindowFrames();
-        options.onStopped?.(true);
-        done();
-        return;
-    }
-
-    // if here need to animate
-    space.startAnimate();
-    if (!animate ||
-        ensureAnimation === Settings.EnsureViewportAnimation.NONE) {
-        Easer.removeEase(space.cloneContainer);
-        space.cloneContainer.x = target;
-        Easer.addEase(space.cloneContainer, {
-            instant: true,
-            onStopped: options.onStopped,
-            onComplete: () => done(),
-        });
-    }
-    else if (ensureAnimation === Settings.EnsureViewportAnimation.FADE) {
-        Easer.removeEase(space.cloneContainer);
-        space.cloneContainer.x = target;
-        space.cloneContainer.opacity = 0;
-        Easer.addEase(space.cloneContainer, {
-            opacity: 255,
-            time: Settings.prefs.animation_time,
-            onStopped: options.onStopped,
-            onComplete: () => done(),
-        });
-    }
-    else {
-        Easer.springTo(space.cloneContainer, { x: target }, preset, {
-            initialVelocities: options.initialVelocity !== undefined
-                ? { x: options.initialVelocity }
-                : null,
-            snapToPixel: true,
-            scaleFactor,
-            onStopped: options.onStopped,
-            onComplete: () => done(),
-        });
-    }
-}
-
 export function grabBegin(metaWindow, type) {
     switch (type) {
     case Meta.GrabOp.COMPOSITOR:
@@ -5338,36 +5114,6 @@ export function grabEnd(_metaWindow, _type) {
 
     inGrab.end();
     inGrab = false;
-}
-
-/**
- * Sets the selected window on other workspaces inactive.
- * Particularly noticable with multi-monitor setups.
- */
-export function setAllWorkspacesInactive() {
-    spaces.forEach(s => s.setSelectionInactive());
-}
-
-/**
- * Returns the default focus mode (can be user-defined).
- */
-export function getDefaultFocusMode() {
-    // find matching focus mode
-    const mode = Settings.prefs.default_focus_mode;
-    const modes = FocusModes;
-    let result = null;
-    Object.entries(modes).forEach(([k, v]) => {
-        if (v === mode) {
-            result = k;
-        }
-    });
-
-    // if found return, otherwise return default
-    if (result) {
-        return modes[result];
-    } else {
-        return modes.DEFAULT;
-    }
 }
 
 // `MetaWindow::focus` handling
@@ -5585,902 +5331,4 @@ export function animateWindow(metaWindow) {
 export function isWindowAnimating(metaWindow) {
     let clone = metaWindow.clone;
     return clone.get_parent() && clone.cloneActor.visible;
-}
-
-function getEffectiveFrameSize(metaWindow, frame) {
-    const target = NiriTransitions.getResizeTarget(metaWindow);
-    return target ?? { width: frame.width, height: frame.height };
-}
-
-export function toggleMaximizeHorizontally(metaWindow) {
-    metaWindow = metaWindow || display.focus_window;
-
-    if (isMaximized(metaWindow)) {
-        // ASSUMPTION: MaximizeFlags.HORIZONTALLY is not used
-        unmaximize(metaWindow);
-        metaWindow.unmaximizedRect = null;
-        return;
-    }
-
-    let maxWidthPrc = Settings.prefs.maximize_width_percent;
-    // add some sane limits to width percents: 0.5 <= x <= 1.0
-    maxWidthPrc = Math.max(0.5, maxWidthPrc);
-    maxWidthPrc = Math.min(1.0, maxWidthPrc);
-
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    let reqWidth = Math.round(maxWidthPrc * workArea.width - Settings.prefs.horizontal_margin * 2);
-
-    // Some windows only resize in increments > 1px so we can't rely on a precise width
-    // Hopefully this heuristic is good enough
-    let isFullWidth = (reqWidth - curWidth) < sizeSlack;
-
-    if (isFullWidth && metaWindow.unmaximizedRect) {
-        let unmaximizedRect = metaWindow.unmaximizedRect;
-        metaWindow.unmaximizedRect = null;
-        NiriTransitions.animateManualResize(
-            metaWindow, space, unmaximizedRect.width, curHeight, {
-                targetX: unmaximizedRect.x,
-                targetY: frame.y,
-                cropOnGrow: true,
-            }
-        );
-    } else {
-        let x = workArea.x + space.monitor.x + Settings.prefs.horizontal_margin;
-        if (!metaWindow.unmaximizedRect)
-            metaWindow.unmaximizedRect = frame;
-        NiriTransitions.animateManualResize(metaWindow, space, reqWidth, curHeight, {
-            targetX: x,
-            targetY: frame.y,
-            cropOnGrow: true,
-        });
-    }
-}
-
-export function resizeHInc(metaWindow) {
-    metaWindow = metaWindow || display.focus_window;
-    if (!metaWindow)
-        return;
-
-    const space = spaces.spaceOfWindow(metaWindow);
-    const i = space ? space.indexOf(metaWindow) : -1;
-    if (i > -1 && space[i].length === 1)
-        return;
-
-    const frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    const workArea = space
-        ? space.workArea()
-        : metaWindow.get_workspace().get_work_area_for_monitor(metaWindow.get_monitor());
-
-    const maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-    const step = Math.floor(maxHeight * 0.1);
-    const currentHeight = Math.round(curHeight / step) * step;
-    const targetHeight = Math.min(currentHeight + step, maxHeight);
-    const targetY = frame.y;
-
-    if (isMaximized(metaWindow))
-        unmaximize(metaWindow);
-
-    NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
-        targetX: frame.x,
-        targetY,
-        cropOnGrow: true,
-    });
-}
-
-export function resizeHDec(metaWindow) {
-    metaWindow = metaWindow || display.focus_window;
-    if (!metaWindow)
-        return;
-
-    const space = spaces.spaceOfWindow(metaWindow);
-    const i = space ? space.indexOf(metaWindow) : -1;
-    if (i > -1 && space[i].length === 1)
-        return;
-
-    const frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    const workArea = space
-        ? space.workArea()
-        : metaWindow.get_workspace().get_work_area_for_monitor(metaWindow.get_monitor());
-
-    const maxHeight = workArea.height - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-    const step = Math.floor(maxHeight * 0.1);
-    const currentHeight = Math.round(curHeight / step) * step;
-    const minHeight = step;
-    const targetHeight = Math.max(currentHeight - step, minHeight);
-    const targetY = frame.y;
-
-    if (isMaximized(metaWindow))
-        unmaximize(metaWindow);
-
-    NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
-        targetX: frame.x,
-        targetY,
-        cropOnGrow: true,
-    });
-}
-
-export function resizeWInc(metaWindow) {
-    metaWindow = metaWindow || display.focus_window;
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
-
-    let maxWidth = workArea.width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-    let step = Math.floor(maxWidth * 0.1);
-    let currentWidth = Math.round(curWidth / step) * step;
-    let targetWidth = Math.min(currentWidth + step, maxWidth);
-    let targetX = frame.x;
-
-    if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow);
-    }
-
-    // Space.layout will ensure the window is moved if necessary
-    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
-        targetX,
-        targetY: frame.y,
-        cropOnGrow: true,
-    });
-}
-
-export function resizeWDec(metaWindow) {
-    metaWindow = metaWindow || display.focus_window;
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
-
-    let maxWidth = workArea.width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-    let step = Math.floor(maxWidth * 0.1);
-    let currentWidth = Math.round(curWidth / step) * step;
-    let minWidth = step;
-    let targetWidth = Math.max(currentWidth - step, minWidth);
-    let targetX = frame.x;
-
-    if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow);
-    }
-
-    // Space.layout will ensure the window is moved if necessary
-    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
-        targetX,
-        targetY: frame.y,
-        cropOnGrow: true,
-    });
-}
-
-export function getCycleWindowWidths(metaWindow) {
-    let steps = Settings.prefs.cycle_width_steps;
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
-
-    if (steps[0] <= 1) {
-        // Steps are specifed as ratios -> convert to pixels
-        // Make sure two windows of "compatible" width will have room:
-        let availableWidth = workArea.width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-        steps = steps.map(x => Math.floor(x * availableWidth));
-    }
-
-    return steps;
-}
-
-export function cycleWindowWidth(metawindow) {
-    return cycleWindowWidthDirection(metawindow, CycleWindowSizesDirection.FORWARD);
-}
-
-export function cycleWindowWidthBackwards(metawindow) {
-    return cycleWindowWidthDirection(metawindow, CycleWindowSizesDirection.BACKWARDS);
-}
-
-export function cycleWindowWidthDirection(metaWindow, direction) {
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-    let space = spaces.spaceOfWindow(metaWindow);
-    let workArea = space.workArea();
-    workArea.x += space.monitor.x;
-
-    let findFn = direction === CycleWindowSizesDirection.FORWARD ? Lib.findNext : Lib.findPrev;
-
-    // 10px slack to avoid locking up windows that only resize in increments > 1px
-    let targetWidth = Math.min(
-        findFn(curWidth, getCycleWindowWidths(metaWindow), sizeSlack),
-        workArea.width
-    );
-
-    let targetX = frame.x;
-
-    if (Scratch.isScratchWindow(metaWindow)) {
-        if (targetX + targetWidth > workArea.x + workArea.width - Settings.prefs.minimum_margin) {
-            // Move the window so it remains fully visible
-            targetX = workArea.x + workArea.width - Settings.prefs.minimum_margin - targetWidth;
-        }
-    }
-
-    if (isMaximized(metaWindow)) {
-        unmaximize(metaWindow);
-    }
-
-    // Space.layout will ensure the window is moved if necessary
-    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
-        targetX,
-        targetY: frame.y,
-        cropOnGrow: true,
-    });
-}
-
-export function cycleWindowHeight(metawindow) {
-    return cycleWindowHeightDirection(metawindow, CycleWindowSizesDirection.FORWARD);
-}
-
-export function cycleWindowHeightBackwards(metawindow) {
-    return cycleWindowHeightDirection(metawindow, CycleWindowSizesDirection.BACKWARDS);
-}
-
-export function cycleWindowHeightDirection(metaWindow, direction) {
-    let steps = Settings.prefs.cycle_height_steps;
-    let frame = metaWindow.get_frame_rect();
-    const { width: curWidth, height: curHeight } = getEffectiveFrameSize(metaWindow, frame);
-
-    let space = spaces.spaceOfWindow(metaWindow);
-    let i = space ? space.indexOf(metaWindow) : -1;
-
-    let findFn = direction === CycleWindowSizesDirection.FORWARD ? Lib.findNext : Lib.findPrev;
-
-    function calcTargetHeight(available) {
-        let targetHeight;
-        if (steps[0] <= 1) { // ratio steps
-            let targetR = findFn(curHeight / available, steps, sizeSlack / available);
-            targetHeight = Math.floor(targetR * available);
-        } else { // pixel steps
-            targetHeight = findFn(curHeight, steps, sizeSlack);
-        }
-        return Math.min(targetHeight, available);
-    }
-
-    if (i > -1) {
-        if (space[i].length > 1) {
-            const available = space.workArea().height - (space[i].length - 1) * Settings.prefs.window_gap;
-            const targetHeight = calcTargetHeight(available);
-            const allocate = (column, avail) => {
-                avail -= (column.length - 1) * Settings.prefs.window_gap;
-                return column.map(mw => {
-                    if (mw === metaWindow) {
-                        return targetHeight;
-                    } else {
-                        return Math.floor((avail - targetHeight) / (column.length - 1));
-                    }
-                });
-            };
-            NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
-                targetX: frame.x,
-                targetY: frame.y,
-                cropOnGrow: true,
-                customAllocators: { [i]: allocate },
-            });
-        }
-    } else {
-        // Not in tiling
-        const workspace = metaWindow.get_workspace();
-        const available = workspace.get_work_area_for_monitor(metaWindow.get_monitor()).height;
-        const targetHeight = calcTargetHeight(available);
-        if (isMaximized(metaWindow))
-            unmaximize(metaWindow);
-        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
-            targetX: frame.x,
-            targetY: frame.y,
-            cropOnGrow: true,
-        });
-    }
-}
-
-export function activateNthWindow(n, space) {
-    space = space || spaces.activeSpace;
-    let nth = space[n][0];
-    ensureViewport(nth, space);
-}
-
-export function activateFirstWindow(_mw, space) {
-    space = space || spaces.activeSpace;
-    activateNthWindow(0, space);
-}
-
-export function activateLastWindow(_mw, space) {
-    space = space || spaces.activeSpace;
-    activateNthWindow(space.length - 1, space);
-}
-
-/**
- * Calls `activateWindow` only after an actor is visible and rendered on the stage.
- * The standard `Main.activateWindow(mw)` should be used in general, but this method
- * may be requried under certain use cases (such as activating a floating window
- * programmatically before it's rendered, see
- * https://github.com/paperwm/PaperWM/issues/448 for details).
- */
-function activateWindowAfterRendered(actor, mw) {
-    callbackOnActorShow(actor, () => {
-        Main.activateWindow(mw);
-    });
-}
-
-/**
- * Centers the currently selected window.
- */
-export function centerWindow(metaWindow, horizontal = true, vertical = false, preset = undefined, animate = true) {
-    const frame = metaWindow.get_frame_rect();
-    const space = spaces.spaceOfWindow(metaWindow);
-    const monitor = space.monitor;
-    const workArea = space.workArea();
-    const width = (WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0)
-        ? metaWindow._targetWidth
-        : frame.width;
-
-    const targetX = horizontal ? workArea.x + Math.round((workArea.width - width) / 2) : frame.x;
-    let targetY = vertical ? workArea.y + Math.round((workArea.height - frame.height) / 2) : frame.y;
-    targetY = Math.max(targetY, workArea.y);
-    if (space.indexOf(metaWindow) === -1) {
-        Scratch.easeScratch(metaWindow, targetX + monitor.x, targetY + monitor.y);
-    } else {
-        move_to(space, metaWindow, {
-            x: targetX,
-            animate,
-            preset,
-        });
-    }
-}
-
-/**
- * Activates the window under the mouse cursor, if any.
- */
-export function activateWindowUnderCursor(metaWindow, space) {
-    const [gx, gy] = global.get_pointer();
-    const [, x, y] = space.actor.transform_stage_point(gx, gy);
-    const mw = space?.getWindowAtPoint(x, y);
-    if (mw) {
-        ensureViewport(mw, space);
-    }
-}
-
-/**
- * Sets the focus mode for a space.
- * @param {FocusModes} mode
- * @param {Space} space
- */
-export function setFocusMode(mode, space) {
-    space = space ?? spaces.activeSpace;
-    space.focusMode = mode;
-    space.focusModeIcon.setMode(mode);
-    if (space.hasTopBar) {
-        Topbar.focusButton.setFocusMode(mode);
-    }
-
-    const workArea = space.workArea();
-    const selectedWin = space.selectedWindow;
-    // if centre also center selectedWindow
-    switch (mode) {
-    case FocusModes.CENTER:
-        if (selectedWin) {
-            // check it closer to min or max of workArea
-            const frame = selectedWin.get_frame_rect();
-            const winMidpoint = space.visibleX(selectedWin) + frame.width / 2;
-            const workAreaMidpoint = workArea.width / 2;
-            if (winMidpoint <= workAreaMidpoint) {
-                space.unfocusXPosition = 0;
-            } else {
-                space.unfocusXPosition = workArea.width;
-            }
-            centerWindow(selectedWin);
-        }
-        break;
-    default:
-        // for other modes run a `layout` call to action the mode
-        space.layout();
-        break;
-    }
-
-    // if normal and has saved x position from previous
-    // eslint-disable-next-line eqeqeq
-    if (mode === FocusModes.DEFAULT && space.unfocusXPosition != null) {
-        // if window is first, move to left edge
-        let position;
-        // eslint-disable-next-line eqeqeq
-        if (space.indexOf(selectedWin) == 0) {
-            position = 0;
-        }
-        // if windows is last, move to right edge
-        // eslint-disable-next-line eqeqeq
-        else if (space.indexOf(selectedWin) == space.length - 1) {
-            position = workArea.width;
-        }
-        else {
-            position = space.unfocusXPosition;
-        }
-        // do the move
-        move_to(space, space.selectedWindow, { x: position });
-        ensureViewport(space.selectedWindow, space, { force: true });
-        space.unfocusXPosition = null;
-    }
-}
-
-/**
- * Switches to the next focus mode for a space.
- * @param {Space} space
- */
-export function switchToNextFocusMode(space) {
-    space = space ?? spaces.activeSpace;
-    const numModes = Object.keys(FocusModes).length;
-    // for currMode we switch to 1-based to use it validly in remainder operation
-    const currMode = Object.values(FocusModes).indexOf(space.focusMode) + 1;
-    const nextMode = currMode % numModes;
-    setFocusMode(nextMode, space);
-}
-
-/**
- * "Fit" values such that they sum to `targetSum`
- */
-export function fitProportionally(values, targetSum) {
-    let sum = Lib.sum(values);
-    let weights = values.map(v => v / sum);
-
-    let fitted = Lib.zip(values, weights).map(
-        ([_h, w]) => Math.round(targetSum * w)
-    );
-    let r = targetSum - Lib.sum(fitted);
-    fitted[0] += r;
-    return fitted;
-}
-
-export function allocateDefault(column, availableHeight, selectedWindow) {
-    if (column.length === 1) {
-        return [availableHeight];
-    } else {
-        // Distribute available height amongst non-selected windows in proportion to their existing height
-        const gap = Settings.prefs.window_gap;
-        const minHeight = 50;
-
-        const heightOf = mw => {
-            return mw._targetHeight || mw.get_frame_rect().height;
-        };
-
-        const k = selectedWindow && column.indexOf(selectedWindow);
-        const selectedHeight = selectedWindow && heightOf(selectedWindow);
-
-        let nonSelected = column.slice();
-        if (selectedWindow)
-            nonSelected.splice(k, 1);
-
-        const nonSelectedHeights = nonSelected.map(heightOf);
-        let availableForNonSelected = Math.max(
-            0,
-            availableHeight -
-            (column.length - 1) * gap -
-            (selectedWindow ? selectedHeight : 0)
-        );
-
-        const deficit = Math.max(
-            0, nonSelected.length * minHeight - availableForNonSelected);
-
-        let heights = fitProportionally(
-            nonSelectedHeights,
-            availableForNonSelected + deficit
-        );
-
-        if (selectedWindow)
-            heights.splice(k, 0, selectedHeight - deficit);
-
-        return heights;
-    }
-}
-
-export function allocateEqualHeight(column, available) {
-    available -= (column.length - 1) * Settings.prefs.window_gap;
-    return column.map(_ => Math.floor(available / column.length));
-}
-
-/**
- * "Slurps" a window into the currently active column, vertically
- * stacking it.
- * @param {Meta.Window} metaWindow
- * @param {Boolean} below
- * @returns
- */
-export function slurp(metaWindow, insertAt = SlurpInsertPosition.BOTTOM) {
-    if (!metaWindow) {
-        return;
-    }
-
-    const space = spaces.spaceOfWindow(metaWindow);
-    if (!space) {
-        return;
-    }
-
-    const index = space.indexOf(metaWindow);
-    let to, from, metaWindowToSlurp;
-
-    if (space.length < 2) {
-        return;
-    }
-
-    // get current direction mode
-    const direction = Settings.prefs.open_window_position;
-    switch (direction) {
-    case Settings.OpenWindowPositions.LEFT:
-    case Settings.OpenWindowPositions.START:
-        to = index;
-        from = index - 1;
-        break;
-    case Settings.OpenWindowPositions.RIGHT:
-    case Settings.OpenWindowPositions.END:
-    default:
-        to = index;
-        from = index + 1;
-        break;
-    }
-
-    metaWindowToSlurp = space[from]?.[0];
-    if (!metaWindowToSlurp) {
-        return;
-    }
-
-    // slurping fullscreen windows is trouble, unfullscreen when slurping
-    if (metaWindowToSlurp?.fullscreen) {
-        metaWindowToSlurp.unmake_fullscreen();
-    }
-
-    const spaceTo = space[to];
-    const rowIndex = spaceTo.indexOf(metaWindow);
-    switch (insertAt) {
-    case SlurpInsertPosition.ABOVE:
-        spaceTo.splice(rowIndex, 0, metaWindowToSlurp);
-        break;
-    case SlurpInsertPosition.BELOW:
-        spaceTo.splice(rowIndex + 1, 0, metaWindowToSlurp);
-        break;
-    case SlurpInsertPosition.TOP:
-        spaceTo.unshift(metaWindowToSlurp);
-        break;
-    case SlurpInsertPosition.BOTTOM:
-    default:
-        spaceTo.push(metaWindowToSlurp);
-        break;
-    }
-
-    { // Remove the slurped window
-        const column = space[from];
-        const row = column.indexOf(metaWindowToSlurp);
-        column.splice(row, 1);
-
-        // if from column is now empty, remove column from space
-        if (column.length === 0) {
-            space.splice(from, 1);
-        }
-
-        // with column removed, `to` column may have changed
-        to = space.indexOf(metaWindow);
-    }
-
-    // after columns have slurped, "to" index may have changed
-    space.layout(true, {
-        customAllocators: {
-            [to]: allocateEqualHeight,
-        },
-        ensure: false,
-        preset: NIRI_PRESETS.windowResize,
-    });
-}
-
-/**
- * Barfs (expels) a specific window from a column.
- * @param {Meta.Window} metaWindow
- * @returns
- */
-export function barf(metaWindow, expelWindow) {
-    if (!metaWindow)
-        return;
-
-    const space = spaces.spaceOfWindow(metaWindow);
-    const index = space.indexOf(metaWindow);
-    if (index === -1)
-        return;
-
-    const column = space[index];
-    if (column.length < 2)
-        return;
-
-    let to;
-    const direction = Settings.prefs.open_window_position;
-    switch (direction) {
-    case Settings.OpenWindowPositions.LEFT:
-    case Settings.OpenWindowPositions.START:
-        to = index; // if left then current index will increment
-        break;
-    case Settings.OpenWindowPositions.RIGHT:
-    case Settings.OpenWindowPositions.END:
-    default:
-        to = index + 1;
-        break;
-    }
-
-    // // remove metawindow from column
-    if (expelWindow) {
-        // remove expelWindow from current column
-        const indexOfWindow = column.indexOf(expelWindow);
-        column.splice(indexOfWindow, 1);
-    }
-    else {
-        // remove from bottom
-        expelWindow = column.splice(-1, 1)[0];
-    }
-    space.splice(to, 0, [expelWindow]);
-
-    const remainingCol = space.indexOf(metaWindow);
-    space.layout(true, {
-        customAllocators: remainingCol !== -1 ? { [remainingCol]: allocateEqualHeight } : undefined,
-        preset: NIRI_PRESETS.windowResize,
-    });
-}
-
-export function selectPreviousSpace(_mw, _space) {
-    spaces.selectStackSpace(Meta.MotionDirection.DOWN);
-}
-
-export function selectPreviousSpaceBackwards(_mw, _space) {
-    spaces.selectStackSpace(Meta.MotionDirection.UP);
-}
-
-export function movePreviousSpace(_mw, _space) {
-    spaces.selectStackSpace(Meta.MotionDirection.DOWN, true);
-}
-
-export function movePreviousSpaceBackwards(_mw, _space) {
-    spaces.selectStackSpace(Meta.MotionDirection.UP, true);
-}
-
-export function selectDownSpace(mw, space, fromAllMonitors) {
-    spaces.selectSequenceSpace(Meta.MotionDirection.DOWN, false, fromAllMonitors);
-}
-
-export function selectUpSpace(mw, space, fromAllMonitors) {
-    spaces.selectSequenceSpace(Meta.MotionDirection.UP, false, fromAllMonitors);
-}
-
-export function switchDownOrElseWorkspace(mw, space) {
-    if (!space.switchDown(false))
-        selectDownSpace(mw, space, false);
-}
-
-export function switchUpOrElseWorkspace(mw, space) {
-    if (!space.switchUp(false))
-        selectUpSpace(mw, space, false);
-}
-
-export function moveDownSpace(_mw, _space) {
-    spaces.selectSequenceSpace(Meta.MotionDirection.DOWN, true);
-}
-
-export function moveUpSpace(_mw, _space) {
-    spaces.selectSequenceSpace(Meta.MotionDirection.UP, true);
-}
-
-/**
-   Detach the @metaWindow, storing it at the bottom right corner while
-   navigating. When done, insert all the detached windows again.
- */
-export function takeWindow(metaWindow, space, options = {}) {
-    space = space ?? spaces.selectedSpace;
-    metaWindow = metaWindow ?? space.selectedWindow;
-    const navigator = options?.navigator ?? Navigator.getNavigator();
-    const existing = options?.existing ?? false;
-
-    if (!existing && !space.removeWindow(metaWindow))
-        return;
-
-    // setup animate function
-    const animateTake = (window, existing) => {
-        navigator._moving.push(window);
-        if (!existing) {
-            Utils.actor_add_child(backgroundGroup, metaWindow.clone);
-        }
-
-        const lowest = navigator._moving[navigator._moving.length - 2];
-        lowest && backgroundGroup.set_child_below_sibling(
-            window.clone,
-            lowest.clone);
-        const point = space.cloneContainer.apply_relative_transform_to_point(
-            backgroundGroup, new Graphene.Point3D({
-                x: window.clone.x,
-                y: window.clone.y,
-            }));
-
-        if (!existing) {
-            window.clone.set_position(point.x, point.y);
-        }
-
-        let x = Math.round(space.monitor.x + space.monitor.width -
-            (0.08 * space.monitor.width * (1 + navigator._moving.length)));
-        let y = Math.round(space.monitor.y + space.monitor.height * 2 / 3) +
-            16 * navigator._moving.length;
-        animateWindow(window);
-        Easer.addEase(window.clone,
-            {
-                x, y,
-                time: Settings.prefs.animation_time,
-            });
-    };
-
-    if (!navigator._moving) {
-        navigator.showTakeHint(true);
-        navigator._moving = [];
-
-        const selectedSpace = () => spaces.selectedSpace;
-        const changeSpace = metaWindow => {
-            const space = selectedSpace();
-            if (spaces.spaceOfWindow(metaWindow) !== space) {
-                metaWindow.change_workspace(space.workspace);
-            }
-        };
-
-        /**
-         * Cycling function which orders the navigator._moving
-         * array according to direction.
-         */
-        const cycler = order => {
-            order(navigator._moving);
-            const temparr = [...navigator._moving];
-            navigator._moving = [];
-            temparr.forEach(w => {
-                animateTake(w, true);
-            });
-        };
-
-        // get the action dispatcher signal to connect to
-        Navigator.getActionDispatcher(DispatcherMode.KEYBOARD)
-            .addKeypressCallback((_modmask, keysym, _event) => {
-                switch (keysym) {
-                case Clutter.KEY_space: {
-                    // remove the last window you got
-                    const pop = navigator._moving.pop();
-                    if (pop) {
-                        changeSpace(pop);
-                        insertWindow(pop, { existing: true, dropping: true });
-                        // make space selectedWindow (keeps index for next insert)
-                        selectedSpace().selectedWindow = pop;
-                        ensureViewport(pop);
-                    }
-                    // return true if this was actioned
-                    return true;
-                }
-
-                // cycle forwards through taken windows
-                case Clutter.KEY_Tab: {
-                    cycler(moving => moving.unshift(moving.pop()));
-                    return true;
-                }
-
-                // cycle backwards through taken windows (shift+tab)
-                case Clutter.KEY_ISO_Left_Tab: {
-                    cycler(moving => moving.push(moving.shift()));
-                    return true;
-                }
-
-                // close all taken windows
-                case Clutter.KEY_q: {
-                    navigator._moving.forEach(w => {
-                        changeSpace(w);
-                        insertWindow(
-                            w,
-                            {
-                                existing: true,
-                                dropping: true,
-                                dropCallback: mw => {
-                                    mw.delete(global.get_current_time());
-                                },
-                            });
-                    });
-
-                    navigator._moving = [];
-                    return true;
-                }
-
-                default:
-                    return false;
-                }
-            });
-
-        signals.connectOneShot(navigator, 'destroy', () => {
-            // ensure keyboard grabstate is dimissed (in case moving stopped via pointer)
-            Navigator.dismissDispatcher(DispatcherMode.KEYBOARD);
-            navigator.showTakeHint(false);
-
-            let selectedSpace = spaces.selectedSpace;
-            navigator._moving.forEach(w => {
-                changeSpace(w);
-                insertWindow(w, { existing: true, dropping: true });
-
-                // make space selectedWindow (keeps index for next insert)
-                selectedSpace.selectedWindow = w;
-            });
-
-            // activate last metaWindow after taken windows inserted
-            let firstWindow = navigator._moving.find(v => v !== undefined);
-            if (firstWindow) {
-                scheduleLater(Meta.LaterType.IDLE, () => {
-                    if (!spaces || WindowState.isUnmanaging(firstWindow))
-                        return;
-                    Main.activateWindow(firstWindow);
-                });
-            }
-
-            // clean up after move
-            navigator._moving = [];
-        });
-    }
-
-    animateTake(metaWindow, false);
-}
-
-/**
-   Sort the @windows based on their clone's stacking order
-   in @space.cloneContainer.
- */
-export function sortWindows(space, windows) {
-    if (windows.length === 1)
-        return windows;
-    let clones = windows.map(w => w.clone);
-    return space.cloneContainer.get_children()
-        .filter(c => clones.includes(c))
-        .map(c => c.meta_window);
-}
-
-export function rotated(list, dir = 1) {
-    return [].concat(
-        list.slice(dir),
-        list.slice(0, dir)
-    );
-}
-
-export function cycleWorkspaceSettings(dir = 1) {
-    let n = workspaceManager.get_n_workspaces();
-    let N = workspaceSettings.getWorkspaceList().get_strv('list').length;
-    let space = spaces.selectedSpace;
-    let wsI = space.index;
-
-    // 2 6 7 8   <-- indices
-    // x a b c   <-- settings
-    // a b c x   <-- rotated settings
-
-    let uuids = workspaceSettings.getWorkspaceList().get_strv('list');
-    // Work on tuples of [uuid, settings] since we need to uuid association
-    // in the last step
-    let settings = uuids.map(
-        uuid => [uuid, workspaceSettings.getWorkspaceSettingsByUUID(uuid)]
-    );
-    settings.sort((a, b) => a[1].get_int('index') - b[1].get_int('index'));
-
-    let unbound = settings.slice(n);
-    let strip = [settings[wsI]].concat(unbound);
-
-    strip = rotated(strip, dir);
-
-    let nextSettings = strip[0];
-    unbound = strip.slice(1);
-
-    nextSettings[1].set_int('index', wsI);
-    space.setSettings(nextSettings); // ASSUMPTION: ok that two settings have same index here
-
-    // Re-assign unbound indices:
-    for (let i = n; i < N; i++) {
-        unbound[i - n][1].set_int('index', i);
-    }
-    return space;
-}
-
-// Backward compatibility
-export function defwinprop(...args) {
-    return Settings.defwinprop(...args);
 }

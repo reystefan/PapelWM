@@ -14,6 +14,31 @@ import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';
 
 let switcherSettings;
+const activePopups = new Set();
+const pendingFadeOuts = new Set();
+
+function cleanupFadeOut(entry, callMoveDone = true) {
+    if (!pendingFadeOuts.has(entry))
+        return;
+    pendingFadeOuts.delete(entry);
+
+    const { fog, clone, space } = entry;
+    entry.fog = null;
+    entry.clone = null;
+    entry.space = null;
+
+    if (fog) {
+        Easer.removeEase(fog);
+        fog.destroy();
+    }
+    if (clone) {
+        clone.destroy();
+    }
+    if (callMoveDone && space && Tiling.spaces) {
+        space.moveDone();
+    }
+}
+
 export function enable() {
     switcherSettings = new Gio.Settings({
         schema_id: 'org.gnome.shell.app-switcher',
@@ -21,6 +46,28 @@ export function enable() {
 }
 
 export function disable() {
+    for (const popup of [...activePopups]) {
+        activePopups.delete(popup);
+        const { fog, clone } = popup;
+        popup.fog = null;
+        popup.clone = null;
+        popup.space = null;
+        if (fog) {
+            Easer.removeEase(fog);
+            fog.destroy();
+        }
+        if (clone) {
+            clone.destroy();
+        }
+        popup.destroy();
+    }
+    activePopups.clear();
+
+    for (const entry of [...pendingFadeOuts]) {
+        cleanupFadeOut(entry, false);
+    }
+    pendingFadeOuts.clear();
+
     switcherSettings = null;
 }
 
@@ -44,6 +91,7 @@ export const LiveAltTab = GObject.registerClass({
             this.space = Tiling.spaces.selectedSpace;
             this.monitor = Tiling.spaces.selectedSpace.monitor;
             super._init();
+            activePopups.add(this);
         }
 
         _getWindowList(reverse) {
@@ -166,26 +214,51 @@ export const LiveAltTab = GObject.registerClass({
         }
 
         _onDestroy() {
+            activePopups.delete(this);
             super._onDestroy();
-            Easer.addEase(this.fog, {
-                time: Settings.prefs.animation_time,
-                opacity: 0,
-                onStopped: () => {
-                    this.fog.destroy();
-                    this.fog = null;
-                    // this.space.cloneContainer.remove_effect(this.blur);
-                    this.clone && this.clone.destroy();
-                    this.clone = null;
-                    this.space.moveDone();
-                },
-            });
+
+            const { fog, clone, space } = this;
+            this.fog = null;
+            this.clone = null;
+            this.space = null;
+
+            if (!space || !Tiling.spaces) {
+                if (fog) {
+                    Easer.removeEase(fog);
+                    fog.destroy();
+                }
+                if (clone) {
+                    clone.destroy();
+                }
+                return;
+            }
+
+            const cloneX = clone?.x;
+            const cloneY = clone?.y;
+
+            if (fog) {
+                const entry = { fog, clone, space };
+                pendingFadeOuts.add(entry);
+                Easer.addEase(fog, {
+                    time: Settings.prefs.animation_time,
+                    opacity: 0,
+                    onStopped: () => cleanupFadeOut(entry, true),
+                });
+            } else if (clone) {
+                clone.destroy();
+            }
+
             let index = this.was_accepted ? this._selectedIndex : 0;
-            let to = this._switcherList.windows[index];
+            let to = this._switcherList?.windows[index];
+            if (!to)
+                return;
             Tiling.focus_handler(to);
             let actor = to.get_compositor_private();
-            if (this.was_accepted) {
-                actor.x = this.clone.x;
-                actor.y = this.clone.y;
+            if (!actor)
+                return;
+            if (this.was_accepted && cloneX !== undefined && cloneY !== undefined) {
+                actor.x = cloneX;
+                actor.y = cloneY;
             }
             actor.set_scale(1, 1);
         }

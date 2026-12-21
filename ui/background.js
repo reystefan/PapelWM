@@ -71,15 +71,20 @@ class BackgroundCache extends Signals.EventEmitter {
         this._fileMonitors = {};
         this._backgroundSources = {};
         this._animations = {};
+        this._idleIds = new Set();
+        this._cancellable = new Gio.Cancellable();
     }
 
     monitorFile(file) {
+        if (this._cancellable.is_cancelled())
+            return;
+
         let key = file.hash();
         if (this._fileMonitors[key])
             return;
 
         let monitor = file.monitor(Gio.FileMonitorFlags.NONE, null);
-        monitor.connect('changed',
+        let signalId = monitor.connect('changed',
             (obj, theFile, otherFile, eventType) => {
                 // Ignore CHANGED and CREATED events, since in both cases
                 // we'll get a CHANGES_DONE_HINT event when done.
@@ -88,40 +93,44 @@ class BackgroundCache extends Signals.EventEmitter {
                     this.emit('file-changed', file);
             });
 
-        this._fileMonitors[key] = monitor;
+        this._fileMonitors[key] = { monitor, signalId };
     }
 
     getAnimation(params) {
+        if (this._cancellable.is_cancelled())
+            return;
+
         params = Params.parse(params, {
             file: null,
             settingsSchema: null,
             onLoaded: null,
         });
 
+        const scheduleOnLoaded = () => {
+            if (!params.onLoaded || this._cancellable.is_cancelled())
+                return;
+            let id = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._idleIds.delete(id);
+                params.onLoaded(this._animations[params.settingsSchema]);
+                return GLib.SOURCE_REMOVE;
+            });
+            this._idleIds.add(id);
+            GLib.Source.set_name_by_id(id, '[gnome-shell] params.onLoaded');
+        };
+
         let animation = this._animations[params.settingsSchema];
         if (animation && _fileEqual0(animation.file, params.file)) {
-            if (params.onLoaded) {
-                let id = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                    params.onLoaded(this._animations[params.settingsSchema]);
-                    return GLib.SOURCE_REMOVE;
-                });
-                GLib.Source.set_name_by_id(id, '[gnome-shell] params.onLoaded');
-            }
+            scheduleOnLoaded();
             return;
         }
 
         animation = new Animation({ file: params.file });
 
-        animation.load_async(null, () => {
+        animation.load_async(this._cancellable, () => {
+            if (this._cancellable.is_cancelled())
+                return;
             this._animations[params.settingsSchema] = animation;
-
-            if (params.onLoaded) {
-                let id = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                    params.onLoaded(this._animations[params.settingsSchema]);
-                    return GLib.SOURCE_REMOVE;
-                });
-                GLib.Source.set_name_by_id(id, '[gnome-shell] params.onLoaded');
-            }
+            scheduleOnLoaded();
         });
     }
 
@@ -148,6 +157,28 @@ class BackgroundCache extends Signals.EventEmitter {
                 source.destroy();
             }
         }
+    }
+
+    destroy() {
+        this._cancellable.cancel();
+
+        for (const id of this._idleIds)
+            GLib.Source.remove(id);
+        this._idleIds.clear();
+
+        for (const key of Object.keys(this._fileMonitors)) {
+            const { monitor, signalId } = this._fileMonitors[key];
+            monitor.disconnect(signalId);
+            monitor.cancel();
+        }
+        this._fileMonitors = {};
+
+        for (const schema of Object.keys(this._backgroundSources))
+            this._backgroundSources[schema].destroy();
+        this._backgroundSources = {};
+
+        this._animations = {};
+        this.disconnectAll();
     }
 }
 
@@ -293,12 +324,27 @@ class BackgroundTextureCache {
     purge(file) {
         this._textures.delete(file.get_uri());
     }
+
+    destroy() {
+        this._textures.clear();
+    }
 }
 
 function getBackgroundTextureCache() {
     if (!_backgroundTextureCache)
         _backgroundTextureCache = new BackgroundTextureCache();
     return _backgroundTextureCache;
+}
+
+export function disable() {
+    if (_backgroundCache) {
+        _backgroundCache.destroy();
+        _backgroundCache = null;
+    }
+    if (_backgroundTextureCache) {
+        _backgroundTextureCache.destroy();
+        _backgroundTextureCache = null;
+    }
 }
 
 export const Background = GObject.registerClass({
@@ -477,6 +523,8 @@ export const Background = GObject.registerClass({
                 this._watchFile(file);
                 return getBackgroundTextureCache().load(file, this._cancellable);
             }));
+            if (this._cancellable.is_cancelled())
+                return;
             const textures = entries.map(entry => entry.texture);
             const colorState = entries[0]?.colorState ?? null;
 
@@ -552,6 +600,8 @@ export const Background = GObject.registerClass({
         try {
             const { texture, colorState } =
                 await getBackgroundTextureCache().load(file, this._cancellable);
+            if (this._cancellable.is_cancelled())
+                return;
             this.set_texture(texture, this._style, colorState);
             this._setLoaded();
         } catch (e) {
@@ -573,6 +623,9 @@ export const Background = GObject.registerClass({
             this._setLoaded();
             return;
         }
+
+        if (this._cancellable.is_cancelled())
+            return;
 
         const contentType = info.get_content_type();
         if (contentType === 'application/xml')

@@ -49,7 +49,6 @@ export function enable() {
 export function disable() {
     warpRipple?.destroy();
     warpRipple = null;
-    markNewClonesSignalId = null;
     inTouch = false;
     touchCoords = null;
 
@@ -168,39 +167,6 @@ export function toggleWindowBoxes(metaWindow) {
     boxes.forEach(box => global.stage.add_child(box));
     metaWindow._paperDebugBoxes = boxes;
     return boxes;
-}
-
-let markNewClonesSignalId = null;
-export function toggleCloneMarks() {
-    // NB: doesn't clean up signal on disable
-
-    function markCloneOf(metaWindow) {
-        if (metaWindow.clone) {
-            metaWindow.clone.opacity = 190;
-            metaWindow.clone.__oldOpacity = 190;
-            metaWindow.clone.background_color = color_from_string("red")[1];
-        }
-    }
-    function unmarkCloneOf(metaWindow) {
-        if (metaWindow.clone) {
-            metaWindow.clone.opacity = 255;
-            metaWindow.clone.__oldOpacity = 255;
-            metaWindow.clone.background_color = null;
-        }
-    }
-
-    let windows = Display.get_tab_list(Meta.TabList.NORMAL_ALL, null);
-
-    if (markNewClonesSignalId) {
-        Display.disconnect(markNewClonesSignalId);
-        markNewClonesSignalId = null;
-        windows.forEach(unmarkCloneOf);
-    } else {
-        markNewClonesSignalId = Display.connect_after(
-            "window-created", (_, mw) => markCloneOf(mw));
-
-        windows.forEach(markCloneOf);
-    }
 }
 
 export function isInRect(x, y, r) {

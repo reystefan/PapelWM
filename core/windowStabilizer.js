@@ -464,9 +464,13 @@ function scheduleTwoStageReveal(rec) {
         rec.timeoutId = 0;
     }
 
-    const laters = global.compositor.get_laters();
-    rec.laterId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
-        rec.laterId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+    if (rec.laterId) {
+        Utils.later_remove(rec.laterId);
+        rec.laterId = 0;
+    }
+
+    rec.laterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+        rec.laterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
             rec.laterId = 0;
             revealWindow(rec);
             return GLib.SOURCE_REMOVE;

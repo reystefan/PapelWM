@@ -26,6 +26,7 @@ function setCursorGrabbing(cursorType) {
 
 let dragDriftTimeout;
 const pendingGrabCleanups = new Set();
+const activeLaterIds = new Set();
 
 function cancelPendingGrabCleanups(targetWindow = null) {
     for (const entry of [...pendingGrabCleanups]) {
@@ -143,6 +144,10 @@ export function enable() {
 
 export function disable() {
     cancelPendingGrabCleanups();
+    for (const id of activeLaterIds) {
+        Utils.later_remove(id);
+    }
+    activeLaterIds.clear();
     grabbed = null;
     Utils.timeout_remove(dragDriftTimeout);
     dragDriftTimeout = null;
@@ -689,11 +694,13 @@ export class MoveGrab {
             this.initialSpace.layout();
         }
         // ensure window is properly activated after layout/ensureViewport tweens
-        Utils.later_add(Meta.LaterType.IDLE, () => {
+        const activateLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            activeLaterIds.delete(activateLaterId);
             if (!WindowState.isUnmanaging(metaWindow) && metaWindow?.get_workspace())
                 Main.activateWindow(metaWindow);
             return GLib.SOURCE_REMOVE;
         });
+        activeLaterIds.add(activateLaterId);
 
         // // Make sure the window is on the correct workspace.
         // // If the window is transient this will take care of its parent too.

@@ -28,6 +28,7 @@ import * as App from './tiling/app.js';
 import * as Topbar from './ui/topbar.js';
 import * as Stackoverlay from './ui/stackoverlay.js';
 import * as LiveAltTab from './ui/liveAltTab.js';
+import * as Background from './ui/background.js';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -68,7 +69,7 @@ export default class PapelWM extends Extension {
     modules = [
         Utils, Settings, WindowState, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
-        Workspace, Tiling, Topbar, App, Grab, OverviewDnd,
+        Workspace, Background, Tiling, Topbar, App, Grab, OverviewDnd,
     ];
 
     #userStylesheet = null;

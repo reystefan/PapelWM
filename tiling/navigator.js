@@ -360,6 +360,9 @@ class NavigatorClass {
      * @param {Boolean} show
      */
     showTakeHint(show = true) {
+        if (!this.takeHint)
+            return;
+
         if (show) {
             // set position on stage, take into account monitor
             const monitor = this.space.monitor;
@@ -384,7 +387,8 @@ class NavigatorClass {
                 opacity: 0,
                 onComplete: () => {
                     // global.stage.remove_child(this.takeHint);
-                    Utils.actor_remove_child(global.stage, this.takeHint);
+                    if (this.takeHint)
+                        Utils.actor_remove_child(global.stage, this.takeHint);
                 },
             });
         }
@@ -404,6 +408,12 @@ class NavigatorClass {
     }
 
     destroy() {
+        if (this.takeHint) {
+            Utils.Easer.removeEase(this.takeHint);
+            this.takeHint.destroy();
+            this.takeHint = null;
+        }
+
         this.minimaps.forEach(m => {
             if (typeof  m === 'number') {
                 Utils.timeout_remove(m);
@@ -496,6 +506,7 @@ class NavigatorClass {
         this.space.moveDone();
 
         this.emit('destroy', this.was_accepted);
+        this.disconnectAll();
         navigator = false;
     }
 }

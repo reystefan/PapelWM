@@ -14,8 +14,11 @@ export const BLUR_BRIGHTNESS_MIN = 0.0;
 export const BLUR_BRIGHTNESS_MAX = 1.0;
 export const BLUR_RADIUS_MAX = 200;
 export const XRAY_CACHE_SCALE = 0.25;
+export const XRAY_DELEGATED_CACHE_SCALE = 1.0;
 export const XRAY_MAX_KAWASE_PASSES = 4;
 export const BMS_BLUR_ACTOR_NAME = 'bms-application-blurred-widget';
+export const BMS_SURFACE_EFFECT_TYPES = Object.freeze(['refraction', 'wave']);
+export const BMS_MAX_DELEGATED_SLOTS_PER_SPACE = 4;
 
 /**
  * Clamp a corner radius value to an integer within [0, 32] px.
@@ -293,5 +296,129 @@ export function computeXrayUvRect(winX, winY, winW, winH, spaceW, spaceH) {
         v1: winY / spaceH,
         u2: (winX + winW) / spaceW,
         v2: (winY + winH) / spaceH,
+    };
+}
+
+/**
+ * Classify a Blur my Shell v80 pipeline descriptor to decide whether it should
+ * stay on the 1/4x Dual Kawase cache or be delegated at 1:1 resolution.
+ * Window-space effects (`refraction`, `wave`) are excluded from the shared
+ * space cache; `refraction` keeps its background blur as `refraction-blur`.
+ * @param {{ effects?: Array<{ type?: string, id?: string, params?: object }> } | null | undefined} pipelineDescriptor
+ * @returns {{
+ *   delegableEffects: Array<{
+ *     type: string,
+ *     id: string,
+ *     params: object,
+ *     role?: string,
+ *     sourceType?: string,
+ *   }>,
+ *   hasSurfaceEffects: boolean,
+ *   shouldDelegate: boolean,
+ *   cacheScale: number,
+ *   hasAnyEffect: boolean,
+ * }}
+ */
+export function classifyBmsPipeline(pipelineDescriptor) {
+    const effects = Array.isArray(pipelineDescriptor?.effects)
+        ? pipelineDescriptor.effects
+        : [];
+    const delegableEffects = [];
+    let hasSurfaceEffects = false;
+
+    for (const effect of effects) {
+        if (!effect || typeof effect !== 'object' || typeof effect.type !== 'string')
+            continue;
+
+        if (effect.type === 'wave') {
+            hasSurfaceEffects = true;
+            continue;
+        }
+
+        if (effect.type === 'refraction') {
+            hasSurfaceEffects = true;
+            const blurRadius = clampBlurRadius(effect.params?.blur_radius ?? 0);
+            if (blurRadius > 0) {
+                delegableEffects.push({
+                    type: 'dual_kawase_blur',
+                    id: typeof effect.id === 'string' ? effect.id : '',
+                    params: { unscaled_radius: blurRadius, brightness: 1 },
+                    role: 'refraction-blur',
+                    sourceType: 'refraction',
+                });
+            }
+            continue;
+        }
+
+        delegableEffects.push({
+            type: effect.type,
+            id: typeof effect.id === 'string' ? effect.id : '',
+            params: (effect.params && typeof effect.params === 'object') ? effect.params : {},
+        });
+    }
+
+    const dualKawaseCount = delegableEffects.filter(e => e.type === 'dual_kawase_blur').length;
+    const hasNonBlurEffects = delegableEffects.some(e => e.type !== 'dual_kawase_blur') ||
+        dualKawaseCount > 1;
+    const shouldDelegate = hasNonBlurEffects;
+
+    return {
+        delegableEffects,
+        hasSurfaceEffects,
+        shouldDelegate,
+        cacheScale: shouldDelegate ? XRAY_DELEGATED_CACHE_SCALE : XRAY_CACHE_SCALE,
+        hasAnyEffect: delegableEffects.length > 0,
+    };
+}
+
+/**
+ * Merge raw BMS effect params onto its default_params while dropping unknown
+ * keys and forcing straight unrounded corners on `dual_kawase_blur`.
+ * @param {string} effectType
+ * @param {object|null|undefined} rawParams
+ * @param {object|null|undefined} defaultParams
+ * @returns {object}
+ */
+export function resolveBmsEffectParams(effectType, rawParams, defaultParams) {
+    if (!defaultParams || typeof defaultParams !== 'object')
+        return {};
+
+    const filtered = {};
+    if (rawParams && typeof rawParams === 'object') {
+        for (const [key, value] of Object.entries(rawParams)) {
+            if (Object.hasOwn(defaultParams, key))
+                filtered[key] = value;
+        }
+    }
+
+    const merged = { ...defaultParams, ...filtered };
+    if (effectType === 'dual_kawase_blur') {
+        if (Object.hasOwn(defaultParams, 'corner_radius'))
+            merged.corner_radius = 0;
+        if (Object.hasOwn(defaultParams, 'straight_corners'))
+            merged.straight_corners = true;
+    }
+    return merged;
+}
+
+/**
+ * Compute 1:1 HiDPI cache texture dimensions for a delegated BMS pipeline.
+ * @param {number} spaceWidth
+ * @param {number} spaceHeight
+ * @param {number} [resourceScale=1.0]
+ * @returns {{ width: number, height: number } | null}
+ */
+export function computeDelegatedCacheDimensions(spaceWidth, spaceHeight, resourceScale = 1.0) {
+    const size = computeBlurBackdropSize(spaceWidth, spaceHeight);
+    if (!size)
+        return null;
+    const safeScale = (typeof resourceScale === 'number' &&
+        Number.isFinite(resourceScale) &&
+        resourceScale >= 1.0)
+        ? resourceScale
+        : 1.0;
+    return {
+        width: Math.max(2, Math.ceil(size.width * safeScale)),
+        height: Math.max(2, Math.ceil(size.height * safeScale)),
     };
 }

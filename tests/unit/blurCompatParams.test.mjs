@@ -8,8 +8,11 @@ import {
     BLUR_BRIGHTNESS_MAX,
     BLUR_RADIUS_MAX,
     XRAY_CACHE_SCALE,
+    XRAY_DELEGATED_CACHE_SCALE,
     XRAY_MAX_KAWASE_PASSES,
     BMS_BLUR_ACTOR_NAME,
+    BMS_SURFACE_EFFECT_TYPES,
+    BMS_MAX_DELEGATED_SLOTS_PER_SPACE,
     clampCornerRadius,
     clampBlurRadius,
     clampBlurBrightness,
@@ -21,6 +24,9 @@ import {
     computeXrayCacheDimensions,
     computeDualKawasePasses,
     computeXrayUvRect,
+    classifyBmsPipeline,
+    resolveBmsEffectParams,
+    computeDelegatedCacheDimensions,
 } from '../../core/blurCompatParams.js';
 
 describe('core/blurCompatParams', () => {
@@ -204,5 +210,179 @@ describe('core/blurCompatParams', () => {
         assert.equal(computeXrayUvRect(Number.NaN, 0, 100, 100, 1920, 1080), null);
         assert.equal(computeXrayUvRect(0, 0, 0, 100, 1920, 1080), null);
         assert.equal(computeXrayUvRect(0, 0, 100, 100, 0, 1080), null);
+    });
+
+    it('classifies BMS v80 pipelines for delegation vs 1/4x Dual Kawase', () => {
+        assert.deepEqual(BMS_SURFACE_EFFECT_TYPES, ['refraction', 'wave']);
+        assert.equal(XRAY_DELEGATED_CACHE_SCALE, 1.0);
+        assert.equal(BMS_MAX_DELEGATED_SLOTS_PER_SPACE, 4);
+
+        // Empty / null
+        assert.deepEqual(classifyBmsPipeline(null), {
+            delegableEffects: [],
+            hasSurfaceEffects: false,
+            shouldDelegate: false,
+            cacheScale: 0.25,
+            hasAnyEffect: false,
+        });
+        assert.deepEqual(classifyBmsPipeline({ effects: [] }), {
+            delegableEffects: [],
+            hasSurfaceEffects: false,
+            shouldDelegate: false,
+            cacheScale: 0.25,
+            hasAnyEffect: false,
+        });
+
+        // Default single dual_kawase_blur stays on 1/4x cache
+        const singleBlur = classifyBmsPipeline({
+            effects: [{ type: 'dual_kawase_blur', id: 'e0', params: { unscaled_radius: 30, brightness: 0.6 } }],
+        });
+        assert.equal(singleBlur.shouldDelegate, false);
+        assert.equal(singleBlur.cacheScale, 0.25);
+        assert.equal(singleBlur.hasSurfaceEffects, false);
+        assert.equal(singleBlur.hasAnyEffect, true);
+        assert.equal(singleBlur.delegableEffects.length, 1);
+
+        // blur + color
+        const blurColor = classifyBmsPipeline({
+            effects: [
+                { type: 'dual_kawase_blur', id: 'e0', params: { unscaled_radius: 30, brightness: 0.8 } },
+                { type: 'color', id: 'e1', params: { color: [0.1, 0.2, 0.3, 0.4], blend_mode: 1 } },
+            ],
+        });
+        assert.equal(blurColor.shouldDelegate, true);
+        assert.equal(blurColor.cacheScale, 1.0);
+        assert.equal(blurColor.delegableEffects.length, 2);
+
+        // blur + luminosity
+        const blurLum = classifyBmsPipeline({
+            effects: [
+                { type: 'dual_kawase_blur', id: 'e0', params: { unscaled_radius: 30, brightness: 1.0 } },
+                { type: 'luminosity', id: 'e1', params: { brightness_multiplicator: 1.2, contrast: 1.1 } },
+            ],
+        });
+        assert.equal(blurLum.shouldDelegate, true);
+        assert.equal(blurLum.cacheScale, 1.0);
+
+        // blur + noise + pixelize
+        const blurNoisePix = classifyBmsPipeline({
+            effects: [
+                { type: 'dual_kawase_blur', id: 'e0', params: { unscaled_radius: 20 } },
+                { type: 'noise', id: 'e1', params: { noise: 0.2, lightness: 0.4 } },
+                { type: 'pixelize', id: 'e2', params: { factor: 8, downsampling_mode: 0 } },
+            ],
+        });
+        assert.equal(blurNoisePix.shouldDelegate, true);
+        assert.equal(blurNoisePix.delegableEffects.length, 3);
+
+        // color + luminosity without blur
+        const noBlur = classifyBmsPipeline({
+            effects: [
+                { type: 'color', id: 'e0', params: { color: [1, 0, 0, 0.2] } },
+                { type: 'luminosity', id: 'e1', params: { saturation_multiplicator: 1.5 } },
+            ],
+        });
+        assert.equal(noBlur.shouldDelegate, true);
+        assert.equal(noBlur.hasAnyEffect, true);
+
+        // multiple blurs
+        const multiBlur = classifyBmsPipeline({
+            effects: [
+                { type: 'dual_kawase_blur', id: 'e0', params: { unscaled_radius: 15 } },
+                { type: 'dual_kawase_blur', id: 'e1', params: { unscaled_radius: 30 } },
+            ],
+        });
+        assert.equal(multiBlur.shouldDelegate, true);
+
+        // refraction alone -> synthetic refraction-blur (stays on 1/4x fallback blur)
+        const refOnly = classifyBmsPipeline({
+            effects: [{ type: 'refraction', id: 'r0', params: { blur_radius: 18, tint: 0.1 } }],
+        });
+        assert.equal(refOnly.hasSurfaceEffects, true);
+        assert.equal(refOnly.shouldDelegate, false);
+        assert.equal(refOnly.cacheScale, 0.25);
+        assert.equal(refOnly.hasAnyEffect, true);
+        assert.deepEqual(refOnly.delegableEffects, [{
+            type: 'dual_kawase_blur',
+            id: 'r0',
+            params: { unscaled_radius: 18, brightness: 1 },
+            role: 'refraction-blur',
+            sourceType: 'refraction',
+        }]);
+
+        // refraction with zero blur_radius -> no effect emitted
+        const refZero = classifyBmsPipeline({
+            effects: [{ type: 'refraction', id: 'r0', params: { blur_radius: 0 } }],
+        });
+        assert.equal(refZero.hasSurfaceEffects, true);
+        assert.equal(refZero.hasAnyEffect, false);
+
+        // refraction + color -> refraction-blur + color delegated
+        const refColor = classifyBmsPipeline({
+            effects: [
+                { type: 'refraction', id: 'r0', params: { blur_radius: 20 } },
+                { type: 'color', id: 'c0', params: { color: [0, 0.2, 0.8, 0.3] } },
+            ],
+        });
+        assert.equal(refColor.hasSurfaceEffects, true);
+        assert.equal(refColor.shouldDelegate, true);
+        assert.equal(refColor.delegableEffects.length, 2);
+        assert.equal(refColor.delegableEffects[0].role, 'refraction-blur');
+        assert.equal(refColor.delegableEffects[1].type, 'color');
+
+        // wave alone & blur + wave
+        const waveOnly = classifyBmsPipeline({
+            effects: [{ type: 'wave', id: 'w0', params: { amplitude: 5 } }],
+        });
+        assert.equal(waveOnly.hasSurfaceEffects, true);
+        assert.equal(waveOnly.hasAnyEffect, false);
+        assert.equal(waveOnly.shouldDelegate, false);
+
+        const blurWave = classifyBmsPipeline({
+            effects: [
+                { type: 'dual_kawase_blur', id: 'b0', params: { unscaled_radius: 25 } },
+                { type: 'wave', id: 'w0', params: { amplitude: 5 } },
+            ],
+        });
+        assert.equal(blurWave.hasSurfaceEffects, true);
+        assert.equal(blurWave.hasAnyEffect, true);
+        assert.equal(blurWave.shouldDelegate, false);
+
+        // future unknown screen-space effect triggers delegation attempt
+        const futureEffect = classifyBmsPipeline({
+            effects: [{ type: 'chromatic_aberration', id: 'x0', params: { amount: 2 } }],
+        });
+        assert.equal(futureEffect.shouldDelegate, true);
+        assert.equal(futureEffect.hasAnyEffect, true);
+        assert.equal(futureEffect.cacheScale, 1.0);
+    });
+
+    it('resolves BMS effect params and computes 1:1 HiDPI delegated cache dimensions', () => {
+        assert.deepEqual(
+            resolveBmsEffectParams(
+                'dual_kawase_blur',
+                { unscaled_radius: 40, brightness: 0.7, corner_radius: 16, straight_corners: false, obsolete_key: 123 },
+                { unscaled_radius: 30, brightness: 0.6, opacity_factor: 1, corner_radius: 0, straight_corners: false }
+            ),
+            { unscaled_radius: 40, brightness: 0.7, opacity_factor: 1, corner_radius: 0, straight_corners: true }
+        );
+        assert.deepEqual(
+            resolveBmsEffectParams(
+                'color',
+                { blend_mode: 3, unknown: true },
+                { color: [0, 0, 0, 0], blend_mode: 0, opacity_factor: 1 }
+            ),
+            { color: [0, 0, 0, 0], blend_mode: 3, opacity_factor: 1 }
+        );
+        assert.deepEqual(resolveBmsEffectParams('color', { a: 1 }, null), {});
+
+        assert.deepEqual(computeDelegatedCacheDimensions(1920, 1080, 1.0), { width: 1920, height: 1080 });
+        assert.deepEqual(computeDelegatedCacheDimensions(1920, 1080, 1.25), { width: 2400, height: 1350 });
+        assert.deepEqual(computeDelegatedCacheDimensions(1920, 1080, 1.5), { width: 2880, height: 1620 });
+        assert.deepEqual(computeDelegatedCacheDimensions(1920, 1080, 2.0), { width: 3840, height: 2160 });
+        assert.deepEqual(computeDelegatedCacheDimensions(1, 1, 0.5), { width: 2, height: 2 });
+        assert.deepEqual(computeDelegatedCacheDimensions(100, 100, Number.NaN), { width: 100, height: 100 });
+        assert.equal(computeDelegatedCacheDimensions(0, 1080, 1.0), null);
+        assert.equal(computeDelegatedCacheDimensions(1920, -1, 1.0), null);
     });
 });

@@ -363,21 +363,15 @@ export class StripDragFeedback {
     }
 
     stopEdgeAutoScroll() {
-        if (this._edgeTimeline) {
-            if (this._edgeFrameId !== 0) {
-                try {
-                    this._edgeTimeline.disconnect(this._edgeFrameId);
-                } catch (e) {
-                    // Timeline may already be disposed
-                }
-                this._edgeFrameId = 0;
-            }
-            try {
-                this._edgeTimeline.stop();
-            } catch (e) {
-                // Timeline may already be disposed
-            }
+        const timeline = this._edgeTimeline;
+        if (timeline) {
             this._edgeTimeline = null;
+            if (this._edgeFrameId !== 0) {
+                const frameId = this._edgeFrameId;
+                this._edgeFrameId = 0;
+                timeline.disconnect(frameId);
+            }
+            timeline.stop();
         }
         this._edgeDir = 0;
         this._edgePenetration = 0;
@@ -420,37 +414,25 @@ export class StripDragFeedback {
         this.cancelNeighborSprings();
 
         if (this.dropIndicator) {
-            if (this._indicatorDestroyId !== 0) {
-                try {
-                    this.dropIndicator.disconnect(this._indicatorDestroyId);
-                } catch (e) {
-                    // Indicator may already be disposed
-                }
-                this._indicatorDestroyId = 0;
-            }
-            try {
-                this.dropIndicator.remove_all_transitions();
-                this.dropIndicator.destroy();
-            } catch (e) {
-                // Indicator may already be disposed
-            }
+            const indicator = this.dropIndicator;
             this.dropIndicator = null;
+            if (this._indicatorDestroyId !== 0) {
+                const id = this._indicatorDestroyId;
+                this._indicatorDestroyId = 0;
+                indicator.disconnect(id);
+            }
+            indicator.remove_all_transitions();
+            indicator.destroy();
         }
         if (this._indicatorLayer) {
-            if (this._indicatorLayerDestroyId !== 0) {
-                try {
-                    this._indicatorLayer.disconnect(this._indicatorLayerDestroyId);
-                } catch (e) {
-                    // Layer may already be disposed
-                }
-                this._indicatorLayerDestroyId = 0;
-            }
-            try {
-                this._indicatorLayer.destroy();
-            } catch (e) {
-                // Layer may already be disposed
-            }
+            const layer = this._indicatorLayer;
             this._indicatorLayer = null;
+            if (this._indicatorLayerDestroyId !== 0) {
+                const id = this._indicatorLayerDestroyId;
+                this._indicatorLayerDestroyId = 0;
+                layer.disconnect(id);
+            }
+            layer.destroy();
         }
 
         this._activeGapProps.clear();

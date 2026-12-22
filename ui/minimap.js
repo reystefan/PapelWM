@@ -118,7 +118,7 @@ export class Minimap extends Array {
     }
 
     show(animate) {
-        if (this.destroyed)
+        if (!this.actor)
             return;
 
         // if minimap_scale preference is 0, then don't show
@@ -134,13 +134,13 @@ export class Minimap extends Array {
     }
 
     hide(animate) {
-        if (this.destroyed)
+        if (!this.actor)
             return;
         let time = animate ? Settings.prefs.animation_time : 0;
         Easer.addEase(this.actor,
             {
                 opacity: 0, time, mode: Clutter.AnimationMode.EASE_OUT_EXPO,
-                onComplete: () => this.actor.hide(),
+                onComplete: () => this.actor?.hide(),
             });
     }
 
@@ -177,7 +177,7 @@ export class Minimap extends Array {
     }
 
     layout() {
-        if (this.destroyed)
+        if (!this.actor)
             return;
         let gap = Settings.prefs.window_gap;
         let x = 0;
@@ -274,8 +274,10 @@ export class Minimap extends Array {
     }
 
     destroy() {
-        if (this.destroyed)
+        if (!this.actor)
             return;
+        const actor = this.actor;
+        this.actor = null;
         this.space.getWindows()
             .forEach(w => {
                 Easer.addEase(w.clone?.shade, {
@@ -284,11 +286,10 @@ export class Minimap extends Array {
                     onComplete: () => w.clone?.shade.hide(),
                 });
             });
-        this.destroyed = true;
         this.signals.destroy();
         this.signals = null;
         this.splice(0, this.length);
-        this.actor.destroy();
-        this.actor = null;
+        Easer.removeEase(actor);
+        actor.destroy();
     }
 }

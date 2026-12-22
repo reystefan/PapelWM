@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2017-2026 PaperWM contributors (https://github.com/paperwm/PaperWM)
+ * Copyright (C) 2026 PapelWM contributors (https://github.com/reystefan/PapelWM)
+ */
+
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -22,6 +28,7 @@ import * as App from './tiling/app.js';
 import * as Topbar from './ui/topbar.js';
 import * as Stackoverlay from './ui/stackoverlay.js';
 import * as LiveAltTab from './ui/liveAltTab.js';
+import * as Background from './ui/background.js';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -62,7 +69,7 @@ export default class PapelWM extends Extension {
     modules = [
         Utils, Settings, WindowState, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
-        Workspace, Tiling, Topbar, App, Grab, OverviewDnd,
+        Workspace, Background, Tiling, Topbar, App, Grab, OverviewDnd,
     ];
 
     #userStylesheet = null;
@@ -134,6 +141,11 @@ export default class PapelWM extends Extension {
      */
     prepareForDisable() {
         /**
+         * Abort any active MoveGrab before finishing navigation so Navigator
+         * teardown does not trigger beginDnD() or leave a suspended Mutter grab.
+         */
+        Grab.abortActiveGrab();
+        /**
          * Finish any navigation (e.g. workspace switch view).
          * Can put PapelWM in a breakable state of lock/disable
          * while navigating.
@@ -197,10 +209,13 @@ export default class PapelWM extends Extension {
      * Reloads user.css styles (if user.css is present in `~/.config/<slug>/`).
      */
     enableUserStylesheet() {
-        this.#userStylesheet = this.getConfigDir().get_child("user.css");
-        if (this.#userStylesheet.query_exists(null)) {
+        const userStylesheet = this.getConfigDir().get_child("user.css");
+        if (userStylesheet.query_exists(null)) {
             let themeContext = St.ThemeContext.get_for_stage(global.stage);
-            themeContext.get_theme().load_stylesheet(this.#userStylesheet);
+            themeContext.get_theme().load_stylesheet(userStylesheet);
+            this.#userStylesheet = userStylesheet;
+        } else {
+            this.#userStylesheet = null;
         }
     }
 

@@ -1,0 +1,45 @@
+PapelWM — Niri Style Animated Tiling
+License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
+See LICENSE for the full license text.
+
+========================================================================
+PapelWM Fork
+========================================================================
+Copyright (C) 2026 reystefan
+https://github.com/reystefan/PapelWM
+
+PapelWM is an independent fork of PaperWM for GNOME Shell 51 (Wayland).
+
+========================================================================
+Upstream PaperWM
+========================================================================
+Copyright (C) 2017-2026 Tor Hedin Brønner (@hedning),
+                        Ole Jørgen Brønner (@olejorgenb),
+                        Jay Ta'ala, and the PaperWM contributors
+https://github.com/paperwm/PaperWM
+
+Originally created by Tor Hedin Brønner and Ole Jørgen Brønner and
+maintained by the PaperWM community under the GNU General Public License
+v3.0.
+
+========================================================================
+Derived Code from GNOME Shell and GNOME Control Center
+========================================================================
+Portions of this extension are copied or adapted from GNOME Shell and
+GNOME Control Center (Copyright (C) the GNOME Shell and GNOME Control
+Center authors, licensed under GPL-2.0-or-later and incorporated here
+under GPL-3.0-or-later):
+
+- ui/background.js
+  Adapted from GNOME Shell's js/ui/background.js.
+  https://gitlab.gnome.org/GNOME/gnome-shell
+
+- overview/overviewLayout.js
+  UnalignedLayoutStrategy adapted from GNOME Shell's js/ui/workspace.js.
+  https://gitlab.gnome.org/GNOME/gnome-shell
+
+- prefs/prefsKeybinding.js
+  Shortcut key-capture handling (_onKeyPressed) adapted from GNOME
+  Control Center's cc-keyboard-shortcut-editor.c and GNOME Shell
+  keybinding conventions.
+  https://gitlab.gnome.org/GNOME/gnome-control-center

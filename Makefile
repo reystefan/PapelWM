@@ -20,9 +20,10 @@ RELEASE_FILES = $(JS_FILES) $(UI_FILES) $(RESOURCE_FILES) \
 				schemas/gschemas.compiled \
 				metadata.json \
 				stylesheet.css \
-				LICENSE
+				LICENSE \
+				NOTICE
 
-PACK_SOURCES = shared core tiling niri overview ui shell prefs resources config LICENSE
+PACK_SOURCES = shared core tiling niri overview ui shell prefs resources config LICENSE NOTICE
 PACK_FLAGS   = --force --schema=$(GSCHEMA_FILES) $(addprefix --extra-source=,$(PACK_SOURCES))
 BUNDLE       = $(EXT_ID).shell-extension.zip
 

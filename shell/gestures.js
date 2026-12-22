@@ -97,10 +97,18 @@ export function enable(extension) {
             natural = touchpadSettings.get_boolean("natural-scroll") ? 1 : -1;
             direction = undefined;
             handoffToOverview = false;
-            navigator = Navigator.getNavigator();
-            navigator.connect('destroy', () => {
-                vState = -1;
-            });
+            const nextNavigator = Navigator.getNavigator();
+            if (navigator && navigator !== nextNavigator) {
+                signals.disconnect(navigator);
+            }
+            navigator = nextNavigator;
+            if (!signals.has(navigator)) {
+                const trackedNavigator = navigator;
+                const navDestroyId = signals.connect(trackedNavigator, 'destroy', () => {
+                    signals?.disconnect(trackedNavigator, navDestroyId);
+                    vState = -1;
+                });
+            }
             return Clutter.EVENT_STOP;
         case Clutter.TouchpadGesturePhase.UPDATE:
             if (shouldPropagate(fingers)) {
@@ -416,7 +424,7 @@ export function update(space, dx, t) {
 export function done(space, event = null) {
     const isCancel =
         space.hState === Clutter.TouchpadGesturePhase.CANCEL ||
-        event?.type?.() === Clutter.EventType.TOUCH_CANCEL;
+        event?.type() === Clutter.EventType.TOUCH_CANCEL;
     const staleUs = lastSwipeUs === 0 ? Infinity : (GLib.get_monotonic_time() - lastSwipeUs);
     const initialVelocity = (isCancel || staleUs > 80000 || !Number.isFinite(smoothedVx))
         ? 0

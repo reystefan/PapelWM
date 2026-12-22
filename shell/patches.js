@@ -53,7 +53,7 @@ export function enable(extension) {
     setupActions();
 
     signals.connect(global.window_manager, 'map', (_wm, actor) => {
-        const metaWindow = actor?.get_meta_window?.();
+        const metaWindow = actor?.get_meta_window();
         if (!metaWindow)
             return;
         if (WindowState.isStabilizing(metaWindow)) {
@@ -350,7 +350,7 @@ export function setupOverrides() {
     });
 
 
-    registerOverridePrototype(Workspace.Workspace, '_isOverviewWindow', win => {
+    registerOverridePrototype(Workspace.Workspace, '_isOverviewWindow', function (win) {
         win = win.meta_window ?? win; // should be metawindow, but get if not
         // upstream (gnome value result - whta it would have done)
         const saved = getSavedPrototype(Workspace.Workspace, '_isOverviewWindow');
@@ -538,73 +538,84 @@ export function setupOverrides() {
     });
 
     /**
-     * Suppress GNOME Shell's built-in map/resize actor animations for windows
-     * managed by PapelWM's stabilizer and manual resize transitions, while
-     * leaving window close (`_destroyWindow`) to GNOME Shell's native animation.
+     * Suppress GNOME Shell's built-in map/resize/size-change actor animations for
+     * windows managed by PapelWM's stabilizer, manual resize transitions, and tiling
+     * layout, while leaving window close (`_destroyWindow`) and non-tiled windows to
+     * GNOME Shell's native animations.
      *
-     * Why `_shouldAnimateActor` (with stack inspection for `_mapWindow` in Overview)
-     * is required on GNOME Shell 51:
-     * 1. `WindowManager` connects `this._shellwm.connect('map', this._mapWindow.bind(this))`
-     *    at shell startup (`ui/windowManager.js`), so prototype overrides on `_mapWindow`
-     *    are never invoked, and extension listeners on `global.window_manager` run after
-     *    `WindowManager` has already queried `_shouldAnimateActor` and entered
-     *    `await _waitForOverviewToHide()`.
+     * Why `_shouldAnimateActor` (with stack inspection for `_mapWindow` and
+     * `_sizeChangeWindow`) is required on GNOME Shell 51:
+     * 1. `WindowManager` connects `_mapWindow.bind(this)` and
+     *    `_sizeChangeWindow.bind(this)` at shell startup (`ui/windowManager.js`),
+     *    so prototype overrides on those handlers are never invoked, and extension
+     *    listeners run after `_shouldAnimateActor` has already decided to wait for
+     *    Overview hide or call `_prepareAnimationInfo()`.
      * 2. `_shouldAnimate()` returns `true` during `Main.overview.visible && Main.overview.closing`,
      *    which would otherwise enter `_waitForOverviewToHide()` on map.
      * 3. `_mapWindow`, `_destroyWindow`, `_minimizeWindow`, and `_unminimizeWindow` all pass
      *    the exact same `[NORMAL, DIALOG, MODAL_DIALOG]` `types` array, so `types` alone cannot
      *    distinguish `_mapWindow` in Overview from other window transitions.
+     * 4. For `_sizeChangeWindow`, returning `false` lets `WindowManager` skip
+     *    `_prepareAnimationInfo()` and call `completed_size_change(actor)` itself.
+     *    `shellwm::size-change` fires before `metaWindow.fullscreen` becomes `true`
+     *    on `make_fullscreen`, so suppressing all tiled `_sizeChangeWindow` calls
+     *    avoids overriding private `_prepareAnimationInfo()` and keeps fullscreen
+     *    enter/exit symmetric without overlapping `Space.cloneContainer`.
      */
-    const WindowManagerClass = WindowManager.WindowManager ?? Main.wm?.constructor;
-    if (typeof WindowManagerClass?.prototype?._shouldAnimateActor === 'function') {
-        registerOverridePrototype(WindowManagerClass, '_shouldAnimateActor', function (actor, types) {
-            const metaWindow = actor?.get_meta_window?.();
-            if (metaWindow) {
-                const stabilizing = Boolean(WindowState.isStabilizing(metaWindow));
-                const resizing = Boolean(
-                    WindowState.isResizing(metaWindow) || NiriTransitions.isWindowResizing(metaWindow)
-                );
-                if (stabilizing || resizing) {
+    registerOverridePrototype(WindowManager.WindowManager, '_shouldAnimateActor', function (actor, types) {
+        const metaWindow = actor?.get_meta_window();
+        if (metaWindow) {
+            const stabilizing = Boolean(WindowState.isStabilizing(metaWindow));
+            const resizing = Boolean(
+                WindowState.isResizing(metaWindow) || NiriTransitions.isWindowResizing(metaWindow)
+            );
+            if (stabilizing || resizing) {
+                this._sizeChangeWindowDone(this._shellwm, actor);
+                actor.remove_all_transitions();
+                if (stabilizing)
+                    actor.opacity = 0;
+                return false;
+            }
+
+            // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
+            const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
+            const space = Tiling.spaces?.spaceOfWindow(metaWindow);
+            const isTiledWindow = Boolean(space && space.indexOf(metaWindow) !== -1);
+
+            if (stackFrames.some(line => line.includes('_mapWindow'))) {
+                if (Main.overview.visible &&
+                    metaWindow.window_type === Meta.WindowType.NORMAL &&
+                    !metaWindow.is_override_redirect()) {
                     actor.remove_all_transitions();
-                    if (stabilizing)
-                        actor.opacity = 0;
+                    actor.opacity = 255;
+                    actor.set_scale(1.0, 1.0);
+                    actor.set_pivot_point(0, 0);
                     return false;
                 }
 
-                // Check top call frames (resilient to other extensions wrapping _shouldAnimateActor)
-                const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
-                if (stackFrames.some(line => line.includes('_mapWindow'))) {
-                    if (Main.overview.visible &&
-                        metaWindow.window_type === Meta.WindowType.NORMAL &&
-                        !metaWindow.is_override_redirect()) {
-                        actor.remove_all_transitions();
-                        actor.opacity = 255;
-                        actor.set_scale(1.0, 1.0);
-                        actor.set_pivot_point(0, 0);
-                        return false;
-                    }
-
-                    const openingOnClone = Boolean(metaWindow.clone && (
-                        metaWindow.clone.get_transition('opacity') ||
-                        metaWindow.clone.get_transition('scale-x')
-                    ));
-                    const space = Tiling.spaces?.spaceOfWindow(metaWindow);
-                    const isTiledWindow = Boolean(space && space.indexOf(metaWindow) !== -1);
-                    if (openingOnClone || isTiledWindow) {
-                        actor.remove_all_transitions();
-                        actor.set_scale(1.0, 1.0);
-                        actor.set_pivot_point(0, 0);
-                        if (openingOnClone)
-                            actor.hide();
-                        return false;
-                    }
+                const openingOnClone = Boolean(metaWindow.clone && (
+                    metaWindow.clone.get_transition('opacity') ||
+                    metaWindow.clone.get_transition('scale-x')
+                ));
+                if (openingOnClone || isTiledWindow) {
+                    actor.remove_all_transitions();
+                    actor.set_scale(1.0, 1.0);
+                    actor.set_pivot_point(0, 0);
+                    if (openingOnClone)
+                        actor.hide();
+                    return false;
                 }
             }
 
-            const saved = getSavedPrototype(WindowManagerClass, '_shouldAnimateActor');
-            return saved.call(this, actor, types);
-        });
-    }
+            if (isTiledWindow && stackFrames.some(line => line.includes('_sizeChangeWindow'))) {
+                this._sizeChangeWindowDone(this._shellwm, actor);
+                return false;
+            }
+        }
+
+        const saved = getSavedPrototype(WindowManager.WindowManager, '_shouldAnimateActor');
+        return saved.call(this, actor, types);
+    });
 }
 
 /**
@@ -695,9 +706,6 @@ export function setupRuntimeDisables() {
  * PaperWM was enabled.
  */
 export function restoreRuntimeDisables() {
-    if (Main.sessionMode.isLocked) {
-        return;
-    }
     runtimeDisables.forEach(restore => {
         try {
             restore();

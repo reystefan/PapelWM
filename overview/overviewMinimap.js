@@ -112,52 +112,50 @@ export class OverviewMinimap {
         });
         track.add_child(this._minimapViewport);
 
-        if (Clutter.PanGesture) {
-            const gesture = new Clutter.PanGesture({
-                pan_axis: Clutter.PanAxis.X,
-                begin_threshold: 0,
-                required_button: Clutter.BUTTON_PRIMARY ?? 1,
-            });
-            gesture.connect('may-recognize', () => {
-                return Boolean(
-                    Main.overview.visible &&
-                    !this._host.isDragActive() &&
-                    this._state.canScroll() &&
-                    this._minimapTrack?.visible &&
-                    this._host.isPaperStripLayout(this._state.workspace?._container?.layout_manager)
-                );
-            });
-            gesture.connect('recognize', () => {
-                this._state.markUserScrolled();
-                this._minimapDragging = true;
-                this._minimapTrack?.add_style_pseudo_class('active');
-                const coords = gesture.get_centroid();
-                const x = coords?.x ?? 0;
-                const { thumbLeft, thumbW } = this._minimapLayout;
-                if (x >= thumbLeft - 4 && x <= thumbLeft + thumbW + 4) {
-                    this._state.stopScroll();
-                    this._minimapDragOffsetX = clamp(x - thumbLeft, 0, thumbW);
-                } else {
-                    this._minimapDragOffsetX = thumbW / 2;
-                    this._applyPointerX(x, true);
-                }
-            });
-            gesture.connect('pan-update', () => {
-                if (!this._minimapDragging)
-                    return;
-                const coords = gesture.get_centroid();
-                if (coords)
-                    this._applyPointerX(coords.x, false);
-            });
-            const endPan = () => {
-                this._minimapDragging = false;
-                this._minimapTrack?.remove_style_pseudo_class('active');
-            };
-            gesture.connect('end', endPan);
-            gesture.connect('cancel', endPan);
-            track.add_action(gesture);
-            this._minimapPanGesture = gesture;
-        }
+        const gesture = new Clutter.PanGesture({
+            pan_axis: Clutter.PanAxis.X,
+            begin_threshold: 0,
+            required_button: Clutter.BUTTON_PRIMARY,
+        });
+        gesture.connect('may-recognize', () => {
+            return Boolean(
+                Main.overview.visible &&
+                !this._host.isDragActive() &&
+                this._state.canScroll() &&
+                this._minimapTrack?.visible &&
+                this._host.isPaperStripLayout(this._state.workspace?._container?.layout_manager)
+            );
+        });
+        gesture.connect('recognize', () => {
+            this._state.markUserScrolled();
+            this._minimapDragging = true;
+            this._minimapTrack?.add_style_pseudo_class('active');
+            const coords = gesture.get_centroid();
+            const x = coords?.x ?? 0;
+            const { thumbLeft, thumbW } = this._minimapLayout;
+            if (x >= thumbLeft - 4 && x <= thumbLeft + thumbW + 4) {
+                this._state.stopScroll();
+                this._minimapDragOffsetX = clamp(x - thumbLeft, 0, thumbW);
+            } else {
+                this._minimapDragOffsetX = thumbW / 2;
+                this._applyPointerX(x, true);
+            }
+        });
+        gesture.connect('pan-update', () => {
+            if (!this._minimapDragging)
+                return;
+            const coords = gesture.get_centroid();
+            if (coords)
+                this._applyPointerX(coords.x, false);
+        });
+        const endPan = () => {
+            this._minimapDragging = false;
+            this._minimapTrack?.remove_style_pseudo_class('active');
+        };
+        gesture.connect('end', endPan);
+        gesture.connect('cancel', endPan);
+        track.add_action(gesture);
+        this._minimapPanGesture = gesture;
 
         this._minimapLayer.add_child(track);
         this._minimapTrack = track;
@@ -166,12 +164,9 @@ export class OverviewMinimap {
 
     _cancelMinimapLater() {
         if (this._minimapLaterId !== 0) {
-            try {
-                global.compositor.get_laters().remove(this._minimapLaterId);
-            } catch (e) {
-                // Later may already be removed
-            }
+            const id = this._minimapLaterId;
             this._minimapLaterId = 0;
+            global.compositor.get_laters().remove(id);
         }
     }
 
@@ -346,47 +341,32 @@ export class OverviewMinimap {
         this._minimapDragging = false;
         this._minimapTopologyKey = '';
         if (this._minimapTrack) {
-            if (this._minimapPanGesture) {
-                try {
-                    if (this._minimapPanGesture.get_actor?.() === this._minimapTrack)
-                        this._minimapTrack.remove_action(this._minimapPanGesture);
-                } catch (e) {
-                    // Track or gesture may already be disposed
-                }
-                this._minimapPanGesture = null;
-            }
-            if (this._minimapTrackDestroyId !== 0) {
-                try {
-                    this._minimapTrack.disconnect(this._minimapTrackDestroyId);
-                } catch (e) {
-                    // Track may already be disposed
-                }
-                this._minimapTrackDestroyId = 0;
-            }
-            try {
-                this._minimapTrack.destroy();
-            } catch (e) {
-                // Track may already be disposed
-            }
+            const track = this._minimapTrack;
             this._minimapTrack = null;
             this._minimapColumnsBox = null;
             this._minimapViewport = null;
+            if (this._minimapPanGesture) {
+                const gesture = this._minimapPanGesture;
+                this._minimapPanGesture = null;
+                if (gesture.get_actor() === track)
+                    track.remove_action(gesture);
+            }
+            if (this._minimapTrackDestroyId !== 0) {
+                const id = this._minimapTrackDestroyId;
+                this._minimapTrackDestroyId = 0;
+                track.disconnect(id);
+            }
+            track.destroy();
         }
         if (this._minimapLayer) {
-            if (this._minimapLayerDestroyId !== 0) {
-                try {
-                    this._minimapLayer.disconnect(this._minimapLayerDestroyId);
-                } catch (e) {
-                    // Layer may already be disposed
-                }
-                this._minimapLayerDestroyId = 0;
-            }
-            try {
-                this._minimapLayer.destroy();
-            } catch (e) {
-                // Layer may already be disposed
-            }
+            const layer = this._minimapLayer;
             this._minimapLayer = null;
+            if (this._minimapLayerDestroyId !== 0) {
+                const id = this._minimapLayerDestroyId;
+                this._minimapLayerDestroyId = 0;
+                layer.disconnect(id);
+            }
+            layer.destroy();
         }
     }
 }

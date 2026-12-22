@@ -49,7 +49,6 @@ export function enable() {
 export function disable() {
     warpRipple?.destroy();
     warpRipple = null;
-    markNewClonesSignalId = null;
     inTouch = false;
     touchCoords = null;
 
@@ -116,25 +115,15 @@ export function setBackgroundImage(actor, resource_path) {
 export const DispatcherMode = { NONE: 0, POINTER: 1, KEYBOARD: 2 };
 
 export function is_wayland_compositor() {
-    if (typeof Meta.is_wayland_compositor === 'function')
-        return Meta.is_wayland_compositor()
-
-    return true // GNOME 50+ is always a Wayland compositor
+    return true;
 }
 
 /**
- * Backwards compatible function.  Attempts to use Cogl.Color with a fallback
- * to Clutter.Color.
+ * Parses a color string into a Cogl.Color.
  * @param {String} colorString
  */
 export function color_from_string(colorString) {
-    try {
-        // Gnome 47+ merged Clutter.Color into Cogl.Color
-        return Cogl.Color.from_string(colorString);
-    } catch (error) {
-        // fallback for Gnome 45, 46
-        return Clutter.Color.from_string(colorString);
-    }
+    return Cogl.Color.from_string(colorString);
 }
 
 
@@ -178,39 +167,6 @@ export function toggleWindowBoxes(metaWindow) {
     boxes.forEach(box => global.stage.add_child(box));
     metaWindow._paperDebugBoxes = boxes;
     return boxes;
-}
-
-let markNewClonesSignalId = null;
-export function toggleCloneMarks() {
-    // NB: doesn't clean up signal on disable
-
-    function markCloneOf(metaWindow) {
-        if (metaWindow.clone) {
-            metaWindow.clone.opacity = 190;
-            metaWindow.clone.__oldOpacity = 190;
-            metaWindow.clone.background_color = color_from_string("red")[1];
-        }
-    }
-    function unmarkCloneOf(metaWindow) {
-        if (metaWindow.clone) {
-            metaWindow.clone.opacity = 255;
-            metaWindow.clone.__oldOpacity = 255;
-            metaWindow.clone.background_color = null;
-        }
-    }
-
-    let windows = Display.get_tab_list(Meta.TabList.NORMAL_ALL, null);
-
-    if (markNewClonesSignalId) {
-        Display.disconnect(markNewClonesSignalId);
-        markNewClonesSignalId = null;
-        windows.forEach(unmarkCloneOf);
-    } else {
-        markNewClonesSignalId = Display.connect_after(
-            "window-created", (_, mw) => markCloneOf(mw));
-
-        windows.forEach(markCloneOf);
-    }
 }
 
 export function isInRect(x, y, r) {
@@ -287,8 +243,7 @@ export function warpPointerToMonitor(monitor, params = { center: false, ripple: 
  * Optionally shows a ripple effect after warp.
  */
 export function warpPointer(x, y, ripple = true) {
-    const seat = (global.stage.get_context?.().get_backend() ??
-        Clutter.get_default_backend()).get_default_seat();
+    const seat = global.stage.get_context().get_backend().get_default_seat();
     seat.warp_pointer(x, y);
     if (ripple) {
         warpRipple.playAnimation(x, y);
@@ -462,22 +417,11 @@ export function later_add(...args) {
 export function later_remove(id) {
     if (!id)
         return;
-    try {
-        global.compositor.get_laters().remove(id);
-    } catch {
-        // Later source may already be disposed
-    }
+    global.compositor.get_laters().remove(id);
 }
 
-/**
- * Backwards compatible Display.grab_accelerator function.
- */
 export function grab_accelerator(keystr, keyBindingFlags = Meta.KeyBindingFlags.NONE) {
-    if (Display.grab_accelerator.length > 1) {
-        return Display.grab_accelerator(keystr, keyBindingFlags);
-    } else  {
-        return Display.grab_accelerator(keystr);
-    }
+    return Display.grab_accelerator(keystr, keyBindingFlags);
 }
 
 /**
@@ -538,13 +482,33 @@ export function periodic_timeout(options = { }) {
 export class Signals extends Map {
     static get [Symbol.species]() { return Map; }
 
+    constructor(...args) {
+        super(...args);
+        this._destroyIds = new Map();
+    }
+
     _getOrCreateSignals(object) {
         let signals = this.get(object);
         if (!signals) {
             signals = [];
             this.set(object, signals);
+            if (object instanceof Clutter.Actor) {
+                const destroyId = object.connect('destroy', () => {
+                    this._destroyIds.delete(object);
+                    this.delete(object);
+                });
+                this._destroyIds.set(object, destroyId);
+            }
         }
         return signals;
+    }
+
+    _untrackDestroy(object) {
+        const destroyId = this._destroyIds.get(object);
+        if (destroyId) {
+            this._destroyIds.delete(object);
+            this._disconnect(object, destroyId);
+        }
     }
 
     connectOneShot(object, signal, handler) {
@@ -563,37 +527,37 @@ export class Signals extends Map {
 
     disconnect(object, id = null) {
         let ids = this.get(object);
-        if (ids) {
-            if (id === null) {
-                ids.forEach(id => this._disconnect(object, id));
-                ids = [];
-            } else {
-                this._disconnect(object, id);
-                let i = ids.indexOf(id);
-                if (i > -1) {
-                    ids.splice(i, 1);
+        if (!ids)
+            return;
+
+        if (id === null) {
+            this._untrackDestroy(object);
+            this.delete(object);
+            ids.forEach(signalId => this._disconnect(object, signalId));
+        } else {
+            let i = ids.indexOf(id);
+            if (i > -1) {
+                ids.splice(i, 1);
+                if (ids.length === 0) {
+                    this._untrackDestroy(object);
+                    this.delete(object);
                 }
+                this._disconnect(object, id);
             }
-            if (ids.length === 0)
-                this.delete(object);
         }
     }
 
-    // Objects can be disposed from the C side (GJS logs "has been already
-    // disposed" and "../gobject/gsignal.c: no handler with id"); disconnecting
-    // from such an object must not throw.
     _disconnect(object, id) {
-        try {
-            object.disconnect(id);
-        } catch (e) {
-            console.warn(`Signals: failed to disconnect ${id} from ${object}: ${e}`);
-        }
+        if (object instanceof Meta.WindowActor && object.is_destroyed())
+            return;
+        object.disconnect(id);
     }
 
     destroy() {
-        for (let [object, signals] of this) {
-            signals.forEach(id => this._disconnect(object, id));
+        for (let [object, signals] of [...this.entries()]) {
+            this._untrackDestroy(object);
             this.delete(object);
+            signals.forEach(id => this._disconnect(object, id));
         }
     }
 }

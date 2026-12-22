@@ -1,0 +1,1010 @@
+import Meta from 'gi://Meta';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import * as Settings from '../shared/settings.js';
+import * as Lib from '../shared/lib.js';
+import * as Utils from '../core/utils.js';
+import { Easer } from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
+import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
+import * as NiriTransitions from '../niri/transitions.js';
+import {
+    stack_margin,
+    getMonitorScaleFactor,
+    snapToPhysicalPixel,
+    fitProportionally,
+} from './constants.js';
+import {
+    isMaximized,
+    allocateDefault,
+    allocateEqualHeight,
+    sortWindows,
+} from './windowPredicates.js';
+import { focusMonitor, ensureViewport } from './viewport.js';
+import { centerWindow } from './windowCommands.js';
+import {
+    allocateClone,
+    add_filter,
+    showWindow,
+    animateWindow,
+} from './windowLifecycle.js';
+
+let host = null;
+
+/**
+ * Inject runtime host callbacks from `tiling/tiling.js`.
+ * @param {{
+ *   getSpaces: () => object | null,
+ *   getInGrab: () => object | boolean | null,
+ *   isResizeGrab: (grab: object | boolean | null) => boolean,
+ *   getInPreview: () => number,
+ *   isNavigating: () => boolean,
+ *   getNavigator: () => object,
+ *   finishNavigation: () => void,
+ *   getPanelBoxHeight: () => number,
+ *   makeScratch: (metaWindow: Meta.Window) => void,
+ * } | null} newHost
+ */
+export function setHost(newHost) {
+    host = newHost;
+}
+
+export function layoutGrabColumn(space, column, x, y0, targetWidth, availableHeight, time, grabWindow,
+    preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0) {
+    let needRelayout = false;
+
+    function mosh(windows, height, yStart) {
+        let targetHeights = fitProportionally(
+            windows.map(mw => mw.get_frame_rect().height),
+            height
+        );
+        let [, relayout, y] = space.layoutColumnSimple(
+            windows, x, yStart, targetWidth, targetHeights, time, preset, scaleFactor, false
+        );
+        needRelayout = needRelayout || relayout;
+        return y;
+    }
+
+    const k = column.indexOf(grabWindow);
+    if (k < 0) {
+        throw new Error(`Anchor doesn't exist in column ${grabWindow?.title}`);
+    }
+
+    const gap = Settings.prefs.window_gap;
+    const f = grabWindow.get_frame_rect();
+    let yGrabRel = f.y - space.monitor.y;
+    targetWidth = f.width;
+
+    const H1 = (yGrabRel - y0) - gap - (k - 1) * gap;
+    const H2 = availableHeight - (yGrabRel + f.height - y0) - gap - (column.length - k - 2) * gap;
+    k > 0 && mosh(column.slice(0, k), H1, y0);
+    let y = mosh(column.slice(k, k + 1), f.height, yGrabRel);
+    k + 1 < column.length && mosh(column.slice(k + 1), H2, y);
+
+    return [targetWidth, needRelayout];
+}
+
+export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHeights, time,
+    preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true) {
+    const inGrab = host.getInGrab();
+    let y = y0;
+
+    let widthChanged = false;
+    let heightChanged = false;
+
+    for (let i = 0; i < windows.length; i++) {
+        let mw = windows[i];
+        let targetHeight = targetHeights[i];
+
+        let f = mw.get_frame_rect();
+
+        let resizable = !mw.fullscreen && !isMaximized(mw);
+
+        if (mw.preferredWidth) {
+            let prop = mw.preferredWidth;
+            if (prop.value <= 0) {
+                console.warn("invalid preferredWidth value");
+            }
+            else if (prop.unit === 'px') {
+                targetWidth = prop.value;
+            }
+            else if (prop.unit === '%') {
+                let availableWidth = space.workArea().width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
+                targetWidth = Math.floor(availableWidth * Math.min(prop.value / 100.0, 1.0));
+            }
+            else {
+                console.warn("invalid preferredWidth unit:", `'${prop.unit}'`, "(should be 'px' or '%')");
+            }
+        }
+
+        if (resizable) {
+            const isResizing = WindowState.isResizing(mw);
+            const hasNewTarget = mw._targetWidth !== targetWidth || mw._targetHeight !== targetHeight;
+            const targetReached = f.width === targetWidth && f.height === targetHeight;
+            const canResize = !WindowState.isStabilizing(mw) &&
+                !WindowState.isEndingGrab(mw) &&
+                !WindowState.isUnmanaging(mw) &&
+                !(inGrab && inGrab.window === mw);
+
+            if (canResize && (isResizing || (!targetReached && hasNewTarget))) {
+                if (animateResizes && time > 0 && !Main.overview.visible) {
+                    const animated = NiriTransitions.animateLayoutResize(
+                        mw, space, targetWidth, targetHeight, {
+                            targetX: f.x,
+                            targetY: f.y,
+                            cropOnGrow: true,
+                        }
+                    );
+                    if (!animated) {
+                        mw._targetWidth = targetWidth;
+                        mw._targetHeight = targetHeight;
+                    }
+                } else {
+                    if (isResizing)
+                        NiriTransitions.cancelWindowResize(mw, !Main.overview.visible);
+                    mw._targetWidth = targetWidth;
+                    mw._targetHeight = targetHeight;
+                    if (!targetReached || isResizing)
+                        mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
+                }
+            } else if (!isResizing) {
+                mw._targetWidth = targetWidth;
+                mw._targetHeight = targetHeight;
+            }
+        } else {
+            mw.move_frame(true, space.monitor.x, space.monitor.y);
+            targetWidth = f.width;
+            targetHeight = f.height;
+        }
+        if (mw.maximized_vertically) {
+            // NOTE: This should really be f.y - monitor.y, but eg. firefox
+            // on wayland reports the wrong y coordinates at this point.
+            y -= Settings.prefs.vertical_margin;
+        }
+
+        // When resize is synchronous, ie. for X11 windows
+        let nf = mw.get_frame_rect();
+        if (nf.width !== targetWidth && nf.width !== f.width) {
+            widthChanged = true;
+        }
+        if (nf.height !== targetHeight && nf.height !== f.height) {
+            heightChanged = true;
+            targetHeight = nf.height; // Use actually height for layout
+        }
+
+        const snappedX = snapToPhysicalPixel(x, scaleFactor);
+        const snappedY = snapToPhysicalPixel(y, scaleFactor);
+        let c = mw.clone;
+        if (c.x !== snappedX || c.targetX !== snappedX ||
+            c.y !== snappedY || c.targetY !== snappedY) {
+            c.targetX = snappedX;
+            c.targetY = snappedY;
+            if (time === 0) {
+                NiriDriver.cancelProperty(c, 'x');
+                NiriDriver.cancelProperty(c, 'y');
+                c.x = snappedX;
+                c.y = snappedY;
+            } else {
+                Easer.springTo(c, {
+                    x: snappedX,
+                    y: snappedY,
+                }, preset, {
+                    snapToPixel: true,
+                    scaleFactor,
+                    onComplete: space.moveDone.bind(space),
+                });
+            }
+        }
+
+        y += targetHeight + Settings.prefs.window_gap;
+    }
+    return [targetWidth, widthChanged || heightChanged, y];
+}
+
+export function layoutSpace(space, animate = true, options = {}) {
+    // Guard against recursively calling layout
+    if (!space._populated)
+        return;
+    if (space._inLayout)
+        return;
+
+    // option properties
+    const ensure = options?.ensure ?? true;
+    const allocators = options?.customAllocators;
+    const centerIfOne = options?.centerIfOne ?? true;
+    const callback = options?.callback;
+    const preset = options?.preset || NIRI_PRESETS.windowMovement;
+    const viewPreset = options?.preset || NIRI_PRESETS.horizontalViewMovement;
+    const scaleFactor = getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors);
+
+    space._inLayout = true;
+
+    const inGrab = host.getInGrab();
+    let time = (!animate || Main.overview.visible) ? 0 : Settings.prefs.animation_time;
+    const animateResizes = time > 0 &&
+        !host.isResizeGrab(inGrab) &&
+        (options?.animateResizes ?? true);
+    let gap = Settings.prefs.window_gap;
+    let x = gap; // init (ensures autostart apps in particular start properly gapped)
+    let selectedIndex = space.selectedIndex();
+    let workArea = space.workArea();
+
+    // Happens on monitors-changed
+    if (workArea.width === 0) {
+        space._inLayout = false;
+        return;
+    }
+
+    /**
+     * If current window is fullscreened, then treat workarea as fullscreen (y = 0).
+     * This a "flash of topbar spacing") before consecutive layout call resolves.
+     */
+    const panelBoxHeight = host.getPanelBoxHeight();
+    const primaryMonitor = Main.layoutManager.primaryMonitor;
+    switch (true) {
+    case space.selectedWindow?.fullscreen:
+        workArea.y = 0;
+        space.setSpaceTopbarElementsVisible(false);
+        break;
+    case space.monitor === primaryMonitor: {
+        if (!space.showTopBar) {
+            // remove panelbox height
+            workArea.y -= panelBoxHeight;
+            workArea.height += panelBoxHeight;
+
+            if (space.showPositionBar) {
+                // add panelbox height if need to show window position bar
+                workArea.y += panelBoxHeight;
+                workArea.height -= panelBoxHeight;
+            }
+        }
+        break;
+    }
+    default:
+        if (space.showPositionBar) {
+            workArea.y += panelBoxHeight;
+            workArea.height -= panelBoxHeight;
+        }
+        break;
+    }
+
+    let availableHeight = workArea.height;
+    let y0 = workArea.y;
+    let fixPointAttempCount = 0;
+
+    for (let i = 0; i < space.length; i++) {
+        let column = space[i];
+        // Actorless windows are trouble. Layout could conceivable run while a window is dying or being born.
+        column = column.filter(mw => mw.get_compositor_private());
+        if (column.length === 0)
+            continue;
+
+        // selected window in column
+        const selectedInColumn = i === selectedIndex ? space.selectedWindow : null;
+
+        const effectiveWidthOf = w => {
+            if (WindowState.isResizing(w) && w._targetWidth > 0)
+                return w._targetWidth;
+            return w?._fullscreen_frame?.tiledWidth ?? w.get_frame_rect().width;
+        };
+        let targetWidth = selectedInColumn
+            ? effectiveWidthOf(selectedInColumn)
+            : Math.max(...column.map(effectiveWidthOf));
+
+        // enforce minimum
+        targetWidth = Math.min(targetWidth, workArea.width - 2 * Settings.prefs.minimum_margin);
+
+        let resultingWidth, relayout;
+        let allocator = allocators && allocators[i];
+        if (inGrab && inGrab.dnd && column.includes(inGrab.window) && !allocator) {
+            [resultingWidth, relayout] =
+                space.layoutGrabColumn(column, x, y0, targetWidth, availableHeight, time,
+                    inGrab.window, preset, scaleFactor);
+        } else {
+            allocator = allocator || allocateDefault;
+            let targetHeights = allocator(column, availableHeight, selectedInColumn);
+            [resultingWidth, relayout] =
+                space.layoutColumnSimple(column, x, y0, targetWidth, targetHeights, time,
+                    preset, scaleFactor, animateResizes);
+        }
+
+        if (relayout) {
+            if (fixPointAttempCount < 5) {
+                i--;
+                fixPointAttempCount++;
+                continue;
+            } else {
+                console.warn("Bail at fixpoint, max tries reached");
+            }
+        }
+
+        x += resultingWidth + gap;
+    }
+    // final gap add - required to resolve https://github.com/paperwm/PaperWM/issues/684
+    x += gap;
+
+    space.startAnimate();
+    space._inLayout = false;
+    let oldWidth = space.cloneContainer.width;
+    let min = workArea.x;
+    let auto = (space.targetX + oldWidth >= min + workArea.width && space.targetX <= 0) ||
+        space.targetX === min + Math.round((workArea.width - oldWidth) / 2);
+
+    // transforms break on width 1
+    let width = Math.max(1, x - gap);
+    space.cloneContainer.width = width;
+
+    if (auto && animate) {
+        if (width < workArea.width) {
+            space.targetX = min + Math.round((workArea.width - width) / 2);
+        } else if (space.targetX + width < min + workArea.width) {
+            space.targetX = min + workArea.width - width;
+        } else if (space.targetX > workArea.min) {
+            space.targetX = workArea.x;
+        }
+        space.targetX = snapToPhysicalPixel(space.targetX, scaleFactor);
+        if (Main.overview.visible) {
+            Easer.removeEase(space.cloneContainer);
+            space.cloneContainer.x = space.targetX;
+        } else {
+            Easer.springTo(space.cloneContainer, { x: space.targetX }, viewPreset, {
+                snapToPixel: true,
+                scaleFactor,
+                onComplete: space.moveDone.bind(space),
+            });
+        }
+    }
+    if (animate && ensure) {
+        ensureViewport(space.selectedWindow, space, { preset: options?.preset });
+    } else {
+        space.moveDone();
+    }
+
+    // if only one column on space, then center it
+    if (centerIfOne && space.length === 1) {
+        const mw = space.getWindows()[0];
+        centerWindow(mw, true, false, options?.preset, animate);
+    }
+
+    if (Main.overview.visible)
+        space.syncWindowFrames();
+
+    callback && callback();
+
+    // save the last size frame (for use in restoring)
+    space.getWindows().forEach(w => {
+        w._last_layout_frame = w.get_frame_rect();
+    });
+
+    space.emit('layout', space);
+}
+
+/**
+ * Atomically moves or vertically stacks a MetaWindow within `space` from the Overview.
+ * Uses anchor windows (beforeWindow / anchorWindow) so hidden/skip-taskbar columns never shift indices.
+ * @param {object} space
+ * @param {Meta.Window} metaWindow
+ * @param {{ kind: 'column' | 'stack', col: number, row?: number,
+ *           beforeWindow?: Meta.Window | null, anchorWindow?: Meta.Window | null }} target
+ * @returns {boolean}
+ */
+export function moveWindowInOverview(space, metaWindow, target) {
+    if (!metaWindow || !target)
+        return false;
+
+    if (space.isFloating(metaWindow))
+        space.removeFloating(metaWindow);
+
+    const srcCol = space.indexOf(metaWindow);
+    let srcRow = -1;
+    let remainingSourceSibling = null;
+
+    if (srcCol !== -1) {
+        srcRow = space[srcCol].indexOf(metaWindow);
+        if (srcRow !== -1) {
+            space[srcCol].splice(srcRow, 1);
+            if (space[srcCol].length === 0)
+                space.splice(srcCol, 1);
+            else
+                remainingSourceSibling = space[srcCol][0];
+        }
+    }
+
+    const fromOutsideMatrix = srcCol === -1;
+    if (fromOutsideMatrix && !metaWindow.clone)
+        allocateClone(metaWindow);
+
+    const customAllocators = {};
+    let finalCol;
+
+    if (target.kind === 'column') {
+        const beforeIdx = target.beforeWindow ? space.indexOf(target.beforeWindow) : -1;
+        finalCol = beforeIdx !== -1
+            ? beforeIdx
+            : Math.max(0, Math.min(target.col ?? space.length, space.length));
+        if (fromOutsideMatrix)
+            space.addWindow(metaWindow, finalCol);
+        else
+            space.splice(finalCol, 0, [metaWindow]);
+    } else {
+        const anchorIdx = target.anchorWindow ? space.indexOf(target.anchorWindow) : -1;
+        finalCol = anchorIdx !== -1
+            ? anchorIdx
+            : Math.max(0, Math.min(target.col ?? (space.length - 1), space.length - 1));
+
+        if (finalCol < 0 || !space[finalCol]) {
+            if (fromOutsideMatrix) {
+                space.addWindow(metaWindow, space.length);
+                finalCol = space.length - 1;
+            } else {
+                finalCol = space.length;
+                space.push([metaWindow]);
+            }
+        } else {
+            const insertRow = Math.max(
+                0,
+                Math.min(target.row ?? space[finalCol].length, space[finalCol].length)
+            );
+            if (fromOutsideMatrix)
+                space.addWindow(metaWindow, finalCol, insertRow);
+            else
+                space[finalCol].splice(insertRow, 0, metaWindow);
+            customAllocators[finalCol] = allocateEqualHeight;
+        }
+    }
+
+    if (remainingSourceSibling) {
+        const updatedSrcCol = space.indexOf(remainingSourceSibling);
+        if (updatedSrcCol !== -1)
+            customAllocators[updatedSrcCol] = allocateEqualHeight;
+    }
+
+    if (metaWindow.clone && metaWindow.clone.get_parent() !== space.cloneContainer)
+        Utils.actor_reparent(metaWindow.clone, space.cloneContainer);
+
+    space.selectedWindow = metaWindow;
+    WindowState.setOverviewFocusOverride(space, metaWindow);
+
+    const hasCustom = Object.keys(customAllocators).length > 0;
+    space.layout(false, hasCustom ? { customAllocators } : undefined);
+
+    ensureViewport(metaWindow, space, { force: true, animate: false });
+    space.syncWindowFrames();
+    space.updateWindowPositionBar();
+
+    return true;
+}
+
+export function findBestVisibleWindow(space) {
+    const workArea = space.workArea();
+    const viewMin = workArea.x;
+    const viewMax = workArea.x + workArea.width;
+    const viewCenter = (viewMin + viewMax) / 2;
+
+    let bestOverlapWin = null;
+    let bestOverlap = 0;
+    let bestOverlapDist = Infinity;
+
+    let closestWin = null;
+    let closestDist = Infinity;
+
+    for (const w of space.getWindows()) {
+        if (!w.get_compositor_private() || !w.clone)
+            continue;
+        const left = space.visibleX(w);
+        const right = left + w.clone.width;
+        const center = (left + right) / 2;
+        const dist = Math.abs(center - viewCenter);
+        const overlap = Math.max(0, Math.min(right, viewMax) - Math.max(left, viewMin));
+
+        if (overlap > 0) {
+            const betterOverlap = overlap > bestOverlap + 1e-3;
+            const tiedOverlapCloser = Math.abs(overlap - bestOverlap) <= 1e-3 &&
+                (dist < bestOverlapDist - 1e-3 ||
+                 (Math.abs(dist - bestOverlapDist) <= 1e-3 && w === space.selectedWindow));
+            if (betterOverlap || tiedOverlapCloser) {
+                bestOverlapWin = w;
+                bestOverlap = overlap;
+                bestOverlapDist = dist;
+            }
+        }
+
+        if (dist < closestDist - 1e-3 ||
+            (Math.abs(dist - closestDist) <= 1e-3 && w === space.selectedWindow)) {
+            closestWin = w;
+            closestDist = dist;
+        }
+    }
+
+    return bestOverlapWin ?? closestWin;
+}
+
+/**
+ * Synchronizes real Mutter MetaWindow frame coordinates with the PaperWM Space strip
+ * without toggling actor/clone visibility or chrome tracking (safe inside Overview).
+ */
+export function syncWindowFrames(space) {
+    const monitor = space.monitor;
+    if (!monitor)
+        return;
+
+    space.getWindows().forEach(w => {
+        const actor = w.get_compositor_private();
+        if (!actor)
+            return;
+
+        if (WindowState.isBusy(w))
+            return;
+
+        if (!w.clone || w.fullscreen || isMaximized(w))
+            return;
+
+        const f = w.get_frame_rect();
+        let x = space.visibleX(w);
+        const y = space.visibleY(w);
+        x = Math.max(stack_margin - f.width, x);
+        x = Math.min(space.width - stack_margin, x);
+        x += monitor.x;
+
+        const hasPendingResize = w.allows_resize() &&
+            w._targetWidth > 0 && w._targetHeight > 0 &&
+            (f.width !== w._targetWidth || f.height !== w._targetHeight);
+
+        if (hasPendingResize) {
+            if (f.x !== x || f.y !== y)
+                w.move_resize_frame(true, x, y, w._targetWidth, w._targetHeight);
+        } else if (f.x !== x || f.y !== y) {
+            w.move_frame(true, x, y);
+        }
+    });
+}
+
+export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => { }) {
+    const inGrab = host.getInGrab();
+    if (space._inLayout ||
+        Math.abs(space.cloneContainer.x - space.targetX) > 1e-3 ||
+        Math.abs(space.actor.y) > 1e-3 ||
+        host.isNavigating() || host.getInPreview() ||
+        Main.overview.visible ||
+        // Block when we're carrying a window in dnd
+        (inGrab && inGrab.window)
+    ) {
+        return;
+    }
+
+    const display = global.display;
+    space.visible = [];
+    const monitor = space.monitor;
+    space.getWindows().forEach(w => {
+        let actor = w.get_compositor_private();
+        if (!actor)
+            return;
+
+        // Guard against races with window teardown: an unmanaging window
+        // can crash mutter in meta_window_update_monitor().
+        if (WindowState.isBusy(w))
+            return;
+
+        let placeable = space.isPlaceable(w);
+        if (placeable)
+            space.visible.push(w);
+
+        // Guard against races between move_to and layout
+        // eg. moving can kill ongoing resize on wayland
+        if (Easer.isEasing(w.clone))
+            return;
+
+        let unMovable = w.fullscreen || isMaximized(w);
+        if (unMovable)
+            return;
+
+        let f = w.get_frame_rect();
+        let x = space.visibleX(w);
+        let y = space.visibleY(w);
+        x = Math.max(stack_margin - f.width, x);
+        x = Math.min(space.width - stack_margin, x);
+        x += monitor.x;
+        if (f.x !== x || f.y !== y) {
+            w.move_frame(true, x, y);
+        }
+    });
+
+    space.visible.forEach(w => {
+        if (WindowState.isTransitioning(w) || Easer.isEasing(w.clone))
+            return;
+        space.applyClipToClone(w);
+        showWindow(w);
+    });
+
+    space._floating.forEach(w => {
+        if (!WindowState.isTransitioning(w))
+            showWindow(w);
+    });
+
+    space.fixOverlays();
+
+    const hasActiveResize = space.getWindows().some(w => WindowState.isResizing(w));
+    if (!hasActiveResize) {
+        // See startAnimate
+        Main.layoutManager.untrackChrome(space.background);
+        space._isAnimating = false;
+    }
+
+    if (space.selectedWindow && space.selectedWindow === display.focus_window) {
+        let index = space.indexOf(space.selectedWindow);
+        // eslint-disable-next-line no-return-assign
+        space[index].forEach(w => w.lastFrame = w.get_frame_rect());
+
+        // callback on display.focusWindow window
+        focusedWindowCallback(display.focus_window);
+    }
+
+    if (!hasActiveResize)
+        space.emit('move-done');
+}
+
+/**
+ * Applies clipping to metaWindow's clone.
+ * @param {object} space
+ * @param {Meta.Window} metaWindow
+ */
+export function applyClipToClone(space, metaWindow) {
+    if (!metaWindow) {
+        return;
+    }
+
+    let actor = metaWindow.get_compositor_private();
+    if (!actor) {
+        return;
+    }
+
+    // The actor's width/height is not correct right after resize
+    const b = metaWindow.get_buffer_rect();
+    const x = space.monitor.x - b.x;
+    const y = space.monitor.y - b.y;
+    const cw = space.monitor.width;
+    const ch = space.monitor.height;
+    actor.set_clip(x, y, cw, ch);
+}
+
+export function startAnimateSpace(space) {
+    const inGrab = host.getInGrab();
+    if (!space._isAnimating) {
+        // Tracking the background fixes issue #80
+        // It also let us activate window clones clicked during animation
+        // Untracked in moveDone
+        Main.layoutManager.trackChrome(space.background);
+    }
+
+    space.visible.forEach(w => {
+        let actor = w.get_compositor_private();
+        if (!actor)
+            return;
+        actor.remove_clip();
+        if (inGrab && inGrab.window === w)
+            return;
+        animateWindow(w);
+    });
+
+    space._floating.forEach(w => {
+        if (WindowState.isResizing(w))
+            return;
+        let f = w.get_frame_rect();
+        if (!animateWindow(w))
+            return;
+        w.clone.x = f.x - space.monitor.x;
+        w.clone.y = f.y - space.monitor.y;
+    });
+
+    space._isAnimating = true;
+}
+
+export function fixOverlays(space, metaWindow) {
+    metaWindow = metaWindow || space.selectedWindow;
+    let index = space.indexOf(metaWindow);
+    let target = space.targetX;
+    space.monitor.clickOverlay.reset();
+    for (let overlay = space.monitor.clickOverlay.right,
+        n = index + 1; n < space.length; n++) {
+        let mw = space[n][0];
+        let clone = mw.clone;
+        let x = clone.targetX + target;
+        if (!overlay.target && x + clone.width > space.width) {
+            overlay.setTarget(space, n);
+            break;
+        }
+    }
+
+    for (let overlay = space.monitor.clickOverlay.left,
+        n = index - 1; n >= 0; n--) {
+        let mw = space[n][0];
+        let clone = mw.clone;
+        let x = clone.targetX + target;
+        if (!overlay.target && x < 0) {
+            overlay.setTarget(space, n);
+            break;
+        }
+    }
+}
+
+/**
+   Add existing windows on workspace to the space. Restore the
+   layout of prevSpace if present.
+*/
+export function addAllWindows(space, prevSpace) {
+    const display = global.display;
+    // On gnome-shell-restarts the windows are moved into the viewport, but
+    // they're moved minimally and the stacking is not changed, so the tiling
+    // order is preserved (sans full-width windows..)
+    let xz_comparator = windows => {
+        // Seems to be the only documented way to get stacking order?
+        // Could also rely on the MetaWindowActor's index in it's parent
+        // children array: That seem to correspond to clutters z-index (note:
+        // z_position is something else)
+        let z_sorted = display.sort_windows_by_stacking(windows);
+        let xkey = mw => {
+            let frame = mw.get_frame_rect();
+            if (frame.x <= 0)
+                return 0;
+            if (frame.x + frame.width === space.width) {
+                return space.width;
+            }
+            return frame.x;
+        };
+        // xorder: a|b c|d
+        // zorder: a d b c
+        return (a, b) => {
+            let ax = xkey(a);
+            let bx = xkey(b);
+            // Yes, this is not efficient
+            let az = z_sorted.indexOf(a);
+            let bz = z_sorted.indexOf(b);
+            let xcmp = ax - bx;
+            if (xcmp !== 0)
+                return xcmp;
+
+            if (ax === 0) {
+                // Left side: lower stacking first
+                return az - bz;
+            } else {
+                // Right side: higher stacking first
+                return bz - az;
+            }
+        };
+    };
+
+    if (prevSpace) {
+        for (let i = 0; i < prevSpace.length; i++) {
+            let column = prevSpace[i];
+            for (let j = 0; j < column.length; j++) {
+                let metaWindow = column[j];
+                // Prune removed windows
+                if (metaWindow.get_compositor_private()) {
+                    space.addWindow(metaWindow, i, j);
+                } else {
+                    // eslint-disable-next-line max-statements-per-line
+                    column.splice(j, 1); j--;
+                }
+            }
+            if (column.length === 0) {
+                // eslint-disable-next-line max-statements-per-line
+                prevSpace.splice(i, 1); i--;
+            }
+        }
+    }
+
+    let workspace = space.workspace;
+    let windows = workspace.list_windows()
+        .sort(xz_comparator(workspace.list_windows()));
+
+    windows.forEach((meta_window, _i) => {
+        if (meta_window.above || meta_window.minimized) {
+            // Rough heuristic to figure out if a window should float
+            host.makeScratch(meta_window);
+            return;
+        }
+        if (space.indexOf(meta_window) < 0 && add_filter(meta_window)) {
+            space.addWindow(meta_window, space.length);
+        }
+    });
+
+    let tabList = display.get_tab_list(Meta.TabList.NORMAL, workspace)
+        .filter(metaWindow => { return space.indexOf(metaWindow) !== -1; });
+    if (tabList[0]) {
+        space.selectedWindow = tabList[0];
+    }
+}
+
+export function swapWindow(space, direction, metaWindow) {
+    metaWindow = metaWindow || space.selectedWindow;
+
+    let [index, row] = space.positionOf(metaWindow);
+    let targetIndex = index;
+    let targetRow = row;
+    switch (direction) {
+    case Meta.MotionDirection.LEFT:
+        targetIndex--;
+        break;
+    case Meta.MotionDirection.RIGHT:
+        targetIndex++;
+        break;
+    case Meta.MotionDirection.DOWN:
+        targetRow++;
+        break;
+    case Meta.MotionDirection.UP:
+        targetRow--;
+        break;
+    }
+    let column = space[index];
+    if (targetIndex < 0 || targetIndex >= space.length ||
+        targetRow < 0 || targetRow >= column.length)
+        return;
+
+    Lib.swap(space[index], row, targetRow);
+    Lib.swap(space, index, targetIndex);
+
+    space.layout();
+    space.emit('swapped', index, targetIndex, row, targetRow);
+    ensureViewport(space.selectedWindow, space, { force: true });
+}
+
+export function switchLinear(space, dir, loop) {
+    let index = space.selectedIndex();
+    let column = space[index];
+    if (!column)
+        return false;
+    let row = column.indexOf(space.selectedWindow);
+    if (Lib.in_bounds(column, row + dir) === false) {
+        index += dir;
+        if (loop) {
+            if (index >= space.length) {
+                index = 0;
+            } else if (index < 0) {
+                index = space.length - 1;
+            }
+        }
+        if (dir === 1) {
+            if (index < space.length)
+                row = 0;
+        } else if (index >= 0)
+            row = space[index].length - 1;
+    } else {
+        row += dir;
+    }
+
+    let metaWindow = space.getWindow(index, row);
+    ensureViewport(metaWindow, space);
+    return true;
+}
+
+export function switchWindow(space, direction, loop) {
+    let index = space.selectedIndex();
+    if (index === -1) {
+        return false;
+    }
+    let row = space[index].indexOf(space.selectedWindow);
+    switch (direction) {
+    case Meta.MotionDirection.RIGHT:
+        index++;
+        row = -1;
+        break;
+    case Meta.MotionDirection.LEFT:
+        index--;
+        row = -1;
+    }
+    if (loop) {
+        if (index < 0) {
+            index = space.length - 1;
+        } else if (index >= space.length) {
+            index = 0;
+        }
+    } else if (index < 0 || index >= space.length) {
+        return false;
+    }
+
+    let column = space[index];
+
+    if (row === -1) {
+        let selected =
+            sortWindows(space, column)[column.length - 1];
+        row = column.indexOf(selected);
+    }
+
+    switch (direction) {
+    case Meta.MotionDirection.UP:
+        row--;
+        break;
+    case Meta.MotionDirection.DOWN:
+        row++;
+    }
+    if (loop) {
+        if (row < 0) {
+            row = column.length - 1;
+        } else if (row >= column.length) {
+            row = 0;
+        }
+    } else if (row < 0 || row >= column.length) {
+        return false;
+    }
+
+    let metaWindow = space.getWindow(index, row);
+    ensureViewport(metaWindow, space);
+
+    return true;
+}
+
+export function switchGlobal(space, direction) {
+    const display = global.display;
+    const spaces = host.getSpaces();
+    let index = space.selectedIndex();
+    if (index === -1) {
+        return;
+    }
+    let row = space[index].indexOf(space.selectedWindow);
+
+    switch (direction) {
+    case Meta.MotionDirection.RIGHT:
+        index++;
+        break;
+    case Meta.MotionDirection.LEFT:
+        index--;
+    }
+    if (index < 0 || index >= space.length) {
+        let monitor = focusMonitor();
+        let dir = index < 0
+            ? Meta.DisplayDirection.LEFT : Meta.DisplayDirection.RIGHT;
+        let i = display.get_monitor_neighbor_index(monitor.index, dir);
+        if (i === -1)
+            return;
+
+        let newMonitor = Main.layoutManager.monitors[i];
+        space = spaces.monitors.get(newMonitor);
+        if (dir === Meta.DisplayDirection.LEFT) {
+            index = space.length - 1;
+        } else {
+            index = 0;
+        }
+        if (space[index].length <= row)
+            row = space[index].length - 1;
+        space.activate(false, false);
+        host.finishNavigation();
+        host.getNavigator().showMinimap(space);
+    }
+
+    let column = space[index];
+    if (column.length <= row)
+        row = column.length - 1;
+
+    switch (direction) {
+    case Meta.MotionDirection.UP:
+        row--;
+        break;
+    case Meta.MotionDirection.DOWN:
+        row++;
+    }
+    if (row < 0 || row >= column.length) {
+        let monitor = focusMonitor();
+        let dir = row < 0
+            ? Meta.DisplayDirection.UP : Meta.DisplayDirection.DOWN;
+        let i = display.get_monitor_neighbor_index(monitor.index, dir);
+        if (i === -1)
+            return;
+
+        let newMonitor = Main.layoutManager.monitors[i];
+        space = spaces.monitors.get(newMonitor);
+        if (space.length <= index)
+            index = space.length - 1;
+        if (dir === Meta.DisplayDirection.UP) {
+            row = space[index].length - 1;
+        } else {
+            row = 0;
+        }
+        space.activate(false, false);
+        host.finishNavigation();
+        host.getNavigator().showMinimap(space);
+    }
+
+    let metaWindow = space.getWindow(index, row);
+    ensureViewport(metaWindow, space);
+}

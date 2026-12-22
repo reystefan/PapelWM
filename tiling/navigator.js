@@ -80,14 +80,12 @@ class ActionDispatcher {
     mode;
 
     constructor() {
-        console.debug("#dispatch", "created");
         this.signals = new Utils.Signals();
         this.actor = Tiling.spaces.spaceContainer;
         this.actor.reactive = true;
         this.navigator = getNavigator();
 
         if (grab) {
-            console.debug("#dispatch", "already in grab");
             return;
         }
 
@@ -97,6 +95,9 @@ class ActionDispatcher {
             throw new Error('Could not grab modal');
         }
 
+        this.signals.connect(this.actor, 'destroy', () => {
+            this.actor = null;
+        });
         this.signals.connect(this.actor, 'key-press-event', this._keyPressEvent.bind(this));
         this.signals.connect(this.actor, 'key-release-event', this._keyReleaseEvent.bind(this));
 
@@ -281,6 +282,9 @@ class ActionDispatcher {
     }
 
     destroy() {
+        if (dispatcher === this) {
+            dispatcher = null;
+        }
         Utils.timeout_remove(this._noModsTimeoutId);
         this._noModsTimeoutId = null;
         Utils.timeout_remove(this._doActionTimeout);
@@ -288,19 +292,25 @@ class ActionDispatcher {
 
         try {
             if (grab) {
-                Main.popModal(grab);
+                const currentGrab = grab;
                 grab = null;
+                Main.popModal(currentGrab);
             }
         } catch (e) {
             console.debug("Failed to release grab: ", e);
         }
 
-        this.actor.reactive = false;
-        this.signals.destroy();
-        this.signals = null;
-        // We have already destroyed the navigator
-        getNavigator().destroy();
-        dispatcher = null;
+        if (this.actor) {
+            this.actor.reactive = false;
+            this.actor = null;
+        }
+        if (this.signals) {
+            this.signals.destroy();
+            this.signals = null;
+        }
+        if (navigator) {
+            navigator.destroy();
+        }
     }
 }
 
@@ -308,8 +318,6 @@ let index = 0;
 export let navigator;
 class NavigatorClass {
     constructor() {
-        console.debug("#navigator", "nav created");
-
         /**
          * Hint for using take window mode (used in `takeWindow`).
          */
@@ -364,6 +372,9 @@ class NavigatorClass {
      * @param {Boolean} show
      */
     showTakeHint(show = true) {
+        if (!this.takeHint)
+            return;
+
         if (show) {
             // set position on stage, take into account monitor
             const monitor = this.space.monitor;
@@ -388,7 +399,8 @@ class NavigatorClass {
                 opacity: 0,
                 onComplete: () => {
                     // global.stage.remove_child(this.takeHint);
-                    Utils.actor_remove_child(global.stage, this.takeHint);
+                    if (this.takeHint)
+                        Utils.actor_remove_child(global.stage, this.takeHint);
                 },
             });
         }
@@ -408,6 +420,12 @@ class NavigatorClass {
     }
 
     destroy() {
+        if (this.takeHint) {
+            Utils.Easer.removeEase(this.takeHint);
+            this.takeHint.destroy();
+            this.takeHint = null;
+        }
+
         this.minimaps.forEach(m => {
             if (typeof  m === 'number') {
                 Utils.timeout_remove(m);
@@ -439,7 +457,7 @@ class NavigatorClass {
         if (!this.was_accepted) {
             // Abort the navigation
             this.space = from;
-            if (this.startWindow && this._startWindow.get_compositor_private())
+            if (this._startWindow && this._startWindow.get_compositor_private())
                 selected = this._startWindow;
             else
                 selected = display.focus_window;
@@ -500,6 +518,7 @@ class NavigatorClass {
         this.space.moveDone();
 
         this.emit('destroy', this.was_accepted);
+        this.disconnectAll();
         navigator = false;
     }
 }
@@ -521,6 +540,9 @@ export function getNavigator() {
 export function finishNavigation(force = true) {
     if (navigator) {
         navigator.finish(force);
+    }
+    if (dispatcher && force) {
+        dispatcher.destroy();
     }
 }
 

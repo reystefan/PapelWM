@@ -1,7 +1,7 @@
 {
   "uuid": "papelwm@reystefan.github.com",
   "name": "PapelWM — Niri Style Animated Tiling",
-  "description": "Independent fork of PaperWM (GPLv3) for GNOME Shell 51 (Wayland) featuring Niri-inspired analytical spring animations, smooth GPU resize transitions, flash- and flicker-free Wayland window opening, and a 1:1 scrollable Overview with adaptive zoom, interactive mini-minimap, and drag-and-drop.",
+  "description": "Independent fork of PaperWM (GPLv3) for GNOME Shell 51 (Wayland) featuring Niri-inspired analytical spring animations, smooth GPU resize transitions, flash- and flicker-free Wayland window opening, and a 1:1 scrollable Overview with adaptive zoom, interactive mini-minimap, and drag-and-drop. The Preferences About tab writes system and version details to the clipboard only when the user clicks the Copy button.",
   "url": "https://github.com/reystefan/PapelWM",
   "settings-schema": "org.gnome.shell.extensions.papelwm",
   "shell-version": [ "51" ],

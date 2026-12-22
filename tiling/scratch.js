@@ -13,14 +13,16 @@ import * as Topbar from '../ui/topbar.js';
 
 let originalBuildMenu;
 let float, scratchFrame; // symbols used for expando properties on metawindow
+let signals;
 export function enable() {
+    signals = new Utils.Signals();
     originalBuildMenu = WindowMenu.WindowMenu.prototype._buildMenu;
     float = Symbol();
     scratchFrame = Symbol();
     WindowMenu.WindowMenu.prototype._buildMenu =
         function (window) {
             let item;
-            item = this.addAction(_('Scratch'), () => {
+            item = this.addAction('Scratch', () => {
                 toggle(window);
             });
             if (isScratchWindow(window))
@@ -31,6 +33,8 @@ export function enable() {
 }
 
 export function disable() {
+    signals.destroy();
+    signals = null;
     WindowMenu.WindowMenu.prototype._buildMenu = originalBuildMenu;
     originalBuildMenu = null;
     float = null;
@@ -126,11 +130,13 @@ export function makeScratch(metaWindow) {
             // Can't restore the scratch geometry immediately since it distort the minimize animation
             // ASSUMPTION: minimize animation is not disabled and not already done
             let actor = metaWindow.get_compositor_private();
-            let signal = actor.connect('effects-completed', () => {
-                metaWindow.move_resize_frame(true, targetFrame.x, targetFrame.y,
-                    targetFrame.width, targetFrame.height);
-                actor.disconnect(signal);
-            });
+            if (actor && signals) {
+                const signalId = signals.connect(actor, 'effects-completed', () => {
+                    signals?.disconnect(actor, signalId);
+                    metaWindow.move_resize_frame(true, targetFrame.x, targetFrame.y,
+                        targetFrame.width, targetFrame.height);
+                });
+            }
         }
     }
 

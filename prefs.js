@@ -340,10 +340,10 @@ class SettingsWidget {
 
         const backgroundPanelButton = this.builder.get_object('gnome-background-panel');
         backgroundPanelButton.connect('clicked', () => {
-            GLib.spawn_async(null, ['gnome-control-center', 'background'],
-                GLib.get_environ(),
-                GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.DO_NOT_REAP_CHILD,
-                null);
+            Gio.Subprocess.new(
+                ['gnome-control-center', 'background'],
+                Gio.SubprocessFlags.NONE
+            );
         });
 
         const workspaceCombo = this.builder.get_object('workspace_combo_text');
@@ -707,7 +707,6 @@ class SettingsWidget {
             let color = colorButton.get_rgba().to_string();
             settings.set_string('color', color);
             settings.set_string('background', '');
-            background.unselect_all();
         });
 
         clearBackground.connect('clicked', () => {

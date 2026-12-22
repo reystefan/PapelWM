@@ -1,3 +1,10 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * UnalignedLayoutStrategy derived from GNOME Shell js/ui/workspace.js (Copyright (C) GNOME Shell authors)
+ * Copyright (C) 2017-2026 PaperWM contributors
+ * Copyright (C) 2026 PapelWM contributors
+ */
+
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -311,7 +318,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
 
     computeLayout(windows, _layoutParams = {}) {
         const space = this._space;
-        const draggedWindow = OverviewDnd.getActiveDraggedWindow?.() ?? null;
+        const draggedWindow = OverviewDnd.getActiveDraggedWindow();
         const isDraggingThisSpace = Boolean(
             draggedWindow &&
             (space.indexOf(draggedWindow) !== -1 || space.isFloating(draggedWindow))

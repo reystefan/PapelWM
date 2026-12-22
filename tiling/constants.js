@@ -1,0 +1,85 @@
+import * as Lib from '../shared/lib.js';
+
+// Mutter prevents windows from being placed further off the screen than 75 pixels.
+export const stack_margin = 75;
+
+// Some features use this to determine if two sizes are considered equal,
+// i.e. `abs(w1 - w2) < sizeSlack`.
+export const sizeSlack = 30;
+
+export const PreviewMode = Object.freeze({ NONE: 0, STACK: 1, SEQUENTIAL: 2 });
+
+// DEFAULT mode is normal/original PaperWM window focus behaviour.
+export const FocusModes = Object.freeze({ DEFAULT: 0, CENTER: 1, EDGE: 2 });
+
+export const CycleWindowSizesDirection = Object.freeze({ FORWARD: 0, BACKWARDS: 1 });
+
+export const SlurpInsertPosition = Object.freeze({ BOTTOM: 0, TOP: 1, ABOVE: 2, BELOW: 3 });
+
+export const StackPositions = Object.freeze({
+    top: 0.01,
+    up: 0.035,
+    selected: 0.1,
+    down: 0.95,
+    bottom: 1.1,
+});
+
+/**
+ * Resolve the physical scale factor for a monitor.
+ * When `monitors` (e.g. `Main.layoutManager.monitors`) is provided, looks up
+ * `monitors[monitor.index]?.geometry_scale`; otherwise falls back to
+ * `monitor?.geometry_scale`, defaulting to `1.0`.
+ * @param {{ index?: number, geometry_scale?: number } | null | undefined} monitor
+ * @param {Array<{ geometry_scale?: number }> | null} [monitors]
+ * @returns {number}
+ */
+export function getMonitorScaleFactor(monitor, monitors = null) {
+    if (monitors && monitor?.index !== undefined)
+        return monitors[monitor.index]?.geometry_scale || 1.0;
+    return monitor?.geometry_scale || 1.0;
+}
+
+/**
+ * Snap a logical coordinate to the nearest physical pixel grid point.
+ * @param {number} value
+ * @param {number} scaleFactor
+ * @returns {number}
+ */
+export function snapToPhysicalPixel(value, scaleFactor) {
+    return Math.round(value * scaleFactor) / scaleFactor;
+}
+
+/**
+ * "Fit" values proportionally such that the rounded integers sum to `targetSum`.
+ * @param {number[]} values
+ * @param {number} targetSum
+ * @returns {number[]}
+ */
+export function fitProportionally(values, targetSum) {
+    if (values.length === 0)
+        return [];
+
+    const sum = Lib.sum(values);
+    const weights = values.map(v => v / sum);
+
+    const fitted = Lib.zip(values, weights).map(
+        ([_h, w]) => Math.round(targetSum * w)
+    );
+    const r = targetSum - Lib.sum(fitted);
+    fitted[0] += r;
+    return fitted;
+}
+
+/**
+ * Return a rotated shallow copy of `list` shifted left by `dir` positions.
+ * @template T
+ * @param {T[]} list
+ * @param {number} [dir]
+ * @returns {T[]}
+ */
+export function rotated(list, dir = 1) {
+    return [].concat(
+        list.slice(dir),
+        list.slice(0, dir)
+    );
+}

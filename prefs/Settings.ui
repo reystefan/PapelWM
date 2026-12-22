@@ -2571,14 +2571,14 @@ button or using the &lt;i&gt;Switch between positions for creating windows (e.g.
                                 <child>
                                   <object class="GtkLabel">
                                     <property name="focusable">False</property>
-                                    <property name="label" translatable="yes">Blur my Shell dynamic blur compatibility</property>
+                                    <property name="label" translatable="yes">Blur my Shell animation compatibility</property>
                                     <property name="xalign">0</property>
                                   </object>
                                 </child>
                                 <child>
                                   <object class="GtkLabel">
                                     <property name="focusable">False</property>
-                                    <property name="label" translatable="yes">Keeps dynamic application blur visible during animations (adds extra GPU cost while animating).</property>
+                                    <property name="label" translatable="yes">Keeps application blur visible during strip, workspace, and resize animations using a cached blurred workspace background.</property>
                                     <property name="wrap">True</property>
                                     <property name="xalign">0</property>
                                     <style>
@@ -2595,6 +2595,61 @@ button or using the &lt;i&gt;Switch between positions for creating windows (e.g.
                             </child>
                             <child>
                               <object class="GtkSwitch" id="blur-my-shell-compat">
+                                <property name="valign">center</property>
+                                <layout>
+                                  <property name="column">1</property>
+                                  <property name="row">0</property>
+                                </layout>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkListBoxRow" id="blur_my_shell_auto_corner_radius_row">
+                        <property name="activatable">False</property>
+                        <property name="focusable">False</property>
+                        <child>
+                          <object class="GtkGrid">
+                            <property name="focusable">False</property>
+                            <property name="margin_start">12</property>
+                            <property name="margin_end">12</property>
+                            <property name="margin_top">8</property>
+                            <property name="margin_bottom">8</property>
+                            <property name="column_spacing">32</property>
+                            <child>
+                              <object class="GtkBox">
+                                <property name="orientation">vertical</property>
+                                <property name="spacing">2</property>
+                                <property name="hexpand">1</property>
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="focusable">False</property>
+                                    <property name="label" translatable="yes">Sync corner radius from Blur my Shell</property>
+                                    <property name="xalign">0</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="focusable">False</property>
+                                    <property name="label" translatable="yes">Automatically inherit rounded corner radius and corner mask from Blur my Shell.</property>
+                                    <property name="wrap">True</property>
+                                    <property name="xalign">0</property>
+                                    <style>
+                                      <class name="dim-label" />
+                                      <class name="caption" />
+                                    </style>
+                                  </object>
+                                </child>
+                                <layout>
+                                  <property name="column">0</property>
+                                  <property name="row">0</property>
+                                </layout>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkSwitch" id="blur-my-shell-auto-corner-radius">
                                 <property name="valign">center</property>
                                 <layout>
                                   <property name="column">1</property>
@@ -2626,14 +2681,14 @@ button or using the &lt;i&gt;Switch between positions for creating windows (e.g.
                                 <child>
                                   <object class="GtkLabel">
                                     <property name="focusable">False</property>
-                                    <property name="label" translatable="yes">Blur backdrop corner radius (px)</property>
+                                    <property name="label" translatable="yes">Manual blur corner radius (px)</property>
                                     <property name="xalign">0</property>
                                   </object>
                                 </child>
                                 <child>
                                   <object class="GtkLabel">
                                     <property name="focusable">False</property>
-                                    <property name="label" translatable="yes">Optional rounded corners for the blur backdrop during animations (0 = rectangular).</property>
+                                    <property name="label" translatable="yes">Rounded corner radius used when automatic sync is disabled (0 = rectangular).</property>
                                     <property name="wrap">True</property>
                                     <property name="xalign">0</property>
                                     <style>

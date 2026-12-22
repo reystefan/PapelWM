@@ -79,6 +79,7 @@ export function enable(extension) {
         'overview-edge-fade',
         'overview-show-minimap',
         'blur-my-shell-compat',
+        'blur-my-shell-auto-corner-radius',
         'blur-my-shell-corner-radius',
         'minimap-shade-opacity',
         'selection-border-size',

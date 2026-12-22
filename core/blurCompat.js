@@ -7,40 +7,111 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 
 import * as Settings from '../shared/settings.js';
 import {
+    BMS_BLUR_ACTOR_NAME,
+    XRAY_CACHE_SCALE,
     clampCornerRadius,
-    extractDynamicBlurParams,
     computeBlurBackdropSize,
-    computeRoundedCornerRadii,
+    computeDualKawasePasses,
+    computeXrayCacheDimensions,
+    computeXrayUvRect,
+    decodeBmsCornerMask,
+    extractBlurEffectParams,
+    resolveCornerConfig,
 } from './blurCompatParams.js';
 
 const BACKDROP_NAME = 'papelwm-blur-backdrop';
-const BLUR_EFFECT_NAME = 'papelwm-blur-compat-effect';
+const CACHE_HOLDER_NAME = 'papelwm-xray-cache-holder';
+const CACHE_CLONE_NAME = 'papelwm-xray-cache-clone';
+const CACHE_EFFECT_NAME = 'papelwm-xray-cache-effect';
 
-const ROUNDED_MASK_DECLARATIONS = [
-    'uniform vec2 u_size;',
+const DOWNSAMPLE_DECLARATIONS = [
+    'uniform float u_halfpixel_x;',
+    'uniform float u_halfpixel_y;',
+].join('\n');
+
+const DOWNSAMPLE_CODE = [
+    'vec2 uv = cogl_tex_coord_in[0].xy;',
+    'vec2 hp = vec2(u_halfpixel_x, u_halfpixel_y);',
+    'vec4 sum = texture2D(cogl_sampler0, uv) * 4.0;',
+    'sum += texture2D(cogl_sampler0, uv - hp * 2.0);',
+    'sum += texture2D(cogl_sampler0, uv + hp * 2.0);',
+    'sum += texture2D(cogl_sampler0, uv + vec2(hp.x, -hp.y) * 2.0);',
+    'sum += texture2D(cogl_sampler0, uv - vec2(hp.x, -hp.y) * 2.0);',
+    'cogl_color_out = sum / 8.0;',
+].join('\n');
+
+const UPSAMPLE_DECLARATIONS = [
+    'uniform float u_halfpixel_x;',
+    'uniform float u_halfpixel_y;',
+    'uniform float u_blend;',
+].join('\n');
+
+const UPSAMPLE_CODE = [
+    'vec2 uv = cogl_tex_coord_in[0].xy;',
+    'vec2 hp = vec2(u_halfpixel_x, u_halfpixel_y);',
+    'vec4 sum = texture2D(cogl_sampler0, uv - hp);',
+    'sum += texture2D(cogl_sampler0, uv + hp);',
+    'sum += texture2D(cogl_sampler0, uv + vec2(hp.x, -hp.y));',
+    'sum += texture2D(cogl_sampler0, uv - vec2(hp.x, -hp.y));',
+    'vec4 color = sum / 4.0;',
+    'if (u_blend < 1.0)',
+    '    color = mix(texture2D(cogl_sampler1, uv), color, u_blend);',
+    'cogl_color_out = color;',
+].join('\n');
+
+const XRAY_DECLARATIONS = [
+    'uniform float u_brightness;',
+    'uniform float u_opacity;',
     'uniform float u_radius;',
     'uniform float u_aa;',
-    'uniform float u_opacity;',
+    'uniform int u_corners_top;',
+    'uniform int u_corners_bottom;',
+    'uniform float u_size_x;',
+    'uniform float u_size_y;',
+    'uniform float u_uv_x;',
+    'uniform float u_uv_y;',
+    'uniform float u_uv_w;',
+    'uniform float u_uv_h;',
     'float papelwm_rounded_box_sdf(vec2 p, vec2 b, float r) {',
     '    vec2 q = abs(p) - b + vec2(r);',
     '    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;',
     '}',
+    'float papelwm_ign_dither(vec2 p) {',
+    '    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))) - 0.5;',
+    '}',
 ].join('\n');
 
-const ROUNDED_MASK_POST = [
-    'vec2 pos = cogl_tex_coord0_in.xy * u_size;',
-    'vec2 half_size = u_size * 0.5;',
-    'float r = min(u_radius, min(half_size.x, half_size.y));',
-    'float d = papelwm_rounded_box_sdf(pos - half_size, half_size, r);',
-    'float alpha = 1.0 - smoothstep(-u_aa, u_aa, d);',
-    'cogl_color_out *= alpha * u_opacity;',
+const XRAY_CODE = [
+    'vec2 bg_uv = cogl_tex_coord_in[0].xy;',
+    'vec2 local_uv = (bg_uv - vec2(u_uv_x, u_uv_y)) / vec2(u_uv_w, u_uv_h);',
+    'vec2 pos = local_uv * vec2(u_size_x, u_size_y);',
+    'vec4 color = texture2D(cogl_sampler0, bg_uv);',
+    'color.rgb *= u_brightness;',
+    'color.rgb = clamp(color.rgb + papelwm_ign_dither(pos) * (1.5 / 255.0), 0.0, 1.0);',
+    'float alpha = u_opacity;',
+    'if (u_radius > 0.0 && (u_corners_top != 0 || u_corners_bottom != 0)) {',
+    '    vec2 half_size = vec2(u_size_x, u_size_y) * 0.5;',
+    '    vec2 point = pos - half_size;',
+    '    int use_round = (point.y < 0.0) ? u_corners_top : u_corners_bottom;',
+    '    float r = (use_round != 0) ? min(u_radius, min(half_size.x, half_size.y)) : 0.0;',
+    '    float d = papelwm_rounded_box_sdf(point, half_size, r);',
+    '    alpha *= 1.0 - smoothstep(-u_aa, u_aa, d);',
+    '}',
+    'cogl_color_out = vec4(color.rgb * alpha, color.a * alpha);',
 ].join('\n');
 
 let identityMatrix = null;
+let sharedBox = null;
+let downsampleSnippet = null;
+let upsampleSnippet = null;
+let xraySnippet = null;
+
 function getIdentityMatrix() {
     if (!identityMatrix) {
         identityMatrix = new Graphene.Matrix();
@@ -49,60 +120,406 @@ function getIdentityMatrix() {
     return identityMatrix;
 }
 
+function getSharedBox(x1, y1, x2, y2) {
+    if (!sharedBox)
+        sharedBox = new Clutter.ActorBox();
+    sharedBox.init(x1, y1, x2, y2);
+    return sharedBox;
+}
+
+function getFragmentSnippet(key, declarations, code) {
+    if (key === 'downsample' && downsampleSnippet)
+        return downsampleSnippet;
+    if (key === 'upsample' && upsampleSnippet)
+        return upsampleSnippet;
+    if (key === 'xray' && xraySnippet)
+        return xraySnippet;
+
+    const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, declarations, null);
+    snippet.set_replace(code);
+
+    if (key === 'downsample')
+        downsampleSnippet = snippet;
+    else if (key === 'upsample')
+        upsampleSnippet = snippet;
+    else
+        xraySnippet = snippet;
+    return snippet;
+}
+
+function clearSnippets() {
+    downsampleSnippet = null;
+    upsampleSnippet = null;
+    xraySnippet = null;
+}
+
+function levelSize(size, level) {
+    return Math.max(1, Math.ceil(size / 2 ** level));
+}
+
+function createRenderTarget(ctx, width, height) {
+    const tex = Cogl.Texture2D.new_with_size(ctx, width, height);
+    tex.set_components(Cogl.TextureComponents.RGBA);
+    const fb = Cogl.Offscreen.new_with_texture(tex);
+    try {
+        tex.allocate();
+        fb.allocate();
+    } catch {
+        return null;
+    }
+
+    const layerPipeline = Cogl.Pipeline.new(ctx);
+    layerPipeline.set_layer_texture(0, tex);
+    return { tex, fb, layerPipeline, width, height };
+}
+
+function configurePassTarget(target, logicalW, logicalH) {
+    target.fb.set_viewport(0, 0, target.width, target.height);
+    target.fb.orthographic(0, 0, logicalW, logicalH, -1, 1);
+    target.fb.set_modelview_matrix(getIdentityMatrix());
+}
+
+function createPassPipeline(ctx, sourceTex, snippetKey, declarations, code, originalTex = null) {
+    const pipeline = Cogl.Pipeline.new(ctx);
+    pipeline.set_layer_texture(0, sourceTex);
+    pipeline.set_layer_filters(0, Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
+    pipeline.set_layer_wrap_mode_s(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+    pipeline.set_layer_wrap_mode_t(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+
+    if (originalTex) {
+        pipeline.set_layer_texture(1, originalTex);
+        pipeline.set_layer_filters(1, Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
+        pipeline.set_layer_wrap_mode_s(1, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+        pipeline.set_layer_wrap_mode_t(1, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+    }
+
+    pipeline.add_snippet(getFragmentSnippet(snippetKey, declarations, code));
+    return pipeline;
+}
+
+function addPassNode(parent, target, pipeline, name) {
+    configurePassTarget(target, target.width, target.height);
+    const layerNode = Clutter.LayerNode.new_to_framebuffer(target.fb, target.layerPipeline);
+    layerNode.set_name(name);
+    parent.add_child(layerNode);
+
+    const pipelineNode = new Clutter.PipelineNode(pipeline);
+    pipelineNode.set_name(`${name} quad`);
+    pipelineNode.add_texture_rectangle(
+        getSharedBox(0, 0, target.width, target.height),
+        0, 0, 1, 1
+    );
+    layerNode.add_child(pipelineNode);
+}
+
 /**
- * Shell.BlurEffect subclass that optionally masks background blur output to
- * anti-aliased rounded corners via Clutter.LayerNode.new_to_framebuffer()
- * WITHOUT pushing the offscreen framebuffer onto PaintContext, so
- * Shell.BlurMode.BACKGROUND continues to sample the real stage framebuffer.
- *
- * Resource teardown is handled explicitly via releaseOffscreen() and
- * disposeResources() rather than overriding vfunc_set_actor/dispose in JS.
+ * Captures a Space's wallpaper once into a 1/4x Cogl.Texture2D and runs Dual Kawase
+ * blur passes offscreen without painting onto the stage. Clean frames return early.
  */
-const RoundedBlurEffect = GObject.registerClass({
-    GTypeName: 'PapelWMRoundedBlurEffect',
-}, class RoundedBlurEffect extends Shell.BlurEffect {
-    constructor(params = {}) {
-        super(params);
-        this._cornerRadius = 0;
-        this._tex = null;
-        this._fb = null;
-        this._texW = 0;
-        this._texH = 0;
-        this._pipeline = null;
-        this._pipelineCtx = null;
-        this._uSize = -1;
-        this._uRadius = -1;
-        this._uAa = -1;
-        this._uOpacity = -1;
+const XrayCacheEffect = GObject.registerClass({
+    GTypeName: 'PapelWMXrayCacheEffect',
+}, class XrayCacheEffect extends Clutter.Effect {
+    constructor() {
+        super();
+        this._radius = 0;
+        this._passes = 0;
+        this._blend = 0;
+        this._ctx = null;
+        this._baseW = 0;
+        this._baseH = 0;
+        this._valid = false;
+
+        this._baseTarget = null;
+        this._downTargets = [];
+        this._upTargets = [];
+        this._outputTarget = null;
+        this._downPipelines = [];
+        this._upPipelines = [];
+        this._outputPipeline = null;
     }
 
-    setCornerRadius(radius) {
-        const clamped = clampCornerRadius(radius);
-        if (this._cornerRadius === clamped)
+    setRadius(radius) {
+        const { passes, blend } = computeDualKawasePasses(radius, XRAY_CACHE_SCALE);
+        if (this._radius === radius && this._passes === passes && this._blend === blend)
             return;
-        this._cornerRadius = clamped;
-        if (clamped === 0)
-            this.releaseOffscreen();
+        this._radius = radius;
+        this._passes = passes;
+        this._blend = blend;
+        this._valid = false;
         this.queue_repaint();
-        const actor = this.get_actor();
-        actor?.queue_redraw();
     }
 
-    releaseOffscreen() {
-        this._fb = null;
-        this._tex = null;
-        this._texW = 0;
-        this._texH = 0;
+    invalidate() {
+        this._valid = false;
+        this.queue_repaint();
+    }
+
+    getOutputTexture() {
+        if (!this._valid)
+            return null;
+        if (this._passes === 0)
+            return this._baseTarget ? this._baseTarget.tex : null;
+        return this._outputTarget ? this._outputTarget.tex : null;
+    }
+
+    releaseTargets() {
+        this._ctx = null;
+        this._baseW = 0;
+        this._baseH = 0;
+        this._valid = false;
+        this._baseTarget = null;
+        this._downTargets = [];
+        this._upTargets = [];
+        this._outputTarget = null;
+        this._downPipelines = [];
+        this._upPipelines = [];
+        this._outputPipeline = null;
     }
 
     disposeResources() {
-        this.releaseOffscreen();
+        this.releaseTargets();
+    }
+
+    _ensureTargets(ctx, baseW, baseH, passes) {
+        const dimsMatch = this._ctx === ctx && this._baseW === baseW && this._baseH === baseH;
+        const passCountMatch = this._downTargets.length === passes + 1;
+        if (dimsMatch && passCountMatch && this._baseTarget)
+            return true;
+
+        this.releaseTargets();
+        const baseTarget = createRenderTarget(ctx, baseW, baseH);
+        if (!baseTarget)
+            return false;
+
+        const downTargets = [baseTarget];
+        const downPipelines = [];
+        const upTargets = [];
+        const upPipelines = [];
+        let outputTarget = null;
+        let outputPipeline = null;
+
+        if (passes > 0) {
+            for (let level = 1; level <= passes; level++) {
+                const target = createRenderTarget(
+                    ctx,
+                    levelSize(baseW, level),
+                    levelSize(baseH, level)
+                );
+                if (!target)
+                    return false;
+                downTargets.push(target);
+
+                const src = downTargets[level - 1];
+                const pipeline = createPassPipeline(
+                    ctx, src.tex, 'downsample', DOWNSAMPLE_DECLARATIONS, DOWNSAMPLE_CODE
+                );
+                pipeline.set_uniform_1f(
+                    pipeline.get_uniform_location('u_halfpixel_x'),
+                    0.5 / src.width
+                );
+                pipeline.set_uniform_1f(
+                    pipeline.get_uniform_location('u_halfpixel_y'),
+                    0.5 / src.height
+                );
+                downPipelines[level] = pipeline;
+            }
+
+            for (let level = passes - 1; level >= 1; level--) {
+                const target = createRenderTarget(
+                    ctx,
+                    levelSize(baseW, level),
+                    levelSize(baseH, level)
+                );
+                if (!target)
+                    return false;
+                upTargets[level] = target;
+
+                const src = level === passes - 1 ? downTargets[level + 1] : upTargets[level + 1];
+                const original = downTargets[level];
+                const pipeline = createPassPipeline(
+                    ctx, src.tex, 'upsample', UPSAMPLE_DECLARATIONS, UPSAMPLE_CODE, original.tex
+                );
+                pipeline.set_uniform_1f(
+                    pipeline.get_uniform_location('u_halfpixel_x'),
+                    0.5 / src.width
+                );
+                pipeline.set_uniform_1f(
+                    pipeline.get_uniform_location('u_halfpixel_y'),
+                    0.5 / src.height
+                );
+                upPipelines[level] = pipeline;
+            }
+
+            outputTarget = createRenderTarget(ctx, baseW, baseH);
+            if (!outputTarget)
+                return false;
+
+            const finalSrc = passes === 1 ? downTargets[1] : upTargets[1];
+            outputPipeline = createPassPipeline(
+                ctx, finalSrc.tex, 'upsample', UPSAMPLE_DECLARATIONS, UPSAMPLE_CODE, baseTarget.tex
+            );
+            outputPipeline.set_uniform_1f(
+                outputPipeline.get_uniform_location('u_halfpixel_x'),
+                0.5 / finalSrc.width
+            );
+            outputPipeline.set_uniform_1f(
+                outputPipeline.get_uniform_location('u_halfpixel_y'),
+                0.5 / finalSrc.height
+            );
+        }
+
+        this._ctx = ctx;
+        this._baseW = baseW;
+        this._baseH = baseH;
+        this._baseTarget = baseTarget;
+        this._downTargets = downTargets;
+        this._upTargets = upTargets;
+        this._outputTarget = outputTarget;
+        this._downPipelines = downPipelines;
+        this._upPipelines = upPipelines;
+        this._outputPipeline = outputPipeline;
+        this._valid = false;
+        return true;
+    }
+
+    vfunc_paint_node(node, paintContext, flags) {
+        const actor = this.get_actor();
+        if (!actor || actor.width <= 0 || actor.height <= 0)
+            return;
+
+        const dims = computeXrayCacheDimensions(actor.width, actor.height, XRAY_CACHE_SCALE);
+        if (!dims)
+            return;
+
+        const ctx = paintContext.get_framebuffer().get_context();
+        if (!this._ensureTargets(ctx, dims.width, dims.height, this._passes))
+            return;
+
+        if (this._valid && !(flags & Clutter.EffectPaintFlags.ACTOR_DIRTY))
+            return;
+
+        configurePassTarget(this._baseTarget, actor.width, actor.height);
+        const captureLayer = Clutter.LayerNode.new_to_framebuffer(
+            this._baseTarget.fb,
+            this._baseTarget.layerPipeline
+        );
+        captureLayer.set_name('PapelWMXray capture');
+        captureLayer.add_child(new Clutter.ActorNode(actor, 255));
+        node.add_child(captureLayer);
+
+        const passes = this._passes;
+        if (passes > 0) {
+            for (let level = 1; level <= passes; level++) {
+                addPassNode(
+                    node,
+                    this._downTargets[level],
+                    this._downPipelines[level],
+                    `PapelWMXray downsample ${level}`
+                );
+            }
+
+            for (let level = passes - 1; level >= 1; level--) {
+                const pipeline = this._upPipelines[level];
+                const blend = level === passes - 1 ? this._blend : 1.0;
+                pipeline.set_uniform_1f(pipeline.get_uniform_location('u_blend'), blend);
+                addPassNode(
+                    node,
+                    this._upTargets[level],
+                    pipeline,
+                    `PapelWMXray upsample ${level}`
+                );
+            }
+
+            const finalBlend = passes === 1 ? this._blend : 1.0;
+            this._outputPipeline.set_uniform_1f(
+                this._outputPipeline.get_uniform_location('u_blend'),
+                finalBlend
+            );
+            addPassNode(
+                node,
+                this._outputTarget,
+                this._outputPipeline,
+                'PapelWMXray output'
+            );
+        }
+
+        this._valid = true;
+    }
+});
+
+/**
+ * Draws a single textured quad sampling the Space's cached blurred wallpaper
+ * with brightness adjustment, IGN dithering, and rounded-box SDF masking.
+ */
+const XrayBackdrop = GObject.registerClass({
+    GTypeName: 'PapelWMXrayBackdrop',
+}, class XrayBackdrop extends Clutter.Actor {
+    constructor(params = {}) {
+        const { getTexture = null, getSampleRect = null, ...actorParams } = params;
+        super(actorParams);
+        this._getTexture = getTexture;
+        this._getSampleRect = getSampleRect;
+        this._brightness = 1.0;
+        this._cornerRadius = 0;
+        this._cornersTop = false;
+        this._cornersBottom = false;
+
         this._pipeline = null;
         this._pipelineCtx = null;
-        this._uSize = -1;
+        this._boundTex = null;
+        this._uBrightness = -1;
+        this._uOpacity = -1;
         this._uRadius = -1;
         this._uAa = -1;
+        this._uCornersTop = -1;
+        this._uCornersBottom = -1;
+        this._uSizeX = -1;
+        this._uSizeY = -1;
+        this._uUvX = -1;
+        this._uUvY = -1;
+        this._uUvW = -1;
+        this._uUvH = -1;
+    }
+
+    setBrightness(brightness) {
+        if (this._brightness === brightness)
+            return;
+        this._brightness = brightness;
+        this.queue_redraw();
+    }
+
+    setCorners({ radius, cornersTop, cornersBottom }) {
+        const clamped = clampCornerRadius(radius);
+        const top = clamped > 0 && Boolean(cornersTop);
+        const bottom = clamped > 0 && Boolean(cornersBottom);
+        if (this._cornerRadius === clamped &&
+            this._cornersTop === top &&
+            this._cornersBottom === bottom)
+            return;
+        this._cornerRadius = clamped;
+        this._cornersTop = top;
+        this._cornersBottom = bottom;
+        this.queue_redraw();
+    }
+
+    disposeResources() {
+        this._pipeline = null;
+        this._pipelineCtx = null;
+        this._boundTex = null;
+        this._getTexture = null;
+        this._getSampleRect = null;
+        this._uBrightness = -1;
         this._uOpacity = -1;
+        this._uRadius = -1;
+        this._uAa = -1;
+        this._uCornersTop = -1;
+        this._uCornersBottom = -1;
+        this._uSizeX = -1;
+        this._uSizeY = -1;
+        this._uUvX = -1;
+        this._uUvY = -1;
+        this._uUvW = -1;
+        this._uUvH = -1;
     }
 
     _ensurePipeline(ctx) {
@@ -110,147 +527,370 @@ const RoundedBlurEffect = GObject.registerClass({
             return this._pipeline;
 
         const pipeline = Cogl.Pipeline.new(ctx);
-        const snippet = Cogl.Snippet.new(
-            Cogl.SnippetHook.FRAGMENT,
-            ROUNDED_MASK_DECLARATIONS,
-            ROUNDED_MASK_POST
-        );
-        pipeline.add_snippet(snippet);
-        pipeline.set_layer_filters(
-            0,
-            Cogl.PipelineFilter.LINEAR,
-            Cogl.PipelineFilter.LINEAR
-        );
+        pipeline.set_layer_filters(0, Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
         pipeline.set_layer_wrap_mode_s(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
         pipeline.set_layer_wrap_mode_t(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+        pipeline.add_snippet(getFragmentSnippet('xray', XRAY_DECLARATIONS, XRAY_CODE));
 
         this._pipeline = pipeline;
         this._pipelineCtx = ctx;
-        this._uSize = pipeline.get_uniform_location('u_size');
+        this._boundTex = null;
+        this._uBrightness = pipeline.get_uniform_location('u_brightness');
+        this._uOpacity = pipeline.get_uniform_location('u_opacity');
         this._uRadius = pipeline.get_uniform_location('u_radius');
         this._uAa = pipeline.get_uniform_location('u_aa');
-        this._uOpacity = pipeline.get_uniform_location('u_opacity');
+        this._uCornersTop = pipeline.get_uniform_location('u_corners_top');
+        this._uCornersBottom = pipeline.get_uniform_location('u_corners_bottom');
+        this._uSizeX = pipeline.get_uniform_location('u_size_x');
+        this._uSizeY = pipeline.get_uniform_location('u_size_y');
+        this._uUvX = pipeline.get_uniform_location('u_uv_x');
+        this._uUvY = pipeline.get_uniform_location('u_uv_y');
+        this._uUvW = pipeline.get_uniform_location('u_uv_w');
+        this._uUvH = pipeline.get_uniform_location('u_uv_h');
         return pipeline;
     }
 
-    _ensureOffscreen(ctx, tw, th) {
-        if (this._fb && this._tex && this._texW === tw && this._texH === th)
-            return true;
-
-        const tex = Cogl.Texture2D.new_with_size(ctx, tw, th);
-        const fb = Cogl.Offscreen.new_with_texture(tex);
-        try {
-            fb.allocate();
-        } catch (e) {
-            this.releaseOffscreen();
-            return false;
-        }
-        this._tex = tex;
-        this._fb = fb;
-        this._texW = tw;
-        this._texH = th;
-        return true;
-    }
-
-    vfunc_paint_node(node, paintContext, flags) {
-        const actor = this.get_actor();
-        if (!actor)
+    vfunc_paint_node(node, paintContext) {
+        const opacity = this.get_paint_opacity() / 255.0;
+        if (opacity <= 0.0 || !this._getTexture || !this._getSampleRect)
             return;
 
-        const opacity = actor.get_paint_opacity() / 255.0;
-        if (opacity <= 0.0)
-            return;
-
-        if (this._cornerRadius <= 0) {
-            super.vfunc_paint_node(node, paintContext, flags);
-            return;
-        }
-
-        const alloc = actor.get_allocation_box();
-        const w = alloc.get_width();
-        const h = alloc.get_height();
+        const w = this.width;
+        const h = this.height;
         if (w <= 0 || h <= 0)
             return;
 
-        const stageFb = paintContext.get_framebuffer();
-        const ctx = stageFb.get_context();
-        const scale = Math.max(1.0, actor.get_resource_scale());
-        const tw = Math.max(1, Math.ceil(w * scale));
-        const th = Math.max(1, Math.ceil(h * scale));
-
-        if (!this._ensureOffscreen(ctx, tw, th)) {
-            super.vfunc_paint_node(node, paintContext, flags);
+        const tex = this._getTexture();
+        if (!tex)
             return;
+
+        const rect = this._getSampleRect();
+        if (!rect)
+            return;
+
+        const uv = computeXrayUvRect(rect.winX, rect.winY, w, h, rect.spaceW, rect.spaceH);
+        if (!uv)
+            return;
+
+        const ctx = paintContext.get_framebuffer().get_context();
+        const pipeline = this._ensurePipeline(ctx);
+        if (this._boundTex !== tex) {
+            pipeline.set_layer_texture(0, tex);
+            this._boundTex = tex;
         }
 
-        const pipeline = this._ensurePipeline(ctx);
-        const { radius, aaWidth } = computeRoundedCornerRadii(w, h, this._cornerRadius, scale);
+        const stage = this.get_stage();
+        const themeScale = stage ? St.ThemeContext.get_for_stage(stage).scale_factor : 1.0;
+        const resourceScale = Math.max(1.0, this.get_resource_scale());
+        const scaledRadius = (this._cornersTop || this._cornersBottom)
+            ? Math.min(this._cornerRadius * themeScale, w * 0.5, h * 0.5)
+            : 0.0;
 
-        pipeline.set_layer_texture(0, this._tex);
-        pipeline.set_uniform_float(this._uSize, 2, 1, [w, h]);
-        pipeline.set_uniform_1f(this._uRadius, radius);
-        pipeline.set_uniform_1f(this._uAa, aaWidth);
+        pipeline.set_uniform_1f(this._uBrightness, this._brightness);
         pipeline.set_uniform_1f(this._uOpacity, opacity);
+        pipeline.set_uniform_1f(this._uRadius, scaledRadius);
+        pipeline.set_uniform_1f(this._uAa, 0.75 / resourceScale);
+        pipeline.set_uniform_1i(this._uCornersTop, this._cornersTop ? 1 : 0);
+        pipeline.set_uniform_1i(this._uCornersBottom, this._cornersBottom ? 1 : 0);
+        pipeline.set_uniform_1f(this._uSizeX, w);
+        pipeline.set_uniform_1f(this._uSizeY, h);
+        pipeline.set_uniform_1f(this._uUvX, uv.u1);
+        pipeline.set_uniform_1f(this._uUvY, uv.v1);
+        pipeline.set_uniform_1f(this._uUvW, uv.u2 - uv.u1);
+        pipeline.set_uniform_1f(this._uUvH, uv.v2 - uv.v1);
 
-        this._fb.set_viewport(0, 0, tw, th);
-        this._fb.orthographic(0, 0, w, h, -1, 1);
-        this._fb.set_modelview_matrix(getIdentityMatrix());
-        this._fb.clear4f(Cogl.BufferBit.COLOR, 0, 0, 0, 0);
-
-        const layerNode = Clutter.LayerNode.new_to_framebuffer(this._fb, pipeline);
-        const box = new Clutter.ActorBox({ x1: 0, y1: 0, x2: w, y2: h });
-        layerNode.add_rectangle(box);
-        // Keep paintContext targeting the stage framebuffer so Shell.BlurMode.BACKGROUND
-        // blits the real scene underneath instead of an empty offscreen FBO.
-        super.vfunc_paint_node(layerNode, paintContext, flags);
-        node.add_child(layerNode);
+        const pipelineNode = new Clutter.PipelineNode(pipeline);
+        pipelineNode.set_name('PapelWMXrayBackdrop');
+        pipelineNode.add_texture_rectangle(
+            getSharedBox(0, 0, w, h),
+            uv.u1, uv.v1, uv.u2, uv.v2
+        );
+        node.add_child(pipelineNode);
     }
 });
 
+let host = null;
 let enabled = false;
 let gsettings = null;
 let gsettingsSignalIds = [];
 let tiledBackdrops = null;
 let floatingBackdrops = null;
+let spaceCaches = null;
+let suppressedBlurActors = null;
+
+/**
+ * Inject runtime host lookups from `extension.js` to keep `core/` acyclic.
+ * @param {{
+ *   getSpaceForWindow: (metaWindow: Meta.Window) => object | null,
+ *   getActiveSpaceForMonitor: (monitorIndex: number) => object | null,
+ * } | null} newHost
+ */
+export function setHost(newHost) {
+    host = newHost;
+}
+
+function getEffectiveCornerConfig(detectedCorners) {
+    return resolveCornerConfig({
+        autoCornerRadius: Boolean(Settings.prefs?.blur_my_shell_auto_corner_radius ?? true),
+        manualCornerRadius: Settings.prefs?.blur_my_shell_corner_radius ?? 0,
+        detectedCorners,
+    });
+}
+
+function extractBmsCornerMetadata(source) {
+    if (!source)
+        return null;
+
+    const rawRadius = typeof source.cornerRadius === 'number'
+        ? source.cornerRadius
+        : (typeof source.getRadius === 'function' ? source.getRadius() : null);
+    if (typeof rawRadius !== 'number')
+        return null;
+
+    const rawMask = typeof source.getCorners === 'function' ? source.getCorners() : undefined;
+    const { cornersTop, cornersBottom } = decodeBmsCornerMask(rawMask);
+    return {
+        radius: clampCornerRadius(rawRadius),
+        cornersTop,
+        cornersBottom,
+        straightCorners: Boolean(source.straightCorners),
+    };
+}
+
+function inspectWindowBlur(metaWindow) {
+    if (!isEnabled() || !metaWindow)
+        return null;
+
+    const actor = metaWindow.get_compositor_private();
+    if (!actor || actor.is_destroyed())
+        return null;
+
+    const suppressed = suppressedBlurActors?.get(metaWindow)?.blurActor ?? null;
+    const extractOpts = {
+        backgroundMode: Shell.BlurMode.BACKGROUND,
+        isShellBlurEffect: effect => effect instanceof Shell.BlurEffect,
+    };
+
+    const children = actor.get_children();
+    for (const child of children) {
+        const isSuppressed = child === suppressed;
+        if (!isSuppressed && (!child.visible || child.opacity <= 0))
+            continue;
+
+        if (child.name === BMS_BLUR_ACTOR_NAME || child === metaWindow.blur_actor) {
+            const bmsPipeline = metaWindow.bg_manager?._bms_pipeline ?? null;
+            if (bmsPipeline?.pipeline) {
+                const found = extractBlurEffectParams(bmsPipeline.pipeline.effects, extractOpts);
+                if (found) {
+                    return {
+                        radius: found.radius,
+                        brightness: found.brightness,
+                        corners: found.corners ?? extractBmsCornerMetadata(bmsPipeline),
+                        blurActor: child,
+                    };
+                }
+            }
+
+            const staticPipeline = child.background?.pipeline ?? child.own?.pipeline ?? null;
+            if (staticPipeline) {
+                const found = extractBlurEffectParams(staticPipeline.effects, extractOpts);
+                if (found) {
+                    return {
+                        radius: found.radius,
+                        brightness: found.brightness,
+                        corners: found.corners ?? extractBmsCornerMetadata(child),
+                        blurActor: child,
+                    };
+                }
+            }
+
+            const contentEffects = child.first_child?.get_effects();
+            const foundNested = extractBlurEffectParams(contentEffects, extractOpts);
+            if (foundNested) {
+                return {
+                    radius: foundNested.radius,
+                    brightness: foundNested.brightness,
+                    corners: foundNested.corners ?? extractBmsCornerMetadata(child),
+                    blurActor: child,
+                };
+            }
+        }
+
+        const foundLegacy = extractBlurEffectParams(child.get_effects(), extractOpts);
+        if (foundLegacy) {
+            return {
+                radius: foundLegacy.radius,
+                brightness: foundLegacy.brightness,
+                corners: foundLegacy.corners,
+                blurActor: child,
+            };
+        }
+    }
+
+    return null;
+}
+
+function suppressBmsBlurActor(metaWindow, blurActor) {
+    if (!suppressedBlurActors || !metaWindow || !blurActor)
+        return;
+
+    const existing = suppressedBlurActors.get(metaWindow);
+    if (existing) {
+        if (existing.blurActor === blurActor) {
+            if (blurActor.visible)
+                blurActor.hide();
+            return;
+        }
+        restoreBmsBlurActor(metaWindow);
+    }
+
+    const entry = { blurActor, visibleId: 0, destroyId: 0 };
+    // Keep BMS blur hidden if reconcile_window_visibility() runs on focus change mid-animation.
+    entry.visibleId = blurActor.connect('notify::visible', () => {
+        if (blurActor.visible && suppressedBlurActors?.get(metaWindow) === entry)
+            blurActor.hide();
+    });
+    entry.destroyId = blurActor.connect('destroy', () => {
+        entry.visibleId = 0;
+        entry.destroyId = 0;
+        if (suppressedBlurActors?.get(metaWindow) === entry)
+            suppressedBlurActors.delete(metaWindow);
+    });
+    suppressedBlurActors.set(metaWindow, entry);
+    blurActor.hide();
+}
+
+function restoreBmsBlurActor(metaWindow) {
+    const entry = suppressedBlurActors?.get(metaWindow);
+    if (!entry)
+        return;
+
+    suppressedBlurActors.delete(metaWindow);
+    if (entry.visibleId)
+        entry.blurActor.disconnect(entry.visibleId);
+    if (entry.destroyId)
+        entry.blurActor.disconnect(entry.destroyId);
+    if (entry.blurActor.get_parent())
+        entry.blurActor.show();
+}
+
+function restoreAllSuppressedBlurActors() {
+    if (!suppressedBlurActors)
+        return;
+    for (const metaWindow of [...suppressedBlurActors.keys()])
+        restoreBmsBlurActor(metaWindow);
+    suppressedBlurActors.clear();
+}
+
+function ensureSpaceCache(space, radius) {
+    if (!spaceCaches || !space || !space.actor || !space.metaBackground || !space.monitor)
+        return null;
+
+    let cache = spaceCaches.get(space);
+    if (!cache) {
+        const holder = new Clutter.Actor({
+            name: CACHE_HOLDER_NAME,
+            x: 0,
+            y: 0,
+            width: Math.max(1, space.width || space.monitor.width),
+            height: Math.max(1, space.height || space.monitor.height),
+            reactive: false,
+        });
+
+        const sourceBg = new Meta.BackgroundActor({
+            monitor: space.monitor.index,
+            meta_display: global.display,
+            opacity: 0,
+            reactive: false,
+        });
+        sourceBg.set_size(holder.width, holder.height);
+        sourceBg.content.set({ background: space.metaBackground });
+
+        const effect = new XrayCacheEffect();
+        effect.setRadius(radius);
+
+        const clone = new Clutter.Clone({
+            name: CACHE_CLONE_NAME,
+            source: sourceBg,
+            x: 0,
+            y: 0,
+            width: holder.width,
+            height: holder.height,
+            reactive: false,
+        });
+        clone.add_effect_with_name(CACHE_EFFECT_NAME, effect);
+
+        holder.add_child(sourceBg);
+        holder.add_child(clone);
+        if (space.background && space.background.get_parent() === space.actor)
+            space.actor.insert_child_above(holder, space.background);
+        else
+            space.actor.insert_child_at_index(holder, 0);
+
+        cache = {
+            holder,
+            sourceBg,
+            clone,
+            effect,
+            monitorIndex: space.monitor.index,
+            destroyId: 0,
+        };
+        cache.destroyId = holder.connect('destroy', () => {
+            cache.destroyId = 0;
+            cache.effect.disposeResources();
+            if (spaceCaches?.get(space) === cache)
+                spaceCaches.delete(space);
+        });
+        spaceCaches.set(space, cache);
+    } else {
+        cache.effect.setRadius(radius);
+        if (!cache.effect.getOutputTexture()) {
+            cache.effect.invalidate();
+            cache.clone.queue_redraw();
+        }
+    }
+
+    return cache;
+}
+
+function getSpaceCacheTexture(space, radius) {
+    if (!space)
+        return null;
+    const cache = ensureSpaceCache(space, radius);
+    return cache ? cache.effect.getOutputTexture() : null;
+}
 
 function ensureBackdropOrderInClone(clone, backdrop) {
     if (!clone || !backdrop || backdrop.get_parent() !== clone)
         return;
 
     const first = clone.first_child;
-    if (first && first.name === 'selection') {
+    if (first && first.name === 'selection')
         clone.set_child_above_sibling(backdrop, first);
-    } else if (clone.cloneActor && clone.cloneActor.get_parent() === clone) {
+    else if (clone.cloneActor && clone.cloneActor.get_parent() === clone)
         clone.set_child_below_sibling(backdrop, clone.cloneActor);
-    } else {
+    else
         clone.set_child_below_sibling(backdrop, null);
-    }
 }
 
 function insertBackdropInClone(clone, backdrop) {
     const first = clone.first_child;
-    if (first && first.name === 'selection') {
+    if (first && first.name === 'selection')
         clone.insert_child_above(backdrop, first);
-    } else if (clone.cloneActor && clone.cloneActor.get_parent() === clone) {
+    else if (clone.cloneActor && clone.cloneActor.get_parent() === clone)
         clone.insert_child_below(backdrop, clone.cloneActor);
-    } else {
+    else
         clone.insert_child_at_index(backdrop, 0);
-    }
 }
 
-function getCurrentCornerRadius() {
-    return clampCornerRadius(Settings.prefs?.blur_my_shell_corner_radius ?? 0);
-}
-
-function updateAllCornerRadii() {
-    const radius = getCurrentCornerRadius();
+function updateAllCornerConfigs() {
     if (tiledBackdrops) {
         for (const entry of tiledBackdrops.values())
-            entry.effect.setCornerRadius(radius);
+            entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
     }
     if (floatingBackdrops) {
         for (const entry of floatingBackdrops)
-            entry.effect.setCornerRadius(radius);
+            entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
     }
 }
 
@@ -262,15 +902,25 @@ function destroyFloatingEntry(entry) {
         entry.backdrop.disconnect(entry.destroyId);
         entry.destroyId = 0;
     }
-    entry.effect.disposeResources();
+    if (entry.metaWindow)
+        restoreBmsBlurActor(entry.metaWindow);
     const backdrop = entry.backdrop;
     entry.backdrop = null;
     if (backdrop) {
+        backdrop.disposeResources();
         const parent = backdrop.get_parent();
         if (parent)
             parent.remove_child(backdrop);
         backdrop.destroy();
     }
+}
+
+function destroyAllSpaceCaches() {
+    if (!spaceCaches)
+        return;
+    for (const space of [...spaceCaches.keys()])
+        destroySpaceCache(space);
+    spaceCaches.clear();
 }
 
 function destroyAllBackdrops() {
@@ -284,30 +934,38 @@ function destroyAllBackdrops() {
             destroyFloatingEntry(entry);
         floatingBackdrops.clear();
     }
+    restoreAllSuppressedBlurActors();
 }
 
 /**
- * Initialize dynamic blur compatibility tracking and live GSettings listeners.
+ * Initialize xray blur compatibility tracking and live GSettings listeners.
  * @param {object} extension
  */
 export function enable(extension) {
     enabled = true;
     tiledBackdrops = new Map();
     floatingBackdrops = new Set();
+    spaceCaches = new Map();
+    suppressedBlurActors = new Map();
     gsettings = extension.getSettings();
     gsettingsSignalIds = [
         gsettings.connect('changed::blur-my-shell-compat', () => {
-            if (!gsettings.get_boolean('blur-my-shell-compat'))
+            if (!gsettings.get_boolean('blur-my-shell-compat')) {
                 destroyAllBackdrops();
+                destroyAllSpaceCaches();
+            }
+        }),
+        gsettings.connect('changed::blur-my-shell-auto-corner-radius', () => {
+            updateAllCornerConfigs();
         }),
         gsettings.connect('changed::blur-my-shell-corner-radius', () => {
-            updateAllCornerRadii();
+            updateAllCornerConfigs();
         }),
     ];
 }
 
 /**
- * Synchronously disconnect listeners and destroy all backdrop actors and GPU resources.
+ * Synchronously disconnect listeners, restore suppressed BMS actors, and free GPU resources.
  */
 export function disable() {
     enabled = false;
@@ -319,12 +977,17 @@ export function disable() {
     gsettings = null;
 
     destroyAllBackdrops();
+    destroyAllSpaceCaches();
+    clearSnippets();
+    host = null;
     tiledBackdrops = null;
     floatingBackdrops = null;
+    spaceCaches = null;
+    suppressedBlurActors = null;
 }
 
 /**
- * Return whether Blur my Shell dynamic blur compatibility is currently active.
+ * Return whether Blur my Shell compatibility is currently active.
  * @returns {boolean}
  */
 export function isEnabled() {
@@ -332,7 +995,7 @@ export function isEnabled() {
 }
 
 /**
- * Return whether any tiled or floating blur backdrop actors are currently tracked.
+ * Return whether any tiled or floating xray blur backdrops are currently tracked.
  * @returns {boolean}
  */
 export function hasAnyBackdrops() {
@@ -343,39 +1006,112 @@ export function hasAnyBackdrops() {
 }
 
 /**
- * Inspect visible direct children of @metaWindow's WindowActor for an active
- * Shell.BlurEffect in Shell.BlurMode.BACKGROUND mode without mutating them.
- * Returns immediately when compatibility is disabled.
- * @param {Meta.Window} metaWindow
- * @returns {{ radius: number, brightness: number } | null}
+ * Update the cached wallpaper texture when a Space switches or finishes loading a background.
+ * @param {object} space
  */
-export function detectDynamicBlur(metaWindow) {
-    if (!isEnabled() || !metaWindow)
-        return null;
-
-    const actor = metaWindow.get_compositor_private();
-    if (!actor || actor.is_destroyed())
-        return null;
-
-    const children = actor.get_children();
-    for (const child of children) {
-        if (!child.visible || child.opacity <= 0)
-            continue;
-        const found = extractDynamicBlurParams(
-            child.get_effects(),
-            Shell.BlurMode.BACKGROUND,
-            effect => effect instanceof Shell.BlurEffect
-        );
-        if (found)
-            return found;
-    }
-
-    return null;
+export function syncSpaceBackground(space) {
+    const cache = spaceCaches?.get(space);
+    if (!cache || !space?.metaBackground)
+        return;
+    cache.sourceBg.content.set({ background: space.metaBackground });
+    cache.effect.invalidate();
+    cache.clone.queue_redraw();
 }
 
 /**
- * Create/update and show a tiled blur backdrop inside @metaWindow.clone while animating.
- * Preserves the clone Z-order invariant: selection (index 0) -> blurBackdrop -> cloneActor -> overlay.
+ * Update or recreate the auxiliary BackgroundActor when a Space moves to another monitor.
+ * @param {object} space
+ */
+export function syncSpaceMonitor(space) {
+    const cache = spaceCaches?.get(space);
+    if (!cache || !space?.monitor)
+        return;
+
+    const w = Math.max(1, space.width || space.monitor.width);
+    const h = Math.max(1, space.height || space.monitor.height);
+    cache.holder.set_size(w, h);
+    cache.clone.set_size(w, h);
+
+    if (cache.monitorIndex !== space.monitor.index) {
+        const oldSource = cache.sourceBg;
+        const newSource = new Meta.BackgroundActor({
+            monitor: space.monitor.index,
+            meta_display: global.display,
+            opacity: 0,
+            reactive: false,
+        });
+        newSource.set_size(w, h);
+        if (space.metaBackground)
+            newSource.content.set({ background: space.metaBackground });
+        cache.holder.insert_child_below(newSource, cache.clone);
+        cache.clone.source = newSource;
+        oldSource.destroy();
+        cache.sourceBg = newSource;
+        cache.monitorIndex = space.monitor.index;
+    } else {
+        cache.sourceBg.set_size(w, h);
+    }
+
+    cache.effect.invalidate();
+    cache.clone.queue_redraw();
+}
+
+/**
+ * Release offscreen Dual Kawase textures while a Space is hidden without destroying its actor.
+ * @param {object} space
+ */
+export function releaseSpaceCache(space) {
+    const cache = spaceCaches?.get(space);
+    if (!cache)
+        return;
+    cache.effect.releaseTargets();
+}
+
+/**
+ * Destroy a Space's xray cache actor and GPU resources.
+ * @param {object} space
+ */
+export function destroySpaceCache(space) {
+    const cache = spaceCaches?.get(space);
+    if (!cache)
+        return;
+    spaceCaches.delete(space);
+    if (cache.destroyId) {
+        cache.holder.disconnect(cache.destroyId);
+        cache.destroyId = 0;
+    }
+    cache.effect.disposeResources();
+    const parent = cache.holder.get_parent();
+    if (parent)
+        parent.remove_child(cache.holder);
+    cache.holder.destroy();
+}
+
+/**
+ * Suppress BMS's blur actor before capturing a manual resize snapshot so the
+ * snapshot does not bake in stale Static Blur or blank Dynamic Blur content.
+ * @param {Meta.Window} metaWindow
+ * @returns {boolean}
+ */
+export function prepareResizeSnapshot(metaWindow) {
+    const info = inspectWindowBlur(metaWindow);
+    if (!info)
+        return false;
+    suppressBmsBlurActor(metaWindow, info.blurActor);
+    return true;
+}
+
+/**
+ * Restore BMS's blur actor if a resize snapshot capture failed and aborted.
+ * @param {Meta.Window} metaWindow
+ */
+export function restoreResizeSnapshot(metaWindow) {
+    restoreBmsBlurActor(metaWindow);
+}
+
+/**
+ * Activate and show a tiled xray backdrop inside @metaWindow.clone while animating.
+ * Preserves the clone Z-order invariant: selection (0) -> blurBackdrop -> cloneActor -> overlay.
  * @param {Meta.Window} metaWindow
  * @returns {boolean}
  */
@@ -387,48 +1123,66 @@ export function activateBackdrop(metaWindow) {
     if (!clone)
         return false;
 
-    const blurParams = detectDynamicBlur(metaWindow);
-    if (!blurParams) {
+    const space = host?.getSpaceForWindow(metaWindow) ?? null;
+    if (!space)
+        return false;
+
+    const blurInfo = inspectWindowBlur(metaWindow);
+    if (!blurInfo) {
         deactivateBackdrop(metaWindow);
         return false;
     }
 
-    const cornerRadius = getCurrentCornerRadius();
+    ensureSpaceCache(space, blurInfo.radius);
+    suppressBmsBlurActor(metaWindow, blurInfo.blurActor);
+
+    const cornerConfig = getEffectiveCornerConfig(blurInfo.corners);
     let entry = tiledBackdrops.get(metaWindow);
 
     if (!entry) {
-        const effect = new RoundedBlurEffect({
-            mode: Shell.BlurMode.BACKGROUND,
-            radius: blurParams.radius,
-            brightness: blurParams.brightness,
-        });
-        effect.setCornerRadius(cornerRadius);
-
-        const backdrop = new Clutter.Actor({
+        entry = {
+            backdrop: null,
+            clone,
+            space,
+            radius: blurInfo.radius,
+            detectedCorners: blurInfo.corners,
+            destroyId: 0,
+        };
+        const backdrop = new XrayBackdrop({
             name: BACKDROP_NAME,
             x: 0,
             y: 0,
             opacity: 255,
             reactive: false,
+            getTexture: () => getSpaceCacheTexture(entry.space, entry.radius),
+            getSampleRect: () => {
+                const sp = entry.space;
+                const cl = entry.clone;
+                if (!sp || !cl)
+                    return null;
+                const isTiled = sp.indexOf(metaWindow) !== -1;
+                const winX = isTiled ? sp.cloneContainer.x + cl.x : cl.x;
+                const winY = isTiled ? sp.cloneContainer.y + cl.y : cl.y;
+                return { winX, winY, spaceW: sp.width, spaceH: sp.height };
+            },
         });
-        backdrop.add_effect_with_name(BLUR_EFFECT_NAME, effect);
+        backdrop.setBrightness(blurInfo.brightness);
+        backdrop.setCorners(cornerConfig);
         insertBackdropInClone(clone, backdrop);
 
-        entry = {
-            backdrop,
-            effect,
-            clone,
-            destroyId: 0,
-        };
+        entry.backdrop = backdrop;
         entry.destroyId = backdrop.connect('destroy', () => {
             entry.destroyId = 0;
-            entry.effect.disposeResources();
+            backdrop.disposeResources();
             entry.backdrop = null;
             if (tiledBackdrops?.get(metaWindow) === entry)
                 tiledBackdrops.delete(metaWindow);
         });
         tiledBackdrops.set(metaWindow, entry);
     } else {
+        entry.space = space;
+        entry.radius = blurInfo.radius;
+        entry.detectedCorners = blurInfo.corners;
         if (entry.backdrop.get_parent() !== clone) {
             const oldParent = entry.backdrop.get_parent();
             if (oldParent)
@@ -438,9 +1192,8 @@ export function activateBackdrop(metaWindow) {
         } else {
             ensureBackdropOrderInClone(clone, entry.backdrop);
         }
-        entry.effect.radius = blurParams.radius;
-        entry.effect.brightness = blurParams.brightness;
-        entry.effect.setCornerRadius(cornerRadius);
+        entry.backdrop.setBrightness(blurInfo.brightness);
+        entry.backdrop.setCorners(cornerConfig);
     }
 
     let size = computeBlurBackdropSize(clone.width, clone.height);
@@ -453,28 +1206,23 @@ export function activateBackdrop(metaWindow) {
         entry.backdrop.set_size(size.width, size.height);
     }
 
-    entry.effect.enabled = true;
     entry.backdrop.show();
     return true;
 }
 
 /**
- * Hide and disable the tiled blur backdrop for @metaWindow, releasing its offscreen FBO.
- * Always runs cleanup even when compatibility has just been toggled off.
+ * Hide the tiled xray backdrop for @metaWindow and restore BMS's blur actor.
  * @param {Meta.Window} metaWindow
  */
 export function deactivateBackdrop(metaWindow) {
     const entry = tiledBackdrops?.get(metaWindow);
-    if (!entry)
-        return;
-
-    entry.backdrop.hide();
-    entry.effect.enabled = false;
-    entry.effect.releaseOffscreen();
+    if (entry)
+        entry.backdrop.hide();
+    restoreBmsBlurActor(metaWindow);
 }
 
 /**
- * Keep the tiled blur backdrop aligned with @width x @height and Z-order invariants.
+ * Keep the tiled xray backdrop aligned with @width x @height and Z-order invariants.
  * @param {Meta.Window} metaWindow
  * @param {number} width
  * @param {number} height
@@ -493,42 +1241,42 @@ export function syncBackdropSize(metaWindow, width, height) {
 }
 
 /**
- * Check whether @metaWindow currently has an active visible tiled blur backdrop.
+ * Check whether @metaWindow currently has an active visible tiled xray backdrop.
  * @param {Meta.Window} metaWindow
  * @returns {boolean}
  */
 export function hasActiveBackdrop(metaWindow) {
     const entry = tiledBackdrops?.get(metaWindow);
-    return Boolean(entry && entry.backdrop.visible && entry.effect.enabled);
+    return Boolean(entry && entry.backdrop.visible);
 }
 
 /**
- * Destroy and remove the tiled blur backdrop entry for @metaWindow.
+ * Destroy and remove the tiled xray backdrop entry for @metaWindow.
  * @param {Meta.Window} metaWindow
  */
 export function destroyBackdrop(metaWindow) {
     const entry = tiledBackdrops?.get(metaWindow);
-    if (!entry)
-        return;
-
-    tiledBackdrops.delete(metaWindow);
-    if (entry.destroyId && entry.backdrop) {
-        entry.backdrop.disconnect(entry.destroyId);
-        entry.destroyId = 0;
+    if (entry) {
+        tiledBackdrops.delete(metaWindow);
+        if (entry.destroyId && entry.backdrop) {
+            entry.backdrop.disconnect(entry.destroyId);
+            entry.destroyId = 0;
+        }
+        const backdrop = entry.backdrop;
+        entry.backdrop = null;
+        if (backdrop) {
+            backdrop.disposeResources();
+            const parent = backdrop.get_parent();
+            if (parent)
+                parent.remove_child(backdrop);
+            backdrop.destroy();
+        }
     }
-    entry.effect.disposeResources();
-    const backdrop = entry.backdrop;
-    entry.backdrop = null;
-    if (backdrop) {
-        const parent = backdrop.get_parent();
-        if (parent)
-            parent.remove_child(backdrop);
-        backdrop.destroy();
-    }
+    restoreBmsBlurActor(metaWindow);
 }
 
 /**
- * Create a blur backdrop at index 0 of a floating/Scratch resize overlay.
+ * Create an xray backdrop at index 0 of a floating/Scratch resize overlay.
  * Lifecycle is tied to @overlay destruction (and disable()).
  * @param {Meta.Window} metaWindow
  * @param {Clutter.Actor} overlay
@@ -540,19 +1288,27 @@ export function createOverlayBackdrop(metaWindow, overlay, width, height) {
     if (!isEnabled() || !floatingBackdrops || !metaWindow || !overlay)
         return null;
 
-    const blurParams = detectDynamicBlur(metaWindow);
-    if (!blurParams)
+    const blurInfo = inspectWindowBlur(metaWindow);
+    if (!blurInfo)
         return null;
 
-    const effect = new RoundedBlurEffect({
-        mode: Shell.BlurMode.BACKGROUND,
-        radius: blurParams.radius,
-        brightness: blurParams.brightness,
-    });
-    effect.setCornerRadius(getCurrentCornerRadius());
+    const space = host?.getActiveSpaceForMonitor(metaWindow.get_monitor()) ?? null;
+    if (!space)
+        return null;
+
+    ensureSpaceCache(space, blurInfo.radius);
+    suppressBmsBlurActor(metaWindow, blurInfo.blurActor);
 
     const size = computeBlurBackdropSize(width, height) ?? { width: 1, height: 1 };
-    const backdrop = new Clutter.Actor({
+    const entry = {
+        metaWindow,
+        backdrop: null,
+        space,
+        radius: blurInfo.radius,
+        detectedCorners: blurInfo.corners,
+        destroyId: 0,
+    };
+    const backdrop = new XrayBackdrop({
         name: BACKDROP_NAME,
         x: 0,
         y: 0,
@@ -560,20 +1316,34 @@ export function createOverlayBackdrop(metaWindow, overlay, width, height) {
         height: size.height,
         opacity: 255,
         reactive: false,
+        getTexture: () => {
+            const activeSpace = host?.getActiveSpaceForMonitor(metaWindow.get_monitor()) ?? entry.space;
+            entry.space = activeSpace;
+            return getSpaceCacheTexture(activeSpace, entry.radius);
+        },
+        getSampleRect: () => {
+            const sp = entry.space;
+            if (!sp || !sp.monitor)
+                return null;
+            return {
+                winX: overlay.x - sp.monitor.x,
+                winY: overlay.y - sp.monitor.y,
+                spaceW: sp.width,
+                spaceH: sp.height,
+            };
+        },
     });
-    backdrop.add_effect_with_name(BLUR_EFFECT_NAME, effect);
+    backdrop.setBrightness(blurInfo.brightness);
+    backdrop.setCorners(getEffectiveCornerConfig(blurInfo.corners));
     overlay.insert_child_at_index(backdrop, 0);
 
-    const entry = {
-        backdrop,
-        effect,
-        destroyId: 0,
-    };
+    entry.backdrop = backdrop;
     entry.destroyId = backdrop.connect('destroy', () => {
         entry.destroyId = 0;
-        entry.effect.disposeResources();
+        backdrop.disposeResources();
         entry.backdrop = null;
         floatingBackdrops?.delete(entry);
+        restoreBmsBlurActor(metaWindow);
     });
     floatingBackdrops.add(entry);
 

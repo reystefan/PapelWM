@@ -473,13 +473,19 @@ class SettingsWidget {
         booleanStateChanged('maximize-within-tiling');
         booleanStateChanged('topbar-mouse-scroll-enable');
         booleanStateChanged('blur-my-shell-compat');
+        booleanStateChanged('blur-my-shell-auto-corner-radius');
         intValueChanged('blur_my_shell_corner_radius_spin', 'blur-my-shell-corner-radius');
+        const blurAutoRadiusRow = this.builder.get_object('blur_my_shell_auto_corner_radius_row');
         const blurRadiusRow = this.builder.get_object('blur_my_shell_corner_radius_row');
-        const updateBlurRadiusSensitivity = () => {
-            blurRadiusRow.set_sensitive(this._settings.get_boolean('blur-my-shell-compat'));
+        const updateBlurCompatSensitivity = () => {
+            const compatEnabled = this._settings.get_boolean('blur-my-shell-compat');
+            const autoRadius = this._settings.get_boolean('blur-my-shell-auto-corner-radius');
+            blurAutoRadiusRow.set_sensitive(compatEnabled);
+            blurRadiusRow.set_sensitive(compatEnabled && !autoRadius);
         };
-        updateBlurRadiusSensitivity();
-        this._connectSetting(this._settings, 'changed::blur-my-shell-compat', updateBlurRadiusSensitivity);
+        updateBlurCompatSensitivity();
+        this._connectSetting(this._settings, 'changed::blur-my-shell-compat', updateBlurCompatSensitivity);
+        this._connectSetting(this._settings, 'changed::blur-my-shell-auto-corner-radius', updateBlurCompatSensitivity);
 
         // About
         this._aboutState = {

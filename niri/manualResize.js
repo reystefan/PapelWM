@@ -417,9 +417,13 @@ function createResizeOverlayState(
     if (actor.mapped)
         actor.remove_clip();
 
+    const preparedBlurSnapshot = BlurCompat.prepareResizeSnapshot(metaWindow);
     const prevSnapshot = captureWindowSnapshot(actor, metaWindow.clone ?? null);
-    if (!prevSnapshot)
+    if (!prevSnapshot) {
+        if (preparedBlurSnapshot)
+            BlurCompat.restoreResizeSnapshot(metaWindow);
         return null;
+    }
 
     WindowState.setResizing(metaWindow, true);
 
@@ -452,6 +456,8 @@ function createResizeOverlayState(
         clone.add_child(overlay);
     } else {
         floatingBackdrop = BlurCompat.createOverlayBackdrop(metaWindow, overlay, startW, startH);
+        if (preparedBlurSnapshot && !floatingBackdrop)
+            BlurCompat.restoreResizeSnapshot(metaWindow);
         if (metaWindow.clone?.cloneActor)
             metaWindow.clone.cloneActor.opacity = 0;
         if (actor.get_parent() === global.window_group)

@@ -443,6 +443,7 @@ export class Space extends Array {
         }
         for (let w of this._floating)
             BlurCompat.deactivateBackdrop(w);
+        BlurCompat.releaseSpaceCache(this);
     }
 
     /**
@@ -1076,6 +1077,7 @@ border-radius: ${BORDER_WIDTH}px;
             if (this.color) {
                 this.metaBackground.set_color(Utils.color_from_string(this.color)[1]);
             }
+            BlurCompat.syncSpaceBackground(this);
             return;
         }
 
@@ -1108,6 +1110,7 @@ border-radius: ${BORDER_WIDTH}px;
             if (this.color) {
                 this.metaBackground.set_color(Utils.color_from_string(this.color)[1]);
             }
+            BlurCompat.syncSpaceBackground(this);
 
             // Fade out the old overlay to reveal the new background beneath
             this._bgTransitionActor = oldOverlay;
@@ -1479,6 +1482,7 @@ border-radius: ${BORDER_WIDTH}px;
             monitor.height + scale * BORDER_WIDTH * 2);
 
         background.set_size(this.width, this.height);
+        BlurCompat.syncSpaceMonitor(this);
 
         this.cloneClip.set_size(monitor.width, monitor.height);
         this.cloneClip.set_clip(0, 0, this.width, this.height);
@@ -1510,6 +1514,7 @@ border-radius: ${BORDER_WIDTH}px;
         Utils.later_remove(this._layoutLaterId);
         this._layoutLaterId = 0;
         WindowState.clearOverviewFocusOverride(this);
+        BlurCompat.destroySpaceCache(this);
         this.getWindows().forEach(w => {
             removePaperWMFlags(w);
         });

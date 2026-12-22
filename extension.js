@@ -117,6 +117,19 @@ export default class PapelWM extends Extension {
             unregisterScope: scope => Patches.unregisterScope(scope),
         });
 
+        BlurCompat.setHost({
+            getSpaceForWindow: metaWindow => Tiling.spaces?.spaceOfWindow(metaWindow) ?? null,
+            getActiveSpaceForMonitor: monitorIndex => {
+                if (!Tiling.spaces)
+                    return null;
+                for (const [monitor, space] of Tiling.spaces.monitors) {
+                    if (monitor.index === monitorIndex)
+                        return space;
+                }
+                return null;
+            },
+        });
+
         // run enable method (with extension argument on all modules)
         this.modules.forEach(m => {
             if (m['enable']) {

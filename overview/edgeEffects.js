@@ -3,6 +3,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import { NiriOverviewEdgeFadeEffect } from '../niri/shaders.js';
 import { clamp } from './dropTarget.js';
 
@@ -192,6 +193,8 @@ export class StripEdgeEffects {
                 const inLeftFade = hasLeftOverflow && slotLeft < cardLeft + fadePx;
                 const inRightFade = hasRightOverflow && slotRight > cardRight - fadePx;
                 if (!inLeftFade && !inRightFade)
+                    continue;
+                if (BlurCompat.hasLiveDynamicBlur(entry.metaWindow))
                     continue;
 
                 const target = preview.window_container ?? preview;

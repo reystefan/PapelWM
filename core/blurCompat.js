@@ -11,6 +11,8 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 import * as Settings from '../shared/settings.js';
 import {
     BMS_BLUR_ACTOR_NAME,
@@ -617,6 +619,7 @@ let tiledBackdrops = null;
 let floatingBackdrops = null;
 let spaceCaches = null;
 let suppressedBlurActors = null;
+let overviewShowingId = 0;
 
 /**
  * Inject runtime host lookups from `extension.js` to keep `core/` acyclic.
@@ -687,6 +690,7 @@ function inspectWindowBlur(metaWindow) {
                         brightness: found.brightness,
                         corners: found.corners ?? extractBmsCornerMetadata(bmsPipeline),
                         blurActor: child,
+                        isDynamic: true,
                     };
                 }
             }
@@ -700,6 +704,7 @@ function inspectWindowBlur(metaWindow) {
                         brightness: found.brightness,
                         corners: found.corners ?? extractBmsCornerMetadata(child),
                         blurActor: child,
+                        isDynamic: false,
                     };
                 }
             }
@@ -712,6 +717,7 @@ function inspectWindowBlur(metaWindow) {
                     brightness: foundNested.brightness,
                     corners: foundNested.corners ?? extractBmsCornerMetadata(child),
                     blurActor: child,
+                    isDynamic: true,
                 };
             }
         }
@@ -723,6 +729,7 @@ function inspectWindowBlur(metaWindow) {
                 brightness: foundLegacy.brightness,
                 corners: foundLegacy.corners,
                 blurActor: child,
+                isDynamic: true,
             };
         }
     }
@@ -770,8 +777,17 @@ function restoreBmsBlurActor(metaWindow) {
         entry.blurActor.disconnect(entry.visibleId);
     if (entry.destroyId)
         entry.blurActor.disconnect(entry.destroyId);
-    if (entry.blurActor.get_parent())
+    if (!entry.blurActor.get_parent())
+        return;
+
+    const bmsApps = global.blur_my_shell?._applications_blur;
+    if (bmsApps?.enabled &&
+        metaWindow.blur_actor === entry.blurActor &&
+        typeof bmsApps.reconcile_window_visibility === 'function') {
+        bmsApps.reconcile_window_visibility(metaWindow);
+    } else {
         entry.blurActor.show();
+    }
 }
 
 function restoreAllSuppressedBlurActors() {
@@ -937,6 +953,19 @@ function destroyAllBackdrops() {
     restoreAllSuppressedBlurActors();
 }
 
+function deactivateAllForOverview() {
+    if (tiledBackdrops) {
+        for (const entry of tiledBackdrops.values())
+            entry.backdrop.hide();
+    }
+    if (floatingBackdrops) {
+        for (const entry of [...floatingBackdrops])
+            destroyFloatingEntry(entry);
+        floatingBackdrops.clear();
+    }
+    restoreAllSuppressedBlurActors();
+}
+
 /**
  * Initialize xray blur compatibility tracking and live GSettings listeners.
  * @param {object} extension
@@ -947,6 +976,7 @@ export function enable(extension) {
     floatingBackdrops = new Set();
     spaceCaches = new Map();
     suppressedBlurActors = new Map();
+    overviewShowingId = Main.overview.connect('showing', () => deactivateAllForOverview());
     gsettings = extension.getSettings();
     gsettingsSignalIds = [
         gsettings.connect('changed::blur-my-shell-compat', () => {
@@ -969,6 +999,10 @@ export function enable(extension) {
  */
 export function disable() {
     enabled = false;
+    if (overviewShowingId) {
+        Main.overview.disconnect(overviewShowingId);
+        overviewShowingId = 0;
+    }
     if (gsettings) {
         for (const id of gsettingsSignalIds)
             gsettings.disconnect(id);
@@ -1003,6 +1037,18 @@ export function hasAnyBackdrops() {
         (tiledBackdrops && tiledBackdrops.size > 0) ||
         (floatingBackdrops && floatingBackdrops.size > 0)
     );
+}
+
+/**
+ * Return whether @metaWindow currently has a live, visible dynamic blur actor.
+ * @param {Meta.Window} metaWindow
+ * @returns {boolean}
+ */
+export function hasLiveDynamicBlur(metaWindow) {
+    if (!isEnabled() || !metaWindow)
+        return false;
+    const info = inspectWindowBlur(metaWindow);
+    return Boolean(info && info.isDynamic && info.blurActor.visible);
 }
 
 /**
@@ -1094,6 +1140,8 @@ export function destroySpaceCache(space) {
  * @returns {boolean}
  */
 export function prepareResizeSnapshot(metaWindow) {
+    if (Main.overview.visible)
+        return false;
     const info = inspectWindowBlur(metaWindow);
     if (!info)
         return false;
@@ -1118,6 +1166,10 @@ export function restoreResizeSnapshot(metaWindow) {
 export function activateBackdrop(metaWindow) {
     if (!isEnabled() || !tiledBackdrops || !metaWindow)
         return false;
+    if (Main.overview.visible) {
+        deactivateBackdrop(metaWindow);
+        return false;
+    }
 
     const clone = metaWindow.clone;
     if (!clone)
@@ -1285,7 +1337,7 @@ export function destroyBackdrop(metaWindow) {
  * @returns {Clutter.Actor | null}
  */
 export function createOverlayBackdrop(metaWindow, overlay, width, height) {
-    if (!isEnabled() || !floatingBackdrops || !metaWindow || !overlay)
+    if (!isEnabled() || !floatingBackdrops || !metaWindow || !overlay || Main.overview.visible)
         return null;
 
     const blurInfo = inspectWindowBlur(metaWindow);

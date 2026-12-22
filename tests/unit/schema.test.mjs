@@ -12,7 +12,7 @@ import {
     SCHEMA_BASE_PATH,
     WORKSPACES_BASE_PATH,
     CONFIG_DIR_NAME,
-    WORKSPACE_IPC_FILENAME,
+    PREFS_SELECTED_WORKSPACE_KEY,
     workspaceSettingsPath,
 } from '../../shared/schema.js';
 
@@ -29,7 +29,7 @@ describe('shared/schema', () => {
         assert.equal(SCHEMA_BASE_PATH, `/org/gnome/shell/extensions/${EXTENSION_SLUG}/`);
         assert.equal(WORKSPACES_BASE_PATH, `${SCHEMA_BASE_PATH}workspaces/`);
         assert.equal(CONFIG_DIR_NAME, EXTENSION_SLUG);
-        assert.equal(WORKSPACE_IPC_FILENAME, `${EXTENSION_SLUG}.workspace`);
+        assert.equal(PREFS_SELECTED_WORKSPACE_KEY, 'prefs-selected-workspace');
     });
 
     it('builds valid workspaceSettingsPath values and rejects invalid UUIDs', () => {
@@ -53,5 +53,6 @@ describe('shared/schema', () => {
         assert.match(xml, new RegExp(`<schema[^>]*id="${KEYBINDINGS_SCHEMA_ID}"[^>]*path="${SCHEMA_BASE_PATH}keybindings/"`));
         assert.match(xml, new RegExp(`<schema[^>]*id="${WORKSPACE_LIST_SCHEMA_ID}"[^>]*path="${WORKSPACES_BASE_PATH}"`));
         assert.match(xml, new RegExp(`<schema[^>]*id="${WORKSPACE_SCHEMA_ID}"`));
+        assert.match(xml, new RegExp(`<key[^>]*type="i"[^>]*name="${PREFS_SELECTED_WORKSPACE_KEY}"`));
     });
 });

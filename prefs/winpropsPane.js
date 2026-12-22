@@ -227,6 +227,14 @@ export const WinpropsRow = GObject.registerClass({
             this.emit('changed');
         });
 
+        this._updateStateIdleId = 0;
+        this.connect('destroy', () => {
+            if (this._updateStateIdleId) {
+                GLib.Source.remove(this._updateStateIdleId);
+                this._updateStateIdleId = 0;
+            }
+        });
+
         this._updateState();
     }
 
@@ -284,6 +292,14 @@ export const WinpropsRow = GObject.registerClass({
 
         this._expanded = value;
         this.notify('expanded');
+        this._updateStateIdleId = 0;
+        this.connect('destroy', () => {
+            if (this._updateStateIdleId) {
+                GLib.Source.remove(this._updateStateIdleId);
+                this._updateStateIdleId = 0;
+            }
+        });
+
         this._updateState();
     }
 
@@ -327,7 +343,12 @@ export const WinpropsRow = GObject.registerClass({
     }
 
     _updateState() {
-        GLib.idle_add(0, () => {
+        if (this._updateStateIdleId) {
+            GLib.Source.remove(this._updateStateIdleId);
+            this._updateStateIdleId = 0;
+        }
+        this._updateStateIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._updateStateIdleId = 0;
             this._accelLabel.label = this._setAccelLabel();
             if (this.expanded) {
                 this._accelLabel.hide();
@@ -338,6 +359,7 @@ export const WinpropsRow = GObject.registerClass({
                 this._revealer.reveal_child = false;
                 this.remove_css_class('expanded');
             }
+            return GLib.SOURCE_REMOVE;
         });
     }
 });

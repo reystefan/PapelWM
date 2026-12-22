@@ -6,7 +6,7 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import * as Settings from './shared/settings.js';
-import { WORKSPACE_IPC_FILENAME } from './shared/schema.js';
+import { PREFS_SELECTED_WORKSPACE_KEY } from './shared/schema.js';
 import { WorkspaceSettings } from './shared/workspace.js';
 // eslint-disable-next-line no-unused-vars
 import * as KeybindingsPane from './prefs/prefsKeybinding.js';
@@ -17,34 +17,41 @@ const _ = s => s;
 
 export default class PapelWMPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
+        const display = Gdk.Display.get_default();
         const provider = new Gtk.CssProvider();
         provider.load_from_path(`${this.path}/resources/prefs.css`);
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
-            provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        );
+        if (display) {
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            );
+        }
 
+        const settings = this.getSettings();
+        const requestedWorkspace = settings.get_int(PREFS_SELECTED_WORKSPACE_KEY);
         let selectedWorkspace = null;
-        try {
-            const tempFile = Gio.File.new_for_path(GLib.get_tmp_dir()).get_child(WORKSPACE_IPC_FILENAME);
-            let [, contents] = tempFile.load_contents(null);
-            const decoder = new TextDecoder('utf-8');
-            const contentsString = decoder.decode(contents);
-            let workspaceN = parseInt(contentsString);
-            if (!isNaN(workspaceN)) {
-                selectedWorkspace = workspaceN;
-            }
-            tempFile.delete(null);
-        } catch (e) { }
+        if (requestedWorkspace >= 0) {
+            selectedWorkspace = requestedWorkspace;
+            settings.reset(PREFS_SELECTED_WORKSPACE_KEY);
+        }
 
         const selectedTab = selectedWorkspace !== null ? 1 : 0;
         window.set_size_request(700, 750);
-        new SettingsWidget(
+        const widget = new SettingsWidget(
             this,
             window,
             selectedTab,
-            selectedWorkspace || 0);
+            selectedWorkspace ?? 0);
+        window._papelwmSettingsWidget = widget;
+
+        window.connect('close-request', () => {
+            widget.destroy();
+            window._papelwmSettingsWidget = null;
+            if (display)
+                Gtk.StyleContext.remove_provider_for_display(display, provider);
+            return false;
+        });
     }
 }
 
@@ -57,7 +64,9 @@ class SettingsWidget {
         this.extension = extension;
         this._settings = extension.getSettings();
         this.workspaceSettings = new WorkspaceSettings(extension);
-        const wmSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.wm.preferences' });
+        this._wmSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.wm.preferences' });
+        this._cancellable = new Gio.Cancellable();
+        this._settingsConnections = [];
         this.builder = Gtk.Builder.new_from_file(`${extension.path}/prefs/Settings.ui`);
         this.window = prefsWindow;
 
@@ -356,8 +365,11 @@ class SettingsWidget {
         //       first as a workaround.
         const wsIndices = this.range(nWorkspaces);
         const wsSettingsByIndex = wsIndices.map(i => this.workspaceSettings.getWorkspaceSettings(i)[1]);
+        const initialWorkspace = nWorkspaces > 0
+            ? Math.max(0, Math.min(selectedWorkspace, nWorkspaces - 1))
+            : 0;
         const wsIndicesSelectedFirst =
-            this.swapArrayElements(wsIndices.slice(), 0, selectedWorkspace);
+            this.swapArrayElements(wsIndices.slice(), 0, initialWorkspace);
 
         for (let i of wsIndicesSelectedFirst) {
             const view = this.createWorkspacePage(wsSettingsByIndex[i], i);
@@ -376,7 +388,7 @@ class SettingsWidget {
 
         this.builder.get_object('workspace_reset_button').connect('clicked', () => {
             this._updatingName = true;
-            wmSettings.set_strv('workspace-names', []);
+            this._wmSettings.set_strv('workspace-names', []);
 
             const settings = i => wsSettingsByIndex[i];
             const name = (s, i) => this.getWorkspaceName(s, i);
@@ -405,11 +417,11 @@ class SettingsWidget {
             workspaceStack.set_visible_child_name(active.toString());
         });
 
-        workspaceCombo.set_active(selectedWorkspace);
+        workspaceCombo.set_active(initialWorkspace);
 
         // Keybindings
-        const keybindingsPane = this.builder.get_object('keybindings_pane');
-        keybindingsPane.init(extension);
+        this._keybindingsPane = this.builder.get_object('keybindings_pane');
+        this._keybindingsPane.init(extension);
 
         // Winprops
         const winprops = this._settings.get_value('winprops').deep_unpack()
@@ -483,115 +495,175 @@ class SettingsWidget {
         booleanStateChanged('topbar-mouse-scroll-enable');
 
         // About
-        // build version information
-        const text = `
-        Distribution: ${GLib.get_os_info('NAME') ?? 'UNKNOWN'} ${GLib.get_os_info('VERSION') ?? ""}
-        GNOME Shell: ${this._getGnomeVersion()}\
-        ${this._getLastDisplayServer()}
-        PapelWM version: ${this.extension.metadata['version-name'] ?? 'UNKNOWN'}\
-        ${this._getExtensions()}
-        `.split('\n')
-        .map(v => v.trim())
-        .join('\n').trim();
-
-        const buffer = new Gtk.TextBuffer();
-        buffer.set_text(text, -1);
+        this._aboutState = {
+            distribution: `${GLib.get_os_info('NAME') ?? 'UNKNOWN'} ${GLib.get_os_info('VERSION') ?? ''}`.trim(),
+            gnomeVersion: 'Loading...',
+            displayServer: this._getLastDisplayServer(),
+            papelwmVersion: this.extension.metadata['version-name'] ?? 'UNKNOWN',
+            extensions: 'Enabled extensions: Loading...',
+        };
+        this._aboutText = '';
+        this._aboutBuffer = new Gtk.TextBuffer();
+        this._updateAboutText();
 
         const clipboard = Gdk.Display.get_default()?.get_clipboard();
         if (clipboard) {
             const copyToClipboard = this.builder.get_object('about_version_copy_button');
             copyToClipboard.connect('clicked', () => {
-                clipboard.set_content(Gdk.ContentProvider.new_for_value(text));
+                clipboard.set_content(Gdk.ContentProvider.new_for_value(this._aboutText));
             });
         }
 
-        // set text to buffer
         const aboutVersionView = this.builder.get_object('about_version_textView');
         aboutVersionView.set_wrap_mode(Gtk.WrapMode.WORD_CHAR);
-        aboutVersionView.set_buffer(buffer);
+        aboutVersionView.set_buffer(this._aboutBuffer);
+
+        this._loadGnomeVersionAsync();
+        this._loadExtensionsAsync();
     }
 
-    /**
-     * Returns the current detected Gnome shell version.
-     * @returns String
-     */
-    _getGnomeVersion() {
-        try {
-            const reply = Gio.DBus.session.call_sync(
-                'org.gnome.Shell',
-                '/org/gnome/Shell',
-                'org.freedesktop.DBus.Properties',
-                'Get',
-                new GLib.Variant('(ss)', [
-                    'org.gnome.Shell',
-                    'ShellVersion',
-                ]),
-                null,
-                Gio.DBusCallFlags.NONE,
-                -1,
-                null);
+    _connectSetting(settings, signal, handler) {
+        const id = settings.connect(signal, handler);
+        this._settingsConnections.push([settings, id]);
+        return id;
+    }
 
-            const [version] = reply.deep_unpack();
-            return version.deep_unpack();
-        } catch (error) {
-            console.error(error);
-            return 'UNKNOWN';
+    destroy() {
+        if (this._cancellable) {
+            this._cancellable.cancel();
+            this._cancellable = null;
         }
+        for (const [settings, id] of this._settingsConnections)
+            settings.disconnect(id);
+        this._settingsConnections = [];
+
+        if (this._keybindingsPane) {
+            this._keybindingsPane.destroy();
+            this._keybindingsPane = null;
+        }
+
+        this._settings = null;
+        this._wmSettings = null;
+        this.workspaceSettings = null;
+        this._backgroundFilter = null;
+        this._aboutBuffer = null;
+        this._aboutState = null;
+        this._aboutText = null;
+        this.builder = null;
+        this.window = null;
+        this.extension = null;
+    }
+
+    _updateAboutText() {
+        if (!this._aboutState || !this._aboutBuffer)
+            return;
+
+        const lines = [
+            `Distribution: ${this._aboutState.distribution}`,
+            `GNOME Shell: ${this._aboutState.gnomeVersion}`,
+        ];
+        if (this._aboutState.displayServer)
+            lines.push(`Display server: ${this._aboutState.displayServer}`);
+        lines.push(`PapelWM version: ${this._aboutState.papelwmVersion}`);
+        if (this._aboutState.extensions)
+            lines.push(this._aboutState.extensions);
+
+        this._aboutText = lines.join('\n');
+        this._aboutBuffer.set_text(this._aboutText, -1);
     }
 
     /**
-     * Returns the last used display server (Wayland / X11)
+     * Loads the current detected GNOME Shell version asynchronously.
+     */
+    _loadGnomeVersionAsync() {
+        Gio.DBus.session.call(
+            'org.gnome.Shell',
+            '/org/gnome/Shell',
+            'org.freedesktop.DBus.Properties',
+            'Get',
+            new GLib.Variant('(ss)', [
+                'org.gnome.Shell',
+                'ShellVersion',
+            ]),
+            null,
+            Gio.DBusCallFlags.NONE,
+            -1,
+            this._cancellable,
+            (connection, res) => {
+                try {
+                    const reply = connection.call_finish(res);
+                    if (!this._cancellable || this._cancellable.is_cancelled() || !this._aboutState)
+                        return;
+                    const [version] = reply.deep_unpack();
+                    this._aboutState.gnomeVersion = version.deep_unpack();
+                    this._updateAboutText();
+                } catch (error) {
+                    if (error instanceof GLib.Error &&
+                        error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    console.error(error);
+                    if (this._aboutState) {
+                        this._aboutState.gnomeVersion = 'UNKNOWN';
+                        this._updateAboutText();
+                    }
+                }
+            }
+        );
+    }
+
+    /**
+     * Returns the last used display server (Wayland / X11).
      * @returns String
      */
     _getLastDisplayServer() {
-        const ds = this._settings.get_string('last-used-display-server');
-        if (ds.length > 0) {
-            return `\nDisplay server: ${ds}`;
-        }
-        else {
-            return "";
-        }
+        return this._settings.get_string('last-used-display-server');
     }
 
     /**
-     * Returns a formatted list of currently active extensions.
-     * @returns String
+     * Loads a formatted list of currently active extensions asynchronously.
      */
-    _getExtensions() {
-        try {
-            const reply = Gio.DBus.session.call_sync(
-                'org.gnome.Shell',
-                '/org/gnome/Shell',
-                'org.gnome.Shell.Extensions',
-                'ListExtensions',
-                null,
-                new GLib.VariantType('(a{sa{sv}})'),
-                Gio.DBusCallFlags.NONE,
-                -1,
-                null
-            );
+    _loadExtensionsAsync() {
+        Gio.DBus.session.call(
+            'org.gnome.Shell',
+            '/org/gnome/Shell',
+            'org.gnome.Shell.Extensions',
+            'ListExtensions',
+            null,
+            new GLib.VariantType('(a{sa{sv}})'),
+            Gio.DBusCallFlags.NONE,
+            -1,
+            this._cancellable,
+            (connection, res) => {
+                try {
+                    const reply = connection.call_finish(res);
+                    if (!this._cancellable || this._cancellable.is_cancelled() || !this._aboutState)
+                        return;
+                    const [ext] = reply.deep_unpack();
+                    const extensions = Object.keys(ext)
+                        .map(k => ({
+                            uuid: k,
+                            active: ext[k].state.deep_unpack() === 1,
+                        }))
+                        .filter(v => v.active)
+                        .map(v => `- ${v.uuid}`)
+                        .join('\n');
 
-            const [ext] = reply.deep_unpack();
-            const extensions = Object.keys(ext).map(
-                k => {
-                    return {
-                        uuid: k,
-                        active: ext[k].state.deep_unpack() === 1, // state 1 = active
-                    };
+                    this._aboutState.extensions = extensions.length > 0
+                        ? `Enabled extensions:\n${extensions}`
+                        : '';
+                    this._updateAboutText();
+                } catch (error) {
+                    if (error instanceof GLib.Error &&
+                        error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    console.error(error);
+                    if (this._aboutState) {
+                        this._aboutState.extensions = 'Enabled extensions: UNKNOWN';
+                        this._updateAboutText();
+                    }
                 }
-            )
-                .filter(v => v.active === true)
-                .map(v => `- ${v.uuid}`)
-                .join("\n");
-
-            if (extensions.length <= 0) {
-                return '';
             }
-            return `\nEnabled extensions:\n${extensions}`;
-        } catch (error) {
-            console.error(error);
-            return '\nEnabled extensions: UNKNOWN';
-        }
+        );
     }
 
     range(n) {
@@ -713,7 +785,7 @@ class SettingsWidget {
             settings.reset('background');
         });
 
-        settings.connect('changed::background', () => {
+        this._connectSetting(settings, 'changed::background', () => {
             // eslint-disable-next-line eqeqeq
             clearBackground.sensitive = settings.get_string('background') != '';
         });
@@ -721,14 +793,14 @@ class SettingsWidget {
         hideTopBarSwitch.connect('state-set', (_switch, state) => {
             settings.set_boolean('show-top-bar', !state);
         });
-        settings.connect('changed::show-top-bar', () => {
+        this._connectSetting(settings, 'changed::show-top-bar', () => {
             hideTopBarSwitch.set_active(!settings.get_boolean('show-top-bar'));
         });
 
         hidePositionBarSwitch.connect('state-set', (_switch, state) => {
             settings.set_boolean('show-position-bar', !state);
         });
-        settings.connect('changed::show-position-bar', () => {
+        this._connectSetting(settings, 'changed::show-position-bar', () => {
             hidePositionBarSwitch.set_active(!settings.get_boolean('show-position-bar'));
         });
 
@@ -736,7 +808,7 @@ class SettingsWidget {
         clearDirectory.connect('clicked', () => {
             settings.reset('directory');
         });
-        settings.connect('changed::directory', () => {
+        this._connectSetting(settings, 'changed::directory', () => {
             // eslint-disable-next-line eqeqeq
             clearDirectory.sensitive = settings.get_string('directory') != '';
         });
@@ -804,7 +876,7 @@ class SettingsWidget {
     }
 
     syncStringSetting(settings, key, callback) {
-        settings.connect(`changed::${key}`, () => {
+        this._connectSetting(settings, `changed::${key}`, () => {
             callback(settings.get_string(key));
         });
         callback(settings.get_string(key));

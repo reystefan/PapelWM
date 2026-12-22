@@ -1,6 +1,6 @@
 /**
  * Centralized extension identity, GSettings schema IDs, DConf paths,
- * user config directory name, and temporary IPC filename.
+ * user config directory name, and shared GSettings key names.
  *
  * Pure ES module (zero `gi://` or `resource://` imports) so it can be shared
  * safely across `extension.js`, `prefs.js`, runtime modules, and `node --test`.
@@ -17,7 +17,7 @@ export const SCHEMA_BASE_PATH = `/org/gnome/shell/extensions/${EXTENSION_SLUG}/`
 export const WORKSPACES_BASE_PATH = `${SCHEMA_BASE_PATH}workspaces/`;
 
 export const CONFIG_DIR_NAME = EXTENSION_SLUG;
-export const WORKSPACE_IPC_FILENAME = `${EXTENSION_SLUG}.workspace`;
+export const PREFS_SELECTED_WORKSPACE_KEY = 'prefs-selected-workspace';
 
 /**
  * Build the relocatable DConf path for an individual workspace settings instance.

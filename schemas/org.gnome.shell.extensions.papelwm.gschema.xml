@@ -495,6 +495,12 @@
         <summary>Saves the last display server used for PapelWM (Wayland / X11)</summary>
     </key>
 
+    <key type="i" name="prefs-selected-workspace">
+        <range min="-1" max="1000"/>
+        <default>-1</default>
+        <summary>Workspace index to preselect when opening preferences from topbar (-1 means none)</summary>
+    </key>
+
     <!-- backup settings (used for restore) -->
     <key type="s" name="restore-keybinds">
         <default>''</default>

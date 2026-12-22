@@ -356,8 +356,25 @@ const Keybinding = GObject.registerClass({
             this.notify('label');
         });
 
-        this._settings.connect(`changed::${this.action}`, () => this._load());
-        GLib.idle_add(0, () => this._load());
+        this._loadIdleId = 0;
+        this._settingsChangedId = this._settings.connect(`changed::${this.action}`, () => this._load());
+        this._loadIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._loadIdleId = 0;
+            this._load();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    destroy() {
+        if (this._loadIdleId) {
+            GLib.Source.remove(this._loadIdleId);
+            this._loadIdleId = 0;
+        }
+        if (this._settings && this._settingsChangedId) {
+            this._settings.disconnect(this._settingsChangedId);
+            this._settingsChangedId = 0;
+        }
+        this._settings = null;
     }
 
     get description() {
@@ -562,6 +579,10 @@ export const KeybindingsModel = GObject.registerClass({
     }
 
     load() {
+        for (const binding of this._actionToBinding.values())
+            binding.destroy();
+        this._actionToBinding.clear();
+
         let bindings = [];
         for (const section in actions) {
             for (const action of actions[section]) {
@@ -574,6 +595,14 @@ export const KeybindingsModel = GObject.registerClass({
             }
         }
         this._model.splice(0, this._model.get_n_items(), bindings);
+    }
+
+    destroy() {
+        for (const binding of this._actionToBinding.values())
+            binding.destroy();
+        this._actionToBinding.clear();
+        this._model.remove_all();
+        this._settings = null;
     }
 
     _updateCollisions(position, removed, added) {
@@ -676,7 +705,31 @@ const ComboRow = GObject.registerClass({
 
         this._conflictList.bind_model(this._collisions, binding => this._createConflictRow(binding));
 
-        GLib.idle_add(0, () => this._updateState());
+        this._updateStateIdleId = 0;
+        this._deleteIdleId = 0;
+        this._editIdleId = 0;
+
+        this.connect('destroy', () => {
+            if (this._updateStateIdleId) {
+                GLib.Source.remove(this._updateStateIdleId);
+                this._updateStateIdleId = 0;
+            }
+            if (this._deleteIdleId) {
+                GLib.Source.remove(this._deleteIdleId);
+                this._deleteIdleId = 0;
+            }
+            if (this._editIdleId) {
+                GLib.Source.remove(this._editIdleId);
+                this._editIdleId = 0;
+            }
+            this._ungrabKeyboard();
+        });
+
+        this._updateStateIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._updateStateIdleId = 0;
+            this._updateState();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     get combo() {
@@ -708,7 +761,7 @@ const ComboRow = GObject.registerClass({
     }
 
     get collisions() {
-        return [...this._collisions];
+        return this._collisions ? [...this._collisions] : [];
     }
 
     set collisions(value) {
@@ -727,7 +780,7 @@ const ComboRow = GObject.registerClass({
     }
 
     _grabKeyboard() {
-        this.get_root().get_surface().inhibit_system_shortcuts(null);
+        this.get_root()?.get_surface()?.inhibit_system_shortcuts(null);
     }
 
     _ungrabKeyboard() {
@@ -735,8 +788,28 @@ const ComboRow = GObject.registerClass({
         this.get_root()?.get_surface()?.restore_system_shortcuts();
     }
 
+    scheduleEdit() {
+        if (this._editIdleId) {
+            GLib.Source.remove(this._editIdleId);
+            this._editIdleId = 0;
+        }
+        this._editIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._editIdleId = 0;
+            this.editing = true;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _onDeleteButtonClicked() {
-        GLib.idle_add(0, () => this.keybinding.remove(this.combo));
+        if (this._deleteIdleId) {
+            GLib.Source.remove(this._deleteIdleId);
+            this._deleteIdleId = 0;
+        }
+        this._deleteIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._deleteIdleId = 0;
+            this.keybinding.remove(this.combo);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _onKeyPressed(controller, keyval, keycode, state) {
@@ -924,14 +997,30 @@ const KeybindingsRow = GObject.registerClass({
         this._descLabel.label = this.keybinding.description;
         this._descLabel.tooltip_text = this.keybinding.description;
 
-        this.keybinding.connect('notify::label', () => this._updateState());
+        this._updateStateIdleId = 0;
+        this._labelChangedId = this.keybinding.connect('notify::label', () => this._updateState());
 
         this._comboList.bind_model(this.keybinding, combo => this._createRow(combo));
 
-        this.keybindings.connect(
+        this._collisionsChangedId = this.keybindings.connect(
             `collisions-changed::${this.keybinding.action}`,
             () => { this._onCollisionsChanged(); }
         );
+
+        this.connect('destroy', () => {
+            if (this._updateStateIdleId) {
+                GLib.Source.remove(this._updateStateIdleId);
+                this._updateStateIdleId = 0;
+            }
+            if (this._labelChangedId) {
+                this.keybinding.disconnect(this._labelChangedId);
+                this._labelChangedId = 0;
+            }
+            if (this._collisionsChangedId) {
+                this.keybindings.disconnect(this._collisionsChangedId);
+                this._collisionsChangedId = 0;
+            }
+        });
 
         this._updateState();
     }
@@ -964,7 +1053,7 @@ const KeybindingsRow = GObject.registerClass({
             combo,
         });
         if (combo.placeholder) {
-            GLib.idle_add(0, () => { row.editing = true; });
+            row.scheduleEdit();
         }
         this.connect('notify::collisions', () => {
             row.collisions = this.collisions.get(combo.keystr) || [];
@@ -1001,7 +1090,12 @@ const KeybindingsRow = GObject.registerClass({
     }
 
     _updateState() {
-        GLib.idle_add(0, () => {
+        if (this._updateStateIdleId) {
+            GLib.Source.remove(this._updateStateIdleId);
+            this._updateStateIdleId = 0;
+        }
+        this._updateStateIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._updateStateIdleId = 0;
             this._accelLabel.label = this.keybinding.label;
             if (this.expanded) {
                 this._accelLabel.hide();
@@ -1014,6 +1108,7 @@ const KeybindingsRow = GObject.registerClass({
                 this._revealer.reveal_child = false;
                 this.remove_css_class('expanded');
             }
+            return GLib.SOURCE_REMOVE;
         });
     }
 });
@@ -1028,6 +1123,17 @@ export const KeybindingsPane = GObject.registerClass({
 }, class KeybindingsPane extends Gtk.Box {
     _init(params = {}) {
         super._init(params);
+        this.connect('destroy', () => this.destroy());
+    }
+
+    destroy() {
+        if (this._model) {
+            this._model.destroy();
+            this._model = null;
+        }
+        this._settings = null;
+        this._expandedRow = null;
+        this.acceleratorParse = null;
     }
 
     init(extension) {

@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import { driver as NiriDriver } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import { SlurpInsertPosition } from './constants.js';
@@ -280,9 +281,13 @@ export function allocateClone(metaWindow) {
         const rbottom = Settings.prefs.selection_border_radius_bottom;
         selection.style = `border-radius: ${rtop}px ${rtop}px ${rbottom}px ${rbottom}px`;
     }
+
+    BlurCompat.syncBackdropSize(metaWindow, frame.width, frame.height);
 }
 
 export function destroyHandler(actor) {
+    if (actor.meta_window)
+        BlurCompat.destroyBackdrop(actor.meta_window);
     host.getSignals().disconnect(actor);
 }
 
@@ -1164,6 +1169,7 @@ export function showWindow(metaWindow) {
     let actor = metaWindow.get_compositor_private();
     if (!actor)
         return false;
+    BlurCompat.deactivateBackdrop(metaWindow);
     if (metaWindow.clone?.cloneActor) {
         metaWindow.clone.cloneActor.hide();
         metaWindow.clone.cloneActor.source = null;
@@ -1185,6 +1191,7 @@ export function animateWindow(metaWindow) {
     if (metaWindow.clone?.cloneActor) {
         metaWindow.clone.cloneActor.show();
         metaWindow.clone.cloneActor.source = actor;
+        BlurCompat.activateBackdrop(metaWindow);
     }
     actor.hide();
     return true;

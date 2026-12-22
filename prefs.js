@@ -472,6 +472,14 @@ class SettingsWidget {
         percentValueChanged('maximize-width-percent', 'maximize-width-percent');
         booleanStateChanged('maximize-within-tiling');
         booleanStateChanged('topbar-mouse-scroll-enable');
+        booleanStateChanged('blur-my-shell-compat');
+        intValueChanged('blur_my_shell_corner_radius_spin', 'blur-my-shell-corner-radius');
+        const blurRadiusRow = this.builder.get_object('blur_my_shell_corner_radius_row');
+        const updateBlurRadiusSensitivity = () => {
+            blurRadiusRow.set_sensitive(this._settings.get_boolean('blur-my-shell-compat'));
+        };
+        updateBlurRadiusSensitivity();
+        this._connectSetting(this._settings, 'changed::blur-my-shell-compat', updateBlurRadiusSensitivity);
 
         // About
         this._aboutState = {

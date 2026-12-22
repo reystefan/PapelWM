@@ -7,6 +7,7 @@ import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
 import { Easer } from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 import * as NiriTransitions from '../niri/transitions.js';
 import {
@@ -625,6 +626,13 @@ export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => {
     space.fixOverlays();
 
     const hasActiveResize = space.getWindows().some(w => WindowState.isResizing(w));
+    if (!hasActiveResize && BlurCompat.hasAnyBackdrops()) {
+        const visibleSet = new Set(space.visible);
+        space.getWindows().forEach(w => {
+            if (!visibleSet.has(w))
+                BlurCompat.deactivateBackdrop(w);
+        });
+    }
     if (!hasActiveResize) {
         // See startAnimate
         Main.layoutManager.untrackChrome(space.background);
@@ -696,6 +704,16 @@ export function startAnimateSpace(space) {
         w.clone.x = f.x - space.monitor.x;
         w.clone.y = f.y - space.monitor.y;
     });
+
+    if (BlurCompat.isEnabled()) {
+        const visibleSet = new Set(space.visible);
+        space.getWindows().forEach(w => {
+            if (visibleSet.has(w) || WindowState.isStabilizing(w))
+                return;
+            if (w.clone?.cloneActor?.visible)
+                BlurCompat.activateBackdrop(w);
+        });
+    }
 
     space._isAnimating = true;
 }

@@ -211,7 +211,7 @@ export function updateSelection(space, metaWindow) {
     if (space.selection.get_parent() === clone)
         return;
     Utils.actor_reparent(space.selection, clone);
-    clone.set_child_below_sibling(space.selection, cloneActor);
+    clone.set_child_below_sibling(space.selection, null);
     host.allocateClone(metaWindow);
 }
 

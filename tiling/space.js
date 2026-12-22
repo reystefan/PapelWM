@@ -12,6 +12,7 @@ import * as Utils from '../core/utils.js';
 import { Easer, DispatcherMode } from '../core/utils.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as WindowState from '../core/windowState.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import { NIRI_PRESETS } from '../niri/animator.js';
 import * as NiriTransitions from '../niri/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
@@ -434,9 +435,14 @@ export class Space extends Array {
             return;
         this._visible = false;
         this.clip.hide();
-        for (let col of this)
-            for (let w of col)
+        for (let col of this) {
+            for (let w of col) {
+                BlurCompat.deactivateBackdrop(w);
                 w.clone.cloneActor.source = null;
+            }
+        }
+        for (let w of this._floating)
+            BlurCompat.deactivateBackdrop(w);
     }
 
     /**

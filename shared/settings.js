@@ -78,6 +78,8 @@ export function enable(extension) {
         'overview-min-zoom',
         'overview-edge-fade',
         'overview-show-minimap',
+        'blur-my-shell-compat',
+        'blur-my-shell-corner-radius',
         'minimap-shade-opacity',
         'selection-border-size',
         'selection-border-radius-top',

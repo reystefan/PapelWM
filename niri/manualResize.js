@@ -5,6 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import { NIRI_PRESETS } from './math.js';
 import { NiriResizeCropEffect } from './shaders.js';
 import { driver as NiriDriver, animationsAllowed } from './driver.js';
@@ -77,6 +78,8 @@ function disconnectStateSignals(state) {
             continue;
         if (obj === state.overlay && state.overlayDestroyed)
             continue;
+        if (obj === state.floatingBackdrop && state.floatingBackdropDestroyed)
+            continue;
         obj.disconnect(id);
     }
     state.signalIds.length = 0;
@@ -116,6 +119,8 @@ export function syncOverlaySelection(clone, metaWindow, w, h) {
             h + (vMax ? 0 : protrusion * 2)
         );
     }
+
+    BlurCompat.syncBackdropSize(metaWindow, w, h);
 }
 
 /**
@@ -153,6 +158,8 @@ export function updateVisualBlend(state, clampedProgress) {
     state.overlay.set_size(state.curW, state.curH);
     if (state.isTiled)
         syncOverlaySelection(state.metaWindow.clone, state.metaWindow, state.curW, state.curH);
+    else if (state.floatingBackdrop && !state.floatingBackdropDestroyed)
+        BlurCompat.syncOverlayBackdropSize(state.floatingBackdrop, state.curW, state.curH);
 
     if (!state.newBufferReady) {
         state.prevSnapshot.opacity = 255;
@@ -168,7 +175,10 @@ export function updateVisualBlend(state, clampedProgress) {
             ? 1.0
             : Math.min(1.0, (state.frameOffsetY + state.curH) / state.nextBufH);
         state.nextCropEffect.setCrop(clipX, clipY, 1.0);
-        state.prevSnapshot.opacity = state.keepNextVisible
+        const hasBlurBackdrop = state.isTiled
+            ? BlurCompat.hasActiveBackdrop(state.metaWindow)
+            : Boolean(state.floatingBackdrop && !state.floatingBackdropDestroyed);
+        state.prevSnapshot.opacity = (state.keepNextVisible || hasBlurBackdrop)
             ? 0
             : Math.round((1.0 - clampedProgress) * 255);
     } else if (state.keepNextVisible) {
@@ -211,6 +221,8 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
             parent.remove_child(state.overlay);
         state.overlay.destroy();
     }
+    if (!showRealWindow || fromDisable || !state.isTiled)
+        BlurCompat.deactivateBackdrop(metaWindow);
 
     const clone = metaWindow.clone;
     if (!skipCloneRestore && !state.cloneDestroyed && !WindowState.isUnmanaging(metaWindow) &&
@@ -386,6 +398,12 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
     existing.lastClampedProgress = 0.0;
     if (existing.newBufferReady)
         existing.keepNextVisible = true;
+    if (existing.isTiled) {
+        BlurCompat.activateBackdrop(existing.metaWindow);
+        BlurCompat.syncBackdropSize(existing.metaWindow, startW, startH);
+    } else if (existing.floatingBackdrop && !existing.floatingBackdropDestroyed) {
+        BlurCompat.syncOverlayBackdropSize(existing.floatingBackdrop, startW, startH);
+    }
 
     return { state: existing, vx0, vy0, vPosX0, vPosY0 };
 }
@@ -426,11 +444,14 @@ function createResizeOverlayState(
     overlay.add_child(prevSnapshot);
     overlay.add_child(nextClone);
 
+    let floatingBackdrop = null;
     if (isTiled) {
         bridge?.animateWindow(metaWindow);
+        BlurCompat.syncBackdropSize(metaWindow, startW, startH);
         clone.cloneActor.opacity = 0;
         clone.add_child(overlay);
     } else {
+        floatingBackdrop = BlurCompat.createOverlayBackdrop(metaWindow, overlay, startW, startH);
         if (metaWindow.clone?.cloneActor)
             metaWindow.clone.cloneActor.opacity = 0;
         if (actor.get_parent() === global.window_group)
@@ -451,6 +472,8 @@ function createResizeOverlayState(
         overlay,
         overlayDestroyed: false,
         cloneDestroyed: false,
+        floatingBackdrop,
+        floatingBackdropDestroyed: false,
         prevSnapshot,
         nextClone,
         nextCropEffect,
@@ -512,6 +535,13 @@ function createResizeOverlayState(
             [clone, clone.connect('destroy', () => {
                 state.cloneDestroyed = true;
                 finishResizeState(metaWindow, false, { skipCloneRestore: true });
+            })]
+        );
+    } else if (floatingBackdrop) {
+        state.signalIds.push(
+            [floatingBackdrop, floatingBackdrop.connect('destroy', () => {
+                state.floatingBackdropDestroyed = true;
+                state.floatingBackdrop = null;
             })]
         );
     }

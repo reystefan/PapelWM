@@ -14,8 +14,6 @@ import * as Scratch from '../tiling/scratch.js';
 import * as LiveAltTab from '../ui/liveAltTab.js';
 import * as Topbar from '../ui/topbar.js';
 
-const display = global.display;
-
 let Seat = null;
 let keybindSettings;
 export function enable(extension) {
@@ -25,7 +23,7 @@ export function enable(extension) {
 
     keybindSettings = extension.getSettings(KEYBINDINGS_SCHEMA_ID);
     setupActions(keybindSettings);
-    signals.connect(display, 'accelerator-activated', (display, actionId, deviceId, timestamp) => {
+    signals.connect(global.display, 'accelerator-activated', (display, actionId, deviceId, timestamp) => {
         handleAccelerator(display, actionId, deviceId, timestamp);
     });
     actions.forEach(enableAction);
@@ -535,7 +533,7 @@ export function getBoundActionId(keystr) {
         throw new Error(`Multiple keycodes ${keycodes} ${keystr}`);
     }
     const rawMask = devirtualizeMask(mask);
-    return display.get_keybinding_action(keycodes[0], rawMask);
+    return global.display.get_keybinding_action(keycodes[0], rawMask);
 }
 
 export function handleAccelerator(display, actionId, _deviceId, _timestamp) {
@@ -558,7 +556,7 @@ export function disableAction(action) {
         action.id = Meta.KeyBindingAction.NONE;
         delete actionIdMap[oldId];
     } else {
-        display.ungrab_accelerator(action.id);
+        global.display.ungrab_accelerator(action.id);
         action.id = Meta.KeyBindingAction.NONE;
 
         delete nameMap[action.mutterName];

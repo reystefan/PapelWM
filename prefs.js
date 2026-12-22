@@ -136,25 +136,6 @@ class SettingsWidget {
             });
         };
 
-        // const gestureFingersChanged = key => {
-        //     const builder = this.builder.get_object(key);
-        //     const setting = this._settings.get_int(key);
-        //     const valueToFingers = {
-        //         0: 'fingers-disabled',
-        //         3: 'three-fingers',
-        //         4: 'four-fingers',
-        //     };
-        //     const fingersToValue = Object.fromEntries(
-        //         Object.entries(valueToFingers).map(a => a.reverse())
-        //     );
-
-        //     builder.set_active_id(valueToFingers[setting] ?? 'fingers-disable');
-        //     builder.connect('changed', obj => {
-        //         const value = fingersToValue[obj.get_active_id()] ?? 0;
-        //         this._settings.set_int(key, value);
-        //     });
-        // };
-
         // General
         intValueChanged('selection_size_spin', 'selection-border-size');
         intValueChanged('selection_radius_top_spin', 'selection-border-radius-top');
@@ -488,8 +469,6 @@ class SettingsWidget {
         booleanStateChanged('show-focus-mode-icon');
         booleanStateChanged('show-open-position-icon');
         booleanStateChanged('disable-topbar-styling', true);
-        // disabled since opposite of gnome-pill
-        // booleanSetState('show-workspace-indicator');
         percentValueChanged('maximize-width-percent', 'maximize-width-percent');
         booleanStateChanged('maximize-within-tiling');
         booleanStateChanged('topbar-mouse-scroll-enable');

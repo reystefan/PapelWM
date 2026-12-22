@@ -229,7 +229,7 @@ function wireSubmoduleHosts() {
         isNavigating: () => Navigator.navigating,
         getNavigator: () => Navigator.getNavigator(),
         finishNavigation: () => Navigator.finishNavigation(),
-        getPanelBoxHeight: () => Topbar.panelBox.height,
+        getPanelBoxHeight: () => Main.layoutManager.panelBox.height,
         makeScratch: metaWindow => Scratch.makeScratch(metaWindow),
     });
     setSpaceHost({
@@ -248,7 +248,7 @@ function wireSubmoduleHosts() {
         },
         createFocusIcon: props => new Topbar.FocusIcon(props),
         topBarScrollAction: event => Topbar.topBarScrollAction(event),
-        getPanelBoxHeight: () => Topbar.panelBox.height,
+        getPanelBoxHeight: () => Main.layoutManager.panelBox.height,
         fixTopBar: () => Topbar.fixTopBar(),
         fixTopbarStyle: () => Topbar.fixStyle(),
         getPanelMonitor: () => Topbar.panelMonitor(),

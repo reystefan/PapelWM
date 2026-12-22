@@ -126,20 +126,6 @@ export function registerOverridePrototype(obj, name, override, scope = 'default'
     registerOverrideProp(obj.prototype, name, override, true, scope);
 }
 
-export function makeFallback(obj, method, ...args) {
-    let fallback = getSavedPrototype(obj, method);
-    return fallback.bind(...args);
-}
-
-export function overrideWithFallback(obj, method, body) {
-    registerOverridePrototype(
-        obj, method, function(...args) {
-            let fallback = makeFallback(obj, method, this, ...args);
-            body(fallback, this, ...args);
-        }
-    );
-}
-
 export function getSavedProp(obj, name) {
     if (!savedProps)
         return undefined;

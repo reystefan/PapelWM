@@ -1,7 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import * as Lib from './lib.js';
 import {
     WORKSPACE_LIST_SCHEMA_ID,
     WORKSPACE_SCHEMA_ID,
@@ -79,59 +78,5 @@ export class WorkspaceSettings {
             this.workspaceSettingsCache[uuid] = settings;
         }
         return this.workspaceSettingsCache[uuid];
-    }
-
-    /** Returns [[uuid, settings, name], ...] (Only used for debugging/development atm.) */
-    findWorkspaceSettingsByName(regex) {
-        let list = this.getListUUID();
-        let settings = list.map(this.getWorkspaceSettingsByUUID);
-        return Lib.zip(list, settings, settings.map(s => s.get_string('name')))
-            .filter(([uuid, s, name]) => name.match(regex));
-    }
-
-    /** Only used for debugging/development atm. */
-    deleteWorkspaceSettingsByName(regex, dryrun = true) {
-        let out = "";
-        function rprint(...args) { console.debug(...args); out += `${args.join(" ")}\n`; }
-        let n = global.workspace_manager.get_n_workspaces();
-        for (let [uuid, s, name] of this.findWorkspaceSettingsByName(regex)) {
-            let index = s.get_int('index');
-            if (index < n) {
-                rprint("Skipping in-use settings", name, index);
-                continue;
-            }
-            rprint(dryrun ? "[dry]" : "", `Delete settings for '${name}' (${uuid})`);
-            if (!dryrun) {
-                this.deleteWorkspaceSettings(uuid);
-            }
-        }
-        return out;
-    }
-
-    /** Only used for debugging/development atm. */
-    deleteWorkspaceSettings(uuid) {
-        // NB! Does not check if the settings is currently in use. Does not reindex subsequent settings.
-        let list = this.getListUUID();
-        let i = list.indexOf(uuid);
-        let settings = this.getWorkspaceSettingsByUUID(list[i]);
-        for (let key of settings.list_keys()) {
-            // Hopefully resetting all keys will delete the relocatable settings from dconf?
-            settings.reset(key);
-        }
-
-        list.splice(i, 1);
-        this.getWorkspaceList().set_strv('list', list);
-    }
-
-    // Useful for debugging
-    printWorkspaceSettings() {
-        let list = this.getListUUID();
-        let settings = list.map(this.getWorkspaceSettingsByUUID);
-        let zipped = Lib.zip(list, settings);
-        const key = s => s[1].get_int('index');
-        zipped.sort((a, b) => key(a) - key(b));
-        for (let [uuid, s] of zipped) {
-            console.debug('index:', s.get_int('index'), s.get_string('name'), s.get_string('color'), uuid);
-        }
     }
 }

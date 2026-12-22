@@ -119,6 +119,22 @@ function isSlowClient(metaWindow) {
         wmClass.includes('obsidian');
 }
 
+function clearStabilizeTimeout(rec) {
+    if (rec.timeoutId) {
+        GLib.Source.remove(rec.timeoutId);
+        rec.timeoutId = 0;
+    }
+}
+
+function setStabilizeTimeout(rec, delayMs, callback) {
+    clearStabilizeTimeout(rec);
+    rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+        rec.timeoutId = 0;
+        callback();
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
 function cleanupPending(metaWindow, restoreOpacity = false) {
     const rec = pendingWindows?.get(metaWindow);
     if (!rec)
@@ -127,11 +143,7 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
     pendingWindows.delete(metaWindow);
     WindowState.setStabilizing(metaWindow, false);
 
-    if (rec.timeoutId) {
-        const timeoutId = rec.timeoutId;
-        rec.timeoutId = 0;
-        GLib.Source.remove(timeoutId);
-    }
+    clearStabilizeTimeout(rec);
     if (rec.laterId) {
         const laterId = rec.laterId;
         rec.laterId = 0;
@@ -215,11 +227,9 @@ function startStabilizingWindow(metaWindow, actor) {
         actor.connect('damaged', () => checkConvergence(rec)),
     ]);
 
-    rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PRE_FIRST_FRAME_WATCHDOG_MS, () => {
-        rec.timeoutId = 0;
+    setStabilizeTimeout(rec, PRE_FIRST_FRAME_WATCHDOG_MS, () => {
         if (!rec.firstFrameSeen)
             cleanupPending(metaWindow, true);
-        return GLib.SOURCE_REMOVE;
     });
 
     return rec;
@@ -364,10 +374,7 @@ function onFirstFrame(rec) {
         return;
     rec.firstFrameSeen = true;
 
-    if (rec.timeoutId) {
-        GLib.Source.remove(rec.timeoutId);
-        rec.timeoutId = 0;
-    }
+    clearStabilizeTimeout(rec);
 
     const { metaWindow } = rec;
 
@@ -432,10 +439,8 @@ function onFirstFrame(rec) {
         const deadlineMs = isSlowClient(metaWindow)
             ? SLOW_CLIENT_STABILIZE_TIMEOUT_MS
             : WAYLAND_STABILIZE_TIMEOUT_MS;
-        rec.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, deadlineMs, () => {
-            rec.timeoutId = 0;
+        setStabilizeTimeout(rec, deadlineMs, () => {
             scheduleTwoStageReveal(rec);
-            return GLib.SOURCE_REMOVE;
         });
         checkConvergence(rec);
     }
@@ -459,10 +464,7 @@ function scheduleTwoStageReveal(rec) {
         return;
     rec.revealing = true;
 
-    if (rec.timeoutId) {
-        GLib.Source.remove(rec.timeoutId);
-        rec.timeoutId = 0;
-    }
+    clearStabilizeTimeout(rec);
 
     if (rec.laterId) {
         Utils.later_remove(rec.laterId);

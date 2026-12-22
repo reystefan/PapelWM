@@ -18,16 +18,9 @@ import * as Tiling from '../tiling/tiling.js';
 import * as Navigator from '../tiling/navigator.js';
 import * as Scratch from '../tiling/scratch.js';
 
-// eslint-disable-next-line no-undef
-const workspaceManager = global.workspace_manager;
-// eslint-disable-next-line no-undef
-const display = global.display;
-
 /*
   Functionality related to the top bar, often called the statusbar.
  */
-
-export let panelBox = Main.layoutManager.panelBox;
 
 export let menu, focusButton, openPositionButton;
 let openPrefs, screenSignals, signals, gsettings;
@@ -77,18 +70,13 @@ export function enable (extension) {
     Main.panel.addToStatusArea('FocusButton', focusButton, 2, 'left');
     Main.panel.addToStatusArea('OpenPositionButton', openPositionButton, 3, 'left');
 
-    /* This causes a crash on GNOME 48
-    Tiling.spaces.forEach(s => {
-        s.workspaceLabel.clutter_text.set_font_description(menu.label.clutter_text.font_description);
-    });*/
-
     fixWorkspaceIndicator();
     fixFocusModeIcon();
     fixOpenPositionIcon();
     fixStyle();
 
     screenSignals.push(
-        workspaceManager.connect_after('workspace-switched',
+        global.workspace_manager.connect_after('workspace-switched',
             (_workspaceManager, _from, to) => updateWorkspaceIndicator(to)));
 
     signals.connect(Main.overview, 'showing', fixTopBar);
@@ -123,12 +111,9 @@ export function enable (extension) {
         fixOpenPositionIcon();
     });
 
-    signals.connect(panelBox, 'show', () => {
+    signals.connect(Main.layoutManager.panelBox, 'show', () => {
         fixTopBar();
     });
-    // signals.connect(panelBox, 'hide', () => {
-    //     fixTopBar();
-    // });
 
     signals.connect(Main.panel, 'scroll-event', (_actor, event) => {
         topBarScrollAction(event);
@@ -156,7 +141,7 @@ export function disable() {
     // remove PaperWM style classes names for Main.panel
     removeStyles();
 
-    screenSignals.forEach(id => workspaceManager.disconnect(id));
+    screenSignals.forEach(id => global.workspace_manager.disconnect(id));
     screenSignals = [];
     openPrefs = null;
     gsettings = null;
@@ -286,61 +271,6 @@ export const PopupMenuEntry = GObject.registerClass({
             this.activate();
         }
     });
-
-// class Color {
-//     constructor(color, container) {
-//         this.container = container;
-//         this.color = color;
-//         this.actor = new St.Button();
-//         let icon = new St.Widget();
-//         this.actor.add_child(icon);
-//         icon.set_style(`background: ${color}`);
-//         icon.set_size(20, 20);
-//         icon.set_position(4, 4);
-//         this.actor.set_size(24, 24);
-
-//         this.actor.connect('clicked', this.clicked.bind(this));
-//     }
-
-//     clicked() {
-//         this.container.entry.actor.text = this.color;
-//         this.container.clicked();
-//     }
-// }
-
-// class ColorEntry {
-//     constructor(startColor) {
-//         this.actor = new St.BoxLayout({ vertical: true });
-
-//         let flowbox = new St.Widget();
-//         let flowLayout = new Clutter.FlowLayout();
-//         let flow = new St.Widget();
-//         flowbox.add_child(flow);
-//         flow.layout_manager = flowLayout;
-//         flow.width = 24 * 16;
-//         for (let c of colors) {
-//             flow.add_child(new Color(c, this).actor);
-//         }
-
-//         this.entry = new PopupMenuEntry(startColor, 'Set color');
-//         this.entry.actor.clutter_text.connect(
-//             'text-changed', () => {
-//                 let color = this.entry.actor.text;
-//                 this.entry.actor.set_style(`color: ${color}; `);
-//             });
-
-//         this.entry.button.connect('clicked', this.clicked.bind(this));
-
-//         this.actor.add_child(this.entry.actor);
-//         this.actor.add_child(flowbox);
-//     }
-
-//     clicked() {
-//         let space = Tiling.spaces.activeSpace;
-//         let color = this.entry.actor.text;
-//         space.settings.set_string('color', color);
-//     }
-// }
 
 const BaseIcon = GObject.registerClass({
     GTypeName: 'PapelWMBaseIcon',
@@ -570,7 +500,7 @@ export const OpenPositionIcon = GObject.registerClass({
             this.gIconUp = Gio.icon_new_for_string(pather('../resources/open-position-up-symbolic.svg'));
 
             // connection to update based on gsetting
-            signals.connect(gsettings, 'changed::open-window-position', (_settings, _key) => {
+            this.signals.connect(gsettings, 'changed::open-window-position', (_settings, _key) => {
                 const mode = Settings.prefs.open_window_position;
                 this.setMode(mode);
             });
@@ -717,7 +647,7 @@ export const WorkspaceMenu = GObject.registerClass({
 
             this.name = 'workspace-button';
 
-            let scale = display.get_monitor_scale(Main.layoutManager.primaryIndex);
+            let scale = global.display.get_monitor_scale(Main.layoutManager.primaryIndex);
             this.label = new St.Label({
                 y_align: Clutter.ActorAlign.CENTER,
                 // Avoid moving the menu on short names
@@ -725,7 +655,7 @@ export const WorkspaceMenu = GObject.registerClass({
                 min_width: 60 * scale,
             });
 
-            this.setName(Meta.prefs_get_workspace_name(workspaceManager.get_active_workspace_index()));
+            this.setName(Meta.prefs_get_workspace_name(global.workspace_manager.get_active_workspace_index()));
 
             this.add_child(this.label);
 
@@ -748,35 +678,18 @@ export const WorkspaceMenu = GObject.registerClass({
             this.signals.connect(this.entry.label.clutter_text, 'text-changed',
                 changed);
 
-            // this._zenItem = new popupMenu.PopupSwitchMenuItem('Hide top bar', false);
-            // this.menu.addMenuItem(this._zenItem);
-            // this._zenItem.connect('toggled', item => {
-            //     Tiling.spaces.selectedSpace.settings.set_boolean('show-top-bar', !item.state);
-            // });
-
             this.menu.addMenuItem(new popupMenu.PopupSeparatorMenuItem());
 
             this._prefItem = new popupMenu.PopupImageMenuItem('Workspace preference', 'preferences-system-symbolic');
             this.menu.addMenuItem(this._prefItem);
 
-            // this.prefsIcon = createButton('preferences-system-symbolic', 'workspace preference');
-            // this.prevIcon = createButton('go-previous-symbolic', 'previous workspace setting');
-            // this.nextIcon = createButton('go-next-symbolic', 'next workspace setting');
-
             this._prefItem.connect('activate', () => {
                 this.menu.close(true);
-                const wi = workspaceManager.get_active_workspace_index();
+                const wi = global.workspace_manager.get_active_workspace_index();
                 gsettings.set_int(PREFS_SELECTED_WORKSPACE_KEY, wi);
                 openPrefs();
             });
 
-            // this.iconBox = new St.BoxLayout();
-            // this.menu.box.add(this.iconBox);
-
-            // this.iconBox.add(this.prefsIcon, { expand: true, x_fill: false });
-
-            // this.entry.actor.width = this.colors.actor.width;
-            // this.colors.entry.actor.width = this.colors.actor.width;
             this.state = "NORMAL";
         }
 
@@ -857,8 +770,6 @@ export const WorkspaceMenu = GObject.registerClass({
                 this.entry.activate();
                 return GLib.SOURCE_REMOVE;
             });
-
-            // this._zenItem._switch.setToggleState(!space.showTopBar);
         }
 
         workspaceSwitched(wm, fromIndex, toIndex) {
@@ -942,7 +853,7 @@ export function fixTopBar() {
     const normal = !Main.overview.visible && !Tiling.inPreview;
     // selected is current (tiled) selected window (can be different to focused window)
     const selected = space.selectedWindow;
-    const focused = display.focus_window;
+    const focused = global.display.focus_window;
     const focusIsFloatOrScratch = focused && (space.isFloating(focused) || Scratch.isScratchWindow(focused));
     // check if is currently fullscreened (check focused-floating, focused-scratch, and selected/tiled window)
     const fullscreen = focusIsFloatOrScratch ? focused.fullscreen : selected && selected.fullscreen;
@@ -959,11 +870,11 @@ export function fixTopBar() {
 }
 
 export function showTopBar() {
-    panelBox.show();
+    Main.layoutManager.panelBox.show();
 }
 
 export function hideTopBar() {
-    panelBox.hide();
+    Main.layoutManager.panelBox.hide();
 }
 
 export function fixWorkspaceIndicator() {
@@ -993,7 +904,7 @@ export function fixOpenPositionIcon() {
 */
 export function updateWorkspaceIndicator(index) {
     let spaces = Tiling.spaces;
-    let space = spaces?.spaceOf(workspaceManager.get_workspace_by_index(index));
+    let space = spaces?.spaceOf(global.workspace_manager.get_workspace_by_index(index));
     if (space && space.monitor === panelMonitor()) {
         setWorkspaceName(space.name);
 

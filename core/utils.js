@@ -10,10 +10,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Ripples from 'resource:///org/gnome/shell/ui/ripples.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 
-import * as Lib from '../shared/lib.js';
 import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 
-const Display = global.display;
 export let version = Config.PACKAGE_VERSION.split('.').map(Number);
 
 let warpRipple;
@@ -74,14 +72,6 @@ export function print_stacktrace(error) {
     console.error(`JS ERROR: ${error}\n ${trace.join('\n')}`);
 }
 
-/**
- * Pretty prints args using JSON.stringify.
- * @param  {...any} arugs
- */
-export function prettyPrintToLog(...args) {
-    console.debug(args.map(v => JSON.stringify(v, null), 2));
-}
-
 export function framestr(rect) {
     return `[ x:${rect.x}, y:${rect.y} w:${rect.width} h:${rect.height} ]`;
 }
@@ -133,7 +123,7 @@ export function color_from_string(colorString) {
  * Visualize the frame and buffer bounding boxes of a meta window
  */
 export function toggleWindowBoxes(metaWindow) {
-    metaWindow = metaWindow || Display.focus_window;
+    metaWindow = metaWindow || global.display.focus_window;
 
     if (metaWindow._paperDebugBoxes) {
         metaWindow._paperDebugBoxes.forEach(box => {
@@ -271,85 +261,6 @@ export function monitorOfPoint(x, y) {
     return null;
 }
 
-export function mkFmt({ nameOnly } = { nameOnly: false }) {
-    function defaultFmt(actor, prefix = "") {
-        const fmtNum = num => num.toFixed(0);
-        let extra = [
-            `${actor.get_position().map(fmtNum)}`,
-            `${actor.get_size().map(fmtNum)}`,
-        ];
-        let metaWindow = actor.meta_window || actor.metaWindow;
-        if (metaWindow) {
-            metaWindow = `(mw: ${metaWindow.title})`;
-            extra.push(metaWindow);
-        }
-        const extraStr = extra.join(" | ");
-        let actorId = "";
-        if (nameOnly) {
-            // eslint-disable-next-line no-nested-ternary, eqeqeq
-            actorId = actor.name ? actor.name : prefix.length == 0 ? "" : "#";
-        } else {
-            actorId = actor.toString();
-        }
-        actorId = prefix + actorId;
-        let spacing = actorId.length > 0 ? " " : "";
-        return `*${spacing}${actorId} ${extraStr}`;
-    }
-    return defaultFmt;
-}
-
-export function printActorTree(node, fmt = mkFmt(), options = {}, state = null) {
-    state = Object.assign({}, state || { level: 0, actorPrefix: "" });
-    const defaultOptions = {
-        limit: 9999,
-        collapseChains: true,
-    };
-    options = Object.assign(defaultOptions, options);
-
-    if (state.level > options.limit) {
-        return;
-    }
-    let collapse = false;
-    if (options.collapseChains) {
-        /*
-          a
-            b
-              s
-              t
-            c 30,10
-              u
-          ->
-          a.b.s
-          a.b.t
-          a.b.c ...
-            u
-        */
-        if (node.get_children().length > 0) {
-            if (node.x === 0 && node.y === 0) {
-                state.actorPrefix += `${node.name ? node.name : "#"}.`;
-                collapse = true;
-            } else {
-                collapse = false;
-            }
-        } else {
-            collapse = false;
-        }
-    }
-    if (!collapse) {
-        console.debug(Lib.indent(state.level, fmt(node, state.actorPrefix)));
-        state.actorPrefix = "";
-        state.level += 1;
-    }
-
-    for (let child of node.get_children()) {
-        printActorTree(child, fmt, options, state);
-    }
-}
-
-export function isMetaWindow(obj) {
-    return obj && obj.window_type && obj.get_compositor_private;
-}
-
 export function actor_raise(actor, above) {
     const parent = actor.get_parent();
     if (!parent) {
@@ -421,7 +332,7 @@ export function later_remove(id) {
 }
 
 export function grab_accelerator(keystr, keyBindingFlags = Meta.KeyBindingFlags.NONE) {
-    return Display.grab_accelerator(keystr, keyBindingFlags);
+    return global.display.grab_accelerator(keystr, keyBindingFlags);
 }
 
 /**

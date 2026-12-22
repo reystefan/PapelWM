@@ -22,8 +22,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
   `SwitcherPopup.SwitcherPopup` when we really should just take full control.
  */
 
-const display = global.display;
-
 export let navigating; // exported
 let grab, dispatcher, signals;
 export function enable() {
@@ -460,7 +458,7 @@ class NavigatorClass {
             if (this._startWindow && this._startWindow.get_compositor_private())
                 selected = this._startWindow;
             else
-                selected = display.focus_window;
+                selected = global.display.focus_window;
         }
 
         let visible = [];
@@ -489,7 +487,7 @@ class NavigatorClass {
         selected = this.space.indexOf(selected) !== -1 ? selected
             : this.space.selectedWindow;
 
-        let curFocus = display.focus_window;
+        let curFocus = global.display.focus_window;
         if (force && curFocus && curFocus.is_on_all_workspaces()) {
             selected = curFocus;
         }

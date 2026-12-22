@@ -242,8 +242,8 @@ const Combo = GObject.registerClass({
         ),
     },
 }, class Combo extends GObject.Object {
-    _init(params, acceleratorParse) {
-        super._init(params);
+    constructor(params = {}, acceleratorParse = null) {
+        super(params);
         this.acceleratorParse = acceleratorParse;
     }
 
@@ -344,8 +344,8 @@ const Keybinding = GObject.registerClass({
         changed: {},
     },
 }, class Keybinding extends GObject.Object {
-    _init(params = {}, settings, acceleratorParse) {
-        super._init(params);
+    constructor(params = {}, settings, acceleratorParse) {
+        super(params);
         this._settings = settings;
         this.acceleratorParse = acceleratorParse;
         this._description = _(this._settings.settings_schema.get_key(this.action).get_summary());
@@ -528,8 +528,8 @@ export const KeybindingsModel = GObject.registerClass({
         },
     },
 }, class KeybindingsModel extends GObject.Object {
-    _init(params = {}, acceleratorParse) {
-        super._init(params);
+    constructor(params = {}, acceleratorParse) {
+        super(params);
         this.acceleratorParse = acceleratorParse;
         this._model = Gio.ListStore.new(Keybinding.$gtype);
         this._model.connect('items-changed', (_, position, removed, added) => {
@@ -685,8 +685,8 @@ const ComboRow = GObject.registerClass({
         },
     },
 }, class ComboRow extends Gtk.ListBoxRow {
-    _init(params = {}) {
-        super._init(params);
+    constructor(params = {}) {
+        super(params);
 
         let controller;
         controller = Gtk.EventControllerKey.new();
@@ -967,8 +967,8 @@ const KeybindingsRow = GObject.registerClass({
         },
     },
 }, class KeybindingsRow extends Gtk.ListBoxRow {
-    _init(params = {}, acceleratorParse) {
-        super._init(params);
+    constructor(params = {}, acceleratorParse) {
+        super(params);
         this.acceleratorParse = acceleratorParse;
         this._actionGroup = new Gio.SimpleActionGroup();
         this.insert_action_group('keybinding', this._actionGroup);
@@ -1121,8 +1121,8 @@ export const KeybindingsPane = GObject.registerClass({
         'listbox',
     ],
 }, class KeybindingsPane extends Gtk.Box {
-    _init(params = {}) {
-        super._init(params);
+    constructor(params = {}) {
+        super(params);
         this.connect('destroy', () => this.destroy());
     }
 

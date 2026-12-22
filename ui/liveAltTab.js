@@ -14,6 +14,7 @@ import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';
 
 let switcherSettings;
+let pendingScratchOnly = false;
 const activePopups = new Set();
 const pendingFadeOuts = new Set();
 
@@ -85,12 +86,17 @@ export const LiveAltTab = GObject.registerClass({
     GTypeName: 'PapelWMLiveAltTab',
 },
     class LiveAltTab extends AltTab.WindowSwitcherPopup {
-        _init(reverse, scratchOnly) {
+        constructor(reverse, scratchOnly) {
+            pendingScratchOnly = Boolean(scratchOnly);
+            try {
+                super();
+            } finally {
+                pendingScratchOnly = false;
+            }
             this.reverse = reverse;
-            this.scratchOnly = scratchOnly;
+            this.scratchOnly = Boolean(scratchOnly);
             this.space = Tiling.spaces.selectedSpace;
             this.monitor = Tiling.spaces.selectedSpace.monitor;
-            super._init();
             activePopups.add(this);
         }
 
@@ -102,8 +108,9 @@ export const LiveAltTab = GObject.registerClass({
                 .filter(w => !Scratch.isScratchWindow(w));
 
             let scratch = Scratch.getScratchWindows();
+            const scratchOnly = this.scratchOnly ?? pendingScratchOnly;
 
-            if (this.scratchOnly) {
+            if (scratchOnly) {
                 return reverse ? scratch.reverse() : scratch;
             }
             else if (Scratch.isScratchWindow(global.display.focus_window)) {

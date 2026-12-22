@@ -15,8 +15,8 @@ export const WinpropsPane = GObject.registerClass({
         'changed': {},
     },
 }, class WinpropsPane extends Gtk.Box {
-    _init(params = {}) {
-        super._init(params);
+    constructor(params = {}) {
+        super(params);
 
         // define search box filter function (searches wm_class, title, and accelLabel)
         this._listbox.set_filter_func(row => {
@@ -136,8 +136,8 @@ export const WinpropsRow = GObject.registerClass({
         'row-deleted': {},
     },
 }, class WinpropsRow extends Gtk.ListBoxRow {
-    _init(params = {}) {
-        super._init(params);
+    constructor(params = {}) {
+        super(params);
 
         // description label
         this._setDescLabel();

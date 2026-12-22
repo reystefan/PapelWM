@@ -22,8 +22,8 @@ export function setIntUniform(effect, name, val) {
 export const NiriResizeCropEffect = GObject.registerClass({
     GTypeName: 'PapelWMNiriResizeCropEffect',
 }, class NiriResizeCropEffect extends Clutter.ShaderEffect {
-    _init() {
-        super._init();
+    constructor() {
+        super();
         this._clipRatioX = 1.0;
         this._clipRatioY = 1.0;
         this._alpha = 1.0;
@@ -82,8 +82,8 @@ export const NiriResizeCropEffect = GObject.registerClass({
 export const NiriOverviewEdgeFadeEffect = GObject.registerClass({
     GTypeName: 'PapelWMNiriOverviewEdgeFadeEffect',
 }, class NiriOverviewEdgeFadeEffect extends Clutter.ShaderEffect {
-    _init() {
-        super._init();
+    constructor() {
+        super();
         this._leftStart = 0.0;
         this._leftEnd = 0.0;
         this._rightStart = 1.0;

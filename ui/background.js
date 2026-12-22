@@ -351,7 +351,7 @@ export const Background = GObject.registerClass({
     GTypeName: 'PapelWMBackground',
     Signals: { 'loaded': {}, 'bg-changed': {} },
 }, class Background extends Meta.Background {
-    _init(params) {
+    constructor(params) {
         params = Params.parse(params, {
             monitorIndex: 0,
             layoutManager: Main.layoutManager,
@@ -360,7 +360,7 @@ export const Background = GObject.registerClass({
             style: null,
         });
 
-        super._init({ meta_display: global.display });
+        super({ meta_display: global.display });
 
         this._settings = params.settings;
         this._file = params.file;
@@ -747,8 +747,8 @@ class BackgroundSource {
 const Animation = GObject.registerClass({
     GTypeName: 'PapelWMBackgroundAnimation',
 }, class Animation extends GnomeBG.BGSlideShow {
-    _init(params) {
-        super._init(params);
+    constructor(params) {
+        super(params);
 
         this.keyFrameFiles = [];
         this.transitionProgress = 0.0;

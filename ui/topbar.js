@@ -235,8 +235,8 @@ export const PopupMenuEntry = GObject.registerClass({
     GTypeName: 'PapelWMPopupMenuEntry',
 },
     class PopupMenuEntry extends popupMenu.PopupBaseMenuItem {
-        _init(text) {
-            super._init({
+        constructor(text) {
+            super({
                 activate: false,
                 reactive: true,
                 hover: false,
@@ -346,14 +346,8 @@ const BaseIcon = GObject.registerClass({
     GTypeName: 'PapelWMBaseIcon',
 },
     class BaseIcon extends St.Icon {
-        _init(
-            props = {},
-            tooltipProps = {},
-            init = () => {},
-            setMode = _mode => {},
-            updateTooltipText = () => {}
-        ) {
-            super._init(props);
+        constructor(props = {}, tooltipProps = {}) {
+            super(props);
 
             this.signals = new Utils.Signals();
 
@@ -362,13 +356,7 @@ const BaseIcon = GObject.registerClass({
             this.tooltip_x_point = tooltipProps?.x_point ?? 0;
             this.mode;
 
-            // assign functions
-            this.setMode = setMode;
-            this.updateTooltipText = updateTooltipText;
-
-            init();
             this.initToolTip();
-            this.setMode();
 
             this.reactive = true;
             this.connect('button-press-event', () => {
@@ -379,6 +367,10 @@ const BaseIcon = GObject.registerClass({
             });
             this.connect('destroy', this._onDestroy.bind(this));
         }
+
+        setMode(_mode) {}
+
+        updateTooltipText() {}
 
         initToolTip() {
             const tt = new St.Label({ style_class: 'focus-button-tooltip' });
@@ -465,61 +457,56 @@ export const FocusIcon = GObject.registerClass({
     GTypeName: 'PapelWMFocusIcon',
 },
     class FocusIcon extends BaseIcon {
-        _init(
-            props = {},
-            tooltipProps = {}
-        ) {
-            super._init(
-                props,
-                tooltipProps,
-                () => {
-                    const pather = relativePath => GLib.uri_resolve_relative(import.meta.url, relativePath, GLib.UriFlags.NONE);
-                    this.gIconDefault = Gio.icon_new_for_string(pather('../resources/focus-mode-default-symbolic.svg'));
-                    this.gIconCenter = Gio.icon_new_for_string(pather('../resources/focus-mode-center-symbolic.svg'));
-                    this.gIconEdge = Gio.icon_new_for_string(pather('../resources/focus-mode-edge-symbolic.svg'));
-                },
-                mode => {
-                    mode = mode ?? Tiling.FocusModes.DEFAULT;
-                    this.mode = mode;
+        constructor(props = {}, tooltipProps = {}) {
+            super(props, tooltipProps);
+            const pather = relativePath => GLib.uri_resolve_relative(import.meta.url, relativePath, GLib.UriFlags.NONE);
+            this.gIconDefault = Gio.icon_new_for_string(pather('../resources/focus-mode-default-symbolic.svg'));
+            this.gIconCenter = Gio.icon_new_for_string(pather('../resources/focus-mode-center-symbolic.svg'));
+            this.gIconEdge = Gio.icon_new_for_string(pather('../resources/focus-mode-edge-symbolic.svg'));
+            this.setMode();
+        }
 
-                    switch (mode) {
-                    case Tiling.FocusModes.CENTER:
-                        this.gicon = this.gIconCenter;
-                        break;
-                    case Tiling.FocusModes.EDGE:
-                        this.gicon = this.gIconEdge;
-                        break;
-                    default:
-                        this.gicon = this.gIconDefault;
-                        break;
-                    }
+        setMode(mode) {
+            mode = mode ?? Tiling.FocusModes.DEFAULT;
+            this.mode = mode;
 
-                    return this;
-                },
-                () => {
-                    const markup = (color, mode) => {
-                        const ct = this.tooltip.clutter_text;
-                        ct.set_markup(`<i>Window focus mode</i>
+            switch (mode) {
+            case Tiling.FocusModes.CENTER:
+                this.gicon = this.gIconCenter;
+                break;
+            case Tiling.FocusModes.EDGE:
+                this.gicon = this.gIconEdge;
+                break;
+            default:
+                this.gicon = this.gIconDefault;
+                break;
+            }
+
+            return this;
+        }
+
+        updateTooltipText() {
+            const markup = (color, mode) => {
+                const ct = this.tooltip.clutter_text;
+                ct.set_markup(`<i>Window focus mode</i>
 Current mode: <span foreground="${color}"><b>${mode}</b></span>\
 ${this.getKeybindString('switch-focus-mode')}`);
-                    };
-                    switch (this.mode) {
-                    case Tiling.FocusModes.DEFAULT:
-                        markup('#6be67b', 'DEFAULT');
-                        return;
-                    case Tiling.FocusModes.CENTER:
-                        markup('#6be6cb', 'CENTER');
-                        break;
-                    case Tiling.FocusModes.EDGE:
-                        markup('#abe67b', 'EDGE');
-                        break;
-                    default:
-                        markup('#6be67b', 'DEFAULT');
-                        this.tooltip.set_text('');
-                        break;
-                    }
-                }
-            );
+            };
+            switch (this.mode) {
+            case Tiling.FocusModes.DEFAULT:
+                markup('#6be67b', 'DEFAULT');
+                return;
+            case Tiling.FocusModes.CENTER:
+                markup('#6be6cb', 'CENTER');
+                break;
+            case Tiling.FocusModes.EDGE:
+                markup('#abe67b', 'EDGE');
+                break;
+            default:
+                markup('#6be67b', 'DEFAULT');
+                this.tooltip.set_text('');
+                break;
+            }
         }
     }
 );
@@ -528,8 +515,8 @@ export const FocusButton = GObject.registerClass({
     GTypeName: 'PapelWMFocusButton',
 },
     class FocusButton extends panelMenu.Button {
-        _init() {
-            super._init(0.0, 'FocusMode', true);
+        constructor() {
+            super(0.0, 'FocusMode', true);
 
             this._icon = new FocusIcon({
                 style_class: 'system-status-icon focus-mode-button',
@@ -572,88 +559,83 @@ export const OpenPositionIcon = GObject.registerClass({
     GTypeName: 'PapelWMOpenPositionIcon',
 },
     class OpenPositionIcon extends BaseIcon {
-        _init(
-            props = {},
-            tooltipProps = {}
-        ) {
-            super._init(
-                props,
-                tooltipProps,
-                () => {
-                    const pather = relativePath => GLib.uri_resolve_relative(import.meta.url, relativePath, GLib.UriFlags.NONE);
-                    this.gIconRight = Gio.icon_new_for_string(pather('../resources/open-position-right-symbolic.svg'));
-                    this.gIconLeft = Gio.icon_new_for_string(pather('../resources/open-position-left-symbolic.svg'));
-                    this.gIconStart = Gio.icon_new_for_string(pather('../resources/open-position-start-symbolic.svg'));
-                    this.gIconEnd = Gio.icon_new_for_string(pather('../resources/open-position-end-symbolic.svg'));
-                    this.gIconDown = Gio.icon_new_for_string(pather('../resources/open-position-down-symbolic.svg'));
-                    this.gIconUp = Gio.icon_new_for_string(pather('../resources/open-position-up-symbolic.svg'));
+        constructor(props = {}, tooltipProps = {}) {
+            super(props, tooltipProps);
+            const pather = relativePath => GLib.uri_resolve_relative(import.meta.url, relativePath, GLib.UriFlags.NONE);
+            this.gIconRight = Gio.icon_new_for_string(pather('../resources/open-position-right-symbolic.svg'));
+            this.gIconLeft = Gio.icon_new_for_string(pather('../resources/open-position-left-symbolic.svg'));
+            this.gIconStart = Gio.icon_new_for_string(pather('../resources/open-position-start-symbolic.svg'));
+            this.gIconEnd = Gio.icon_new_for_string(pather('../resources/open-position-end-symbolic.svg'));
+            this.gIconDown = Gio.icon_new_for_string(pather('../resources/open-position-down-symbolic.svg'));
+            this.gIconUp = Gio.icon_new_for_string(pather('../resources/open-position-up-symbolic.svg'));
 
+            // connection to update based on gsetting
+            signals.connect(gsettings, 'changed::open-window-position', (_settings, _key) => {
+                const mode = Settings.prefs.open_window_position;
+                this.setMode(mode);
+            });
 
-                    // connection to update based on gsetting
-                    signals.connect(gsettings, 'changed::open-window-position', (_settings, _key) => {
-                        const mode = Settings.prefs.open_window_position;
-                        this.setMode(mode);
-                    });
-                },
-                mode => {
-                    mode = mode ?? Settings.OpenWindowPositions.RIGHT;
-                    this.mode = mode;
+            this.setMode();
+        }
 
-                    switch (mode) {
-                    case Settings.OpenWindowPositions.LEFT:
-                        this.gicon = this.gIconLeft;
-                        break;
-                    case Settings.OpenWindowPositions.START:
-                        this.gicon = this.gIconStart;
-                        break;
-                    case Settings.OpenWindowPositions.END:
-                        this.gicon = this.gIconEnd;
-                        break;
-                    case Settings.OpenWindowPositions.DOWN:
-                        this.gicon = this.gIconDown;
-                        break;
-                    case Settings.OpenWindowPositions.UP:
-                        this.gicon = this.gIconUp;
-                        break;
-                    default:
-                        this.gicon = this.gIconRight;
-                        break;
-                    }
+        setMode(mode) {
+            mode = mode ?? Settings.OpenWindowPositions.RIGHT;
+            this.mode = mode;
 
-                    this.updateTooltipText();
-                    return this;
-                },
-                () => {
-                    const markup = mode => {
-                        const ct = this.tooltip.clutter_text;
-                        ct.set_markup(`<i>Open Window Position</i>
+            switch (mode) {
+            case Settings.OpenWindowPositions.LEFT:
+                this.gicon = this.gIconLeft;
+                break;
+            case Settings.OpenWindowPositions.START:
+                this.gicon = this.gIconStart;
+                break;
+            case Settings.OpenWindowPositions.END:
+                this.gicon = this.gIconEnd;
+                break;
+            case Settings.OpenWindowPositions.DOWN:
+                this.gicon = this.gIconDown;
+                break;
+            case Settings.OpenWindowPositions.UP:
+                this.gicon = this.gIconUp;
+                break;
+            default:
+                this.gicon = this.gIconRight;
+                break;
+            }
+
+            this.updateTooltipText();
+            return this;
+        }
+
+        updateTooltipText() {
+            const markup = mode => {
+                const ct = this.tooltip.clutter_text;
+                ct.set_markup(`<i>Open Window Position</i>
 Current position: <b>${mode}</b>\
 ${this.getKeybindString('switch-open-window-position')}
 <span foreground="#a3a2a2" style="oblique" size="10pt">change available modes
 in advanced settings</span>`);
-                    };
-                    switch (this.mode) {
-                    case Settings.OpenWindowPositions.LEFT:
-                        markup('LEFT');
-                        return;
-                    case Settings.OpenWindowPositions.START:
-                        markup('START');
-                        break;
-                    case Settings.OpenWindowPositions.END:
-                        markup('END');
-                        break;
-                    case Settings.OpenWindowPositions.DOWN:
-                        markup('DOWN');
-                        break;
-                    case Settings.OpenWindowPositions.UP:
-                        markup('UP');
-                        break;
-                    default:
-                        markup('RIGHT');
-                        break;
-                    }
-                }
-            );
+            };
+            switch (this.mode) {
+            case Settings.OpenWindowPositions.LEFT:
+                markup('LEFT');
+                return;
+            case Settings.OpenWindowPositions.START:
+                markup('START');
+                break;
+            case Settings.OpenWindowPositions.END:
+                markup('END');
+                break;
+            case Settings.OpenWindowPositions.DOWN:
+                markup('DOWN');
+                break;
+            case Settings.OpenWindowPositions.UP:
+                markup('UP');
+                break;
+            default:
+                markup('RIGHT');
+                break;
+            }
         }
     }
 );
@@ -696,8 +678,8 @@ export const OpenPositionButton = GObject.registerClass({
     GTypeName: 'PapelWMOpenPositionButton',
 },
     class OpenPositionButton extends panelMenu.Button {
-        _init() {
-            super._init(0.0, 'OpenPosition', true);
+        constructor() {
+            super(0.0, 'OpenPosition', true);
 
             this._icon = new OpenPositionIcon({
                 style_class: 'system-status-icon open-position-icon',
@@ -730,8 +712,8 @@ export const WorkspaceMenu = GObject.registerClass({
     GTypeName: 'PapelWMWorkspaceMenu',
 },
     class WorkspaceMenu extends panelMenu.Button {
-        _init() {
-            super._init(0.5, 'Workspace', false);
+        constructor() {
+            super(0.5, 'Workspace', false);
 
             this.name = 'workspace-button';
 

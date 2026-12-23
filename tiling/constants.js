@@ -83,3 +83,49 @@ export function rotated(list, dir = 1) {
         list.slice(0, dir)
     );
 }
+
+/**
+ * Apply and optionally consume a window's one-shot `preferredWidth` winprop.
+ * Preserves the property while resizing, stabilizing, non-resizable, or when
+ * `consume` is false (e.g. during a preliminary layout pass).
+ * @param {{ preferredWidth?: { value: number | Number, unit: string } } | null | undefined} mw
+ * @param {number} fallbackWidth
+ * @param {{
+ *   availableWidth: number,
+ *   isResizing?: boolean,
+ *   isStabilizing?: boolean,
+ *   resizable?: boolean,
+ *   consume?: boolean,
+ *   onWarn?: ((...args: unknown[]) => void) | null,
+ * }} options
+ * @returns {number}
+ */
+export function applyPreferredWidth(mw, fallbackWidth, {
+    availableWidth,
+    isResizing = false,
+    isStabilizing = false,
+    resizable = true,
+    consume = true,
+    onWarn = null,
+}) {
+    if (!mw?.preferredWidth || isResizing)
+        return fallbackWidth;
+
+    const prop = mw.preferredWidth;
+    let targetWidth = fallbackWidth;
+
+    if (prop.value <= 0) {
+        onWarn?.('invalid preferredWidth value');
+    } else if (prop.unit === 'px') {
+        targetWidth = Number(prop.value);
+    } else if (prop.unit === '%') {
+        targetWidth = Math.floor(availableWidth * Math.min(prop.value / 100.0, 1.0));
+    } else {
+        onWarn?.('invalid preferredWidth unit:', `'${prop.unit}'`, "(should be 'px' or '%')");
+    }
+
+    if (resizable && !isStabilizing && consume)
+        delete mw.preferredWidth;
+
+    return targetWidth;
+}

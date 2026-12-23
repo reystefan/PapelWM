@@ -468,9 +468,11 @@ export class Space extends Array {
     }
 
     layoutColumnSimple(windows, x, y0, targetWidth, targetHeights, time,
-        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true) {
+        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true,
+        consumePreferredWidth = true) {
         return layoutColumnSimple(
-            this, windows, x, y0, targetWidth, targetHeights, time, preset, scaleFactor, animateResizes
+            this, windows, x, y0, targetWidth, targetHeights, time, preset, scaleFactor,
+            animateResizes, consumePreferredWidth
         );
     }
 

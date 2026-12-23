@@ -113,15 +113,32 @@ export function registerWindow(metaWindow) {
          * that the fullscreened window is "above" modal windows.
          */
         if (metaWindow.fullscreen) {
+            metaWindow._fullscreen_lock = true;
             // get current "above" value (for later restoring)
             metaWindow._fullscreen_above = metaWindow.is_above();
             metaWindow.make_above();
         }
-        else if (metaWindow._fullscreen_above !== null) {
-            if (!metaWindow._fullscreen_above) {
-                metaWindow.unmake_above();
+        else {
+            if (metaWindow._fullscreen_above != null) {
+                if (!metaWindow._fullscreen_above) {
+                    metaWindow.unmake_above();
+                }
+                delete metaWindow._fullscreen_above;
             }
-            delete metaWindow._fullscreen_above;
+            host.scheduleLater(Meta.LaterType.IDLE, () => {
+                if (!host?.getSpaces() || WindowState.isUnmanaging(metaWindow) ||
+                    !metaWindow.get_compositor_private()) {
+                    return;
+                }
+                if (!metaWindow.fullscreen && metaWindow._fullscreen_lock) {
+                    if (WindowState.isTransitioning(metaWindow)) {
+                        delete metaWindow._fullscreen_lock;
+                        host.getSpaces().spaceOfWindow(metaWindow)?.enableWindowPositionBar();
+                    } else {
+                        resizeHandler(metaWindow);
+                    }
+                }
+            });
         }
 
         host.getSpaces().spaceOfWindow(metaWindow)?.setSpaceTopbarElementsVisible(true);
@@ -306,6 +323,7 @@ export function removePaperWMFlags(w) {
     delete w._fullscreen_lock;
     delete w._fullscreen_above;
     delete w._last_layout_frame;
+    delete w.preferredWidth;
     WindowState.clearTransientFlags(w);
 }
 
@@ -406,7 +424,7 @@ export function resizeHandler(metaWindow) {
     if (metaWindow.fullscreen) {
         metaWindow._fullscreen_lock = true;
         space.hideSelection();
-        space.layout(false, { callback: moveTo(0, false), centerIfOne: false });
+        space.layout(false, { callback: () => moveTo(0, false), centerIfOne: false });
         return;
     }
 
@@ -420,7 +438,9 @@ export function resizeHandler(metaWindow) {
     }
 
     // if pwm fullscreen previously
+    let exitingFullscreen = false;
     if (metaWindow._fullscreen_lock) {
+        exitingFullscreen = true;
         space.enableWindowPositionBar();
         delete metaWindow._fullscreen_lock;
         needLayout = true;
@@ -441,7 +461,7 @@ export function resizeHandler(metaWindow) {
         }
 
         // Resizing from within a size-changed signal is troube (#73). Queue instead.
-        space.queueLayout(true, { callback, centerIfOne: false });
+        space.queueLayout(true, { callback, centerIfOne: false, animateResizes: !exitingFullscreen });
     }
 
     if (space.length === 1) {
@@ -669,6 +689,7 @@ export function insertWindow(metaWindow, options = {}) {
                 OverviewDnd.syncWindowAddedToOverview(spaces.spaceOfWindow(metaWindow), metaWindow);
             else
                 activateWindowAfterRendered(actor, metaWindow);
+            delete metaWindow.preferredWidth;
             return;
         }
 
@@ -702,10 +723,12 @@ export function insertWindow(metaWindow, options = {}) {
         // secondary monitors.
         connectSizeChanged();
         showWindow(metaWindow);
+        delete metaWindow.preferredWidth;
         return;
     } else if (host.isScratchWindow(metaWindow)) {
         // And make sure scratch windows are stuck
         host.makeScratch(metaWindow);
+        delete metaWindow.preferredWidth;
         return;
     }
 
@@ -730,6 +753,14 @@ Opening "${metaWindow?.title}" on current space.`);
             });
             connectSizeChanged(true);
             insertWindow(metaWindow, { existing: true });
+            if (WindowState.isStabilizing(metaWindow)) {
+                WindowState.setOnStabilized(metaWindow, () => {
+                    delete metaWindow.preferredWidth;
+                    ensureViewport(metaWindow, newspace);
+                });
+            } else {
+                delete metaWindow.preferredWidth;
+            }
             return;
         }
     }
@@ -743,6 +774,7 @@ Opening "${metaWindow?.title}" on current space.`);
         showWindow(metaWindow);
         // Make sure the window isn't hidden behind the space (eg. dialogs)
         !existing && metaWindow.make_above();
+        delete metaWindow.preferredWidth;
         return;
     }
 
@@ -773,7 +805,7 @@ Opening "${metaWindow?.title}" on current space.`);
     }
 
     // run a simple layout in pre-prepare layout
-    space.layout(false);
+    space.layout(false, { consumePreferredWidth: false });
 
     const slurpCheck = timeout => {
         let slurpPosition;
@@ -857,8 +889,8 @@ Opening "${metaWindow?.title}" on current space.`);
         resizeHandler(metaWindow);
         connectSizeChanged(true);
 
-        // // remove winprop props after window shown
-        callbackOnActorShow(actor, () => {
+        // remove winprop props after window shown
+        const onActorShown = () => {
             delete metaWindow.preferredWidth;
 
             Main.activateWindow(metaWindow);
@@ -866,7 +898,11 @@ Opening "${metaWindow?.title}" on current space.`);
             space.setSpaceTopbarElementsVisible(true);
 
             slurpCheck(true);
-        });
+        };
+        if (!actor || actor.visible)
+            onActorShown();
+        else
+            callbackOnActorShow(actor, onActorShown);
 
         return;
     }

@@ -13,6 +13,7 @@ import {
     snapToPhysicalPixel,
     fitProportionally,
     rotated,
+    applyPreferredWidth,
 } from '../../tiling/constants.js';
 
 describe('tiling/constants enums and constants', () => {
@@ -113,5 +114,72 @@ describe('rotated', () => {
         assert.deepEqual(rotated(orig, -1), ['d', 'a', 'b', 'c']);
         assert.deepEqual(rotated(orig, -2), ['c', 'd', 'a', 'b']);
         assert.deepEqual(orig, ['a', 'b', 'c', 'd']);
+    });
+});
+
+describe('applyPreferredWidth', () => {
+    it('applies percentage and pixel preferredWidth values and consumes the property', () => {
+        const mwPct = { preferredWidth: { value: 50, unit: '%' } };
+        assert.equal(applyPreferredWidth(mwPct, 1800, { availableWidth: 2518 }), 1259);
+        assert.equal('preferredWidth' in mwPct, false);
+        assert.equal(applyPreferredWidth(mwPct, 1800, { availableWidth: 2518 }), 1800);
+
+        const mwClamp = { preferredWidth: { value: 150, unit: '%' } };
+        assert.equal(applyPreferredWidth(mwClamp, 900, { availableWidth: 1000 }), 1000);
+        assert.equal('preferredWidth' in mwClamp, false);
+
+        const mwPx = { preferredWidth: { value: new Number(400), unit: 'px' } };
+        assert.equal(applyPreferredWidth(mwPx, 900, { availableWidth: 1000 }), 400);
+        assert.equal('preferredWidth' in mwPx, false);
+    });
+
+    it('returns fallbackWidth without overriding or consuming during manual resize', () => {
+        const mw = { preferredWidth: { value: 50, unit: '%' } };
+        const width = applyPreferredWidth(mw, 2518, {
+            availableWidth: 2518,
+            isResizing: true,
+        });
+        assert.equal(width, 2518);
+        assert.deepEqual(mw.preferredWidth, { value: 50, unit: '%' });
+    });
+
+    it('preserves preferredWidth while stabilizing, non-resizable, or when consume is false', () => {
+        const mwStabilizing = { preferredWidth: { value: 50, unit: '%' } };
+        assert.equal(applyPreferredWidth(mwStabilizing, 800, {
+            availableWidth: 2000,
+            isStabilizing: true,
+        }), 1000);
+        assert.deepEqual(mwStabilizing.preferredWidth, { value: 50, unit: '%' });
+
+        const mwPreLayout = { preferredWidth: { value: 50, unit: '%' } };
+        assert.equal(applyPreferredWidth(mwPreLayout, 800, {
+            availableWidth: 2000,
+            consume: false,
+        }), 1000);
+        assert.deepEqual(mwPreLayout.preferredWidth, { value: 50, unit: '%' });
+
+        const mwFullscreen = { preferredWidth: { value: 50, unit: '%' } };
+        assert.equal(applyPreferredWidth(mwFullscreen, 2560, {
+            availableWidth: 2518,
+            resizable: false,
+        }), 1259);
+        assert.deepEqual(mwFullscreen.preferredWidth, { value: 50, unit: '%' });
+    });
+
+    it('warns on invalid value or unit, keeps fallbackWidth, and still consumes when eligible', () => {
+        const warnings = [];
+        const onWarn = (...args) => warnings.push(args);
+
+        const mwBadVal = { preferredWidth: { value: 0, unit: '%' } };
+        assert.equal(applyPreferredWidth(mwBadVal, 900, { availableWidth: 1000, onWarn }), 900);
+        assert.equal('preferredWidth' in mwBadVal, false);
+        assert.equal(warnings.length, 1);
+
+        const mwBadUnit = { preferredWidth: { value: 50, unit: 'em' } };
+        assert.equal(applyPreferredWidth(mwBadUnit, 900, { availableWidth: 1000, onWarn }), 900);
+        assert.equal('preferredWidth' in mwBadUnit, false);
+        assert.equal(warnings.length, 2);
+
+        assert.equal(applyPreferredWidth(null, 750, { availableWidth: 1000, onWarn }), 750);
     });
 });

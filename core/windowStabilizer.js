@@ -158,6 +158,7 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
 
     if (restoreOpacity) {
         WindowState.setOnStabilized(metaWindow, null);
+        delete metaWindow.preferredWidth;
         if (rec.actor && !rec.actor.is_destroyed()) {
             rec.actor.opacity = 255;
             rec.actor.set_scale(1.0, 1.0);
@@ -520,6 +521,7 @@ function revealWindow(rec) {
 
     const space = resolveSpaceForWindow(metaWindow);
     if (!space || !metaWindow.clone || space.indexOf(metaWindow) === -1) {
+        delete metaWindow.preferredWidth;
         actor.opacity = 255;
         actor.set_scale(1.0, 1.0);
         if (metaWindow.clone)
@@ -542,6 +544,7 @@ function revealWindow(rec) {
         metaWindow.clone.opacity = 255;
 
         space.layout(space.length > 1);
+        delete metaWindow.preferredWidth;
         if (onStabilized)
             onStabilized();
         else
@@ -666,6 +669,7 @@ function revealWindow(rec) {
     });
 
     space.layout(space.length > 1);
+    delete metaWindow.preferredWidth;
     if (onStabilized)
         onStabilized();
     else

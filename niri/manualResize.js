@@ -232,6 +232,11 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
         bridge?.allocateClone(metaWindow);
     }
 
+    if (!showRealWindow && !fromDisable && metaWindow.fullscreen && !state.isTiled &&
+        !WindowState.isUnmanaging(metaWindow) && state.actor && !state.actor.is_destroyed()) {
+        bridge?.showWindow(metaWindow);
+    }
+
     if (showRealWindow && !WindowState.isUnmanaging(metaWindow) && state.actor && !state.actor.is_destroyed()) {
         if (fromDisable) {
             if (!metaWindow.minimized &&
@@ -240,6 +245,13 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
                 bridge?.showWindow(metaWindow);
             }
             return;
+        }
+
+        const wasFullscreenLocked = Boolean(metaWindow._fullscreen_lock);
+        if (!metaWindow.fullscreen) {
+            if (wasFullscreenLocked)
+                state.space?.enableWindowPositionBar();
+            delete metaWindow._fullscreen_lock;
         }
 
         const actual = metaWindow.get_frame_rect();
@@ -251,7 +263,8 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
             // a sibling resize do not re-trigger an infinite layout animation loop.
             metaWindow._targetWidth = state.targetW;
             metaWindow._targetHeight = state.targetH;
-            bridge?.saveFullscreenFrame(metaWindow, true);
+            if (!metaWindow.fullscreen && !wasFullscreenLocked)
+                bridge?.saveFullscreenFrame(metaWindow, true);
 
             if (state.space && state.space.indexOf(metaWindow) !== -1) {
                 if (actual.width !== state.startW || actual.height !== state.startH)
@@ -266,7 +279,8 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
         const isTiled = Boolean(state.space && state.space.indexOf(metaWindow) !== -1);
         metaWindow._targetWidth = actual.width;
         metaWindow._targetHeight = actual.height;
-        bridge?.saveFullscreenFrame(metaWindow, isTiled);
+        if (!metaWindow.fullscreen && !wasFullscreenLocked)
+            bridge?.saveFullscreenFrame(metaWindow, isTiled);
 
         if (isTiled) {
             if (sizeMismatch)
@@ -524,6 +538,9 @@ function createResizeOverlayState(
         [metaWindow, metaWindow.connect('notify::minimized', () => {
             if (metaWindow.minimized)
                 finishResizeState(metaWindow, false);
+        })],
+        [metaWindow, metaWindow.connect('notify::fullscreen', () => {
+            finishResizeState(metaWindow, !metaWindow.fullscreen);
         })],
         [metaWindow, metaWindow.connect('unmanaging', () => finishResizeState(metaWindow, false))],
         [metaWindow, metaWindow.connect('unmanaged', () => finishResizeState(metaWindow, false))],
@@ -814,6 +831,8 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
  * @returns {boolean}
  */
 export function animateManualResize(metaWindow, space, targetW, targetH, options = {}) {
+    if (metaWindow)
+        delete metaWindow.preferredWidth;
     return startWindowResizeTransition(metaWindow, space, targetW, targetH, {
         ...options,
         fromLayout: false,

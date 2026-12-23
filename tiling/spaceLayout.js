@@ -15,6 +15,7 @@ import {
     getMonitorScaleFactor,
     snapToPhysicalPixel,
     fitProportionally,
+    applyPreferredWidth,
 } from './constants.js';
 import {
     isMaximized,
@@ -87,7 +88,8 @@ export function layoutGrabColumn(space, column, x, y0, targetWidth, availableHei
 }
 
 export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHeights, time,
-    preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true) {
+    preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true,
+    consumePreferredWidth = true) {
     const inGrab = host.getInGrab();
     let y = y0;
 
@@ -101,26 +103,22 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
         let f = mw.get_frame_rect();
 
         let resizable = !mw.fullscreen && !isMaximized(mw);
+        const isResizing = WindowState.isResizing(mw);
 
         if (mw.preferredWidth) {
-            let prop = mw.preferredWidth;
-            if (prop.value <= 0) {
-                console.warn("invalid preferredWidth value");
-            }
-            else if (prop.unit === 'px') {
-                targetWidth = prop.value;
-            }
-            else if (prop.unit === '%') {
-                let availableWidth = space.workArea().width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
-                targetWidth = Math.floor(availableWidth * Math.min(prop.value / 100.0, 1.0));
-            }
-            else {
-                console.warn("invalid preferredWidth unit:", `'${prop.unit}'`, "(should be 'px' or '%')");
-            }
+            const availableWidth =
+                space.workArea().width - Settings.prefs.horizontal_margin * 2 - Settings.prefs.window_gap;
+            targetWidth = applyPreferredWidth(mw, targetWidth, {
+                availableWidth,
+                isResizing,
+                isStabilizing: WindowState.isStabilizing(mw),
+                resizable,
+                consume: consumePreferredWidth,
+                onWarn: (...args) => console.warn(...args),
+            });
         }
 
         if (resizable) {
-            const isResizing = WindowState.isResizing(mw);
             const hasNewTarget = mw._targetWidth !== targetWidth || mw._targetHeight !== targetHeight;
             const targetReached = f.width === targetWidth && f.height === targetHeight;
             const canResize = !WindowState.isStabilizing(mw) &&
@@ -226,6 +224,7 @@ export function layoutSpace(space, animate = true, options = {}) {
     const animateResizes = time > 0 &&
         !host.isResizeGrab(inGrab) &&
         (options?.animateResizes ?? true);
+    const consumePreferredWidth = options?.consumePreferredWidth ?? true;
     let gap = Settings.prefs.window_gap;
     let x = gap; // init (ensures autostart apps in particular start properly gapped)
     let selectedIndex = space.selectedIndex();
@@ -307,7 +306,7 @@ export function layoutSpace(space, animate = true, options = {}) {
             let targetHeights = allocator(column, availableHeight, selectedInColumn);
             [resultingWidth, relayout] =
                 space.layoutColumnSimple(column, x, y0, targetWidth, targetHeights, time,
-                    preset, scaleFactor, animateResizes);
+                    preset, scaleFactor, animateResizes, consumePreferredWidth);
         }
 
         if (relayout) {

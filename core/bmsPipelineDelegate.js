@@ -7,6 +7,7 @@ import {
     BLUR_RADIUS_MAX,
     clampBlurRadius,
     classifyBmsPipeline,
+    formatFailureReason,
     resolveBmsEffectParams,
 } from './blurCompatParams.js';
 
@@ -47,18 +48,23 @@ export function getBmsManagers() {
  * mutating any BMS state or borrowing pooled effects.
  * @param {string|null|undefined} pipelineId
  * @returns {{
+ *   ok: true,
  *   pipelineId: string,
  *   descriptor: object,
  *   classification: ReturnType<typeof classifyBmsPipeline>,
- * } | null}
+ * } | {
+ *   ok: false,
+ *   reason: string,
+ *   pipelineId: string | null,
+ * }}
  */
 export function inspectBmsPipelineDescriptor(pipelineId) {
     if (typeof pipelineId !== 'string' || pipelineId.length === 0)
-        return null;
+        return { ok: false, reason: 'invalid-pipeline-id', pipelineId: null };
 
     const managers = getBmsManagers();
     if (!managers)
-        return null;
+        return { ok: false, reason: 'missing-bms-contract', pipelineId };
 
     const { pipelinesManager } = managers;
     const pipelines = pipelinesManager.pipelines;
@@ -68,13 +74,14 @@ export function inspectBmsPipelineDescriptor(pipelineId) {
     let descriptor = null;
     try {
         descriptor = pipelinesManager.get_pipeline(resolvedId);
-    } catch {
-        return null;
+    } catch (error) {
+        return { ok: false, reason: formatFailureReason(error), pipelineId: resolvedId };
     }
     if (!descriptor || typeof descriptor !== 'object')
-        return null;
+        return { ok: false, reason: 'missing-pipeline-descriptor', pipelineId: resolvedId };
 
     return {
+        ok: true,
         pipelineId: resolvedId,
         descriptor,
         classification: classifyBmsPipeline(descriptor),
@@ -184,7 +191,11 @@ export class BmsPipelineDelegate {
     /**
      * @param {string} pipelineId
      * @param {object} targetActor
-     * @param {(event: { fallbackToDualKawase: boolean }) => void} onInvalidated
+     * @param {(event: {
+     *   fallbackToDualKawase: boolean,
+     *   isFailure: boolean,
+     *   reason: string | null,
+     * }) => void} onInvalidated
      */
     constructor(pipelineId, targetActor, onInvalidated) {
         this._bms = null;
@@ -198,11 +209,23 @@ export class BmsPipelineDelegate {
         this._pipelineSignalIds = [];
         this._active = false;
         this._fallbackRequired = false;
+        this._failureReason = null;
 
         const inspected = inspectBmsPipelineDescriptor(pipelineId);
-        const managers = getBmsManagers();
-        if (!inspected || !managers || !this._actor) {
+        if (!inspected.ok) {
             this._fallbackRequired = true;
+            this._failureReason = inspected.reason;
+            return;
+        }
+        const managers = getBmsManagers();
+        if (!managers) {
+            this._fallbackRequired = true;
+            this._failureReason = 'missing-bms-contract';
+            return;
+        }
+        if (!this._actor) {
+            this._fallbackRequired = true;
+            this._failureReason = 'missing-target-actor';
             return;
         }
 
@@ -223,18 +246,16 @@ export class BmsPipelineDelegate {
             const destroyedId = this._pipelinesManager.connect(
                 `${id}::pipeline-destroyed`,
                 () => {
-                    this._releaseEffects();
-                    this._active = false;
-                    this._fallbackRequired = true;
-                    this._onInvalidated?.({ fallbackToDualKawase: true });
+                    this._downgradeWithoutFailure();
                 }
             );
             this._pipelineSignalIds.push(destroyedId);
-        } catch {
+        } catch (error) {
             safeDisconnectSignals(this._pipelinesManager, this._pipelineSignalIds);
             this._pipelineSignalIds = [];
             this._active = false;
             this._fallbackRequired = true;
+            this._failureReason = formatFailureReason(error);
             this._bms = null;
             this._effectsManager = null;
             this._pipelinesManager = null;
@@ -259,6 +280,10 @@ export class BmsPipelineDelegate {
         return this._pipelineId;
     }
 
+    get failureReason() {
+        return this._failureReason;
+    }
+
     _isManagersAlive() {
         return Boolean(
             this._bms &&
@@ -273,10 +298,10 @@ export class BmsPipelineDelegate {
         if (spec.type === 'pixelize') {
             if (typeof effectsManager.new_downscale_effect !== 'function' ||
                 typeof effectsManager.new_upscale_effect !== 'function')
-                return null;
+                return { entries: null, reason: 'missing-pixelize-factories' };
             const defaults = effectsManager.SUPPORTED_EFFECTS.pixelize?.class?.default_params;
             if (!defaults || typeof defaults !== 'object')
-                return null;
+                return { entries: null, reason: 'missing-pixelize-defaults' };
             const params = resolveBmsEffectParams('pixelize', spec.params, defaults);
             let downscale = null;
             let upscale = null;
@@ -290,29 +315,32 @@ export class BmsPipelineDelegate {
                     factor: params.factor,
                     opacity_factor: params.opacity_factor,
                 });
-            } catch {
+            } catch (error) {
                 safeRemoveEffect(effectsManager, downscale);
                 safeRemoveEffect(effectsManager, upscale);
-                return null;
+                return { entries: null, reason: formatFailureReason(error) };
             }
             if (!downscale || !upscale) {
                 safeRemoveEffect(effectsManager, downscale);
                 safeRemoveEffect(effectsManager, upscale);
-                return null;
+                return { entries: null, reason: 'pixelize-factory-returned-null' };
             }
-            return [
-                { effect: downscale, spec, role: 'downscale' },
-                { effect: upscale, spec, role: 'upscale' },
-            ];
+            return {
+                entries: [
+                    { effect: downscale, spec, role: 'downscale' },
+                    { effect: upscale, spec, role: 'upscale' },
+                ],
+                reason: null,
+            };
         }
 
         if (spec.role === 'refraction-blur') {
             const factory = effectsManager.new_dual_kawase_blur_effect;
             if (typeof factory !== 'function')
-                return null;
+                return { entries: null, reason: 'missing-blur-factory' };
             const defaults = effectsManager.SUPPORTED_EFFECTS.dual_kawase_blur?.class?.default_params;
             if (!defaults || typeof defaults !== 'object')
-                return null;
+                return { entries: null, reason: 'missing-blur-defaults' };
             const blurRadius = clampRefractionBlurRadius(
                 effectsManager,
                 spec.params?.unscaled_radius ?? 0
@@ -326,46 +354,60 @@ export class BmsPipelineDelegate {
             try {
                 effect = factory.call(effectsManager, params);
                 if (!effect)
-                    return null;
+                    return { entries: null, reason: 'effect-factory-returned-null' };
                 sanitizeDelegatedDualKawaseEffect(effect);
-            } catch {
+            } catch (error) {
                 safeRemoveEffect(effectsManager, effect);
-                return null;
+                return { entries: null, reason: formatFailureReason(error) };
             }
-            return [{ effect, spec, role: 'refraction-blur' }];
+            return { entries: [{ effect, spec, role: 'refraction-blur' }], reason: null };
         }
 
         if (!Object.hasOwn(effectsManager.PIPELINE_EFFECTS, spec.type))
-            return null;
+            return { entries: null, reason: 'unsupported-effect-type' };
         const factory = effectsManager[`new_${spec.type}_effect`];
         if (typeof factory !== 'function')
-            return null;
+            return { entries: null, reason: 'missing-effect-factory' };
         const defaults = effectsManager.SUPPORTED_EFFECTS[spec.type]?.class?.default_params;
         if (!defaults || typeof defaults !== 'object')
-            return null;
+            return { entries: null, reason: 'missing-effect-defaults' };
 
         const params = resolveBmsEffectParams(spec.type, spec.params, defaults);
         let effect = null;
         try {
             effect = factory.call(effectsManager, params);
             if (!effect)
-                return null;
+                return { entries: null, reason: 'effect-factory-returned-null' };
             if (spec.type === 'dual_kawase_blur')
                 sanitizeDelegatedDualKawaseEffect(effect);
-        } catch {
+        } catch (error) {
             safeRemoveEffect(effectsManager, effect);
-            return null;
+            return { entries: null, reason: formatFailureReason(error) };
         }
-        return [{ effect, spec, role: null }];
+        return { entries: [{ effect, spec, role: null }], reason: null };
     }
 
-    _failToFallback(partialEntries = []) {
+    _downgradeWithoutFailure() {
+        this._releaseEffects();
+        this._active = false;
+        this._fallbackRequired = true;
+        this._failureReason = null;
+        this._onInvalidated?.({ fallbackToDualKawase: true, isFailure: false, reason: null });
+        return false;
+    }
+
+    _failToFallback(partialEntries = [], reason = 'delegation-failed') {
         if (partialEntries.length > 0)
             this._returnEntries(partialEntries);
         this._releaseEffects();
         this._active = false;
         this._fallbackRequired = true;
-        this._onInvalidated?.({ fallbackToDualKawase: true });
+        this._failureReason = formatFailureReason(reason);
+        this._onInvalidated?.({
+            fallbackToDualKawase: true,
+            isFailure: true,
+            reason: this._failureReason,
+        });
         return false;
     }
 
@@ -373,18 +415,18 @@ export class BmsPipelineDelegate {
         this._releaseEffects();
 
         if (!this._actor || !this._isManagersAlive())
-            return this._failToFallback();
+            return this._downgradeWithoutFailure();
 
         const classification = classifyBmsPipeline(pipelineDescriptor);
         if (!classification.shouldDelegate)
-            return this._failToFallback();
+            return this._downgradeWithoutFailure();
 
         const built = [];
         for (const spec of classification.delegableEffects) {
-            const entries = this._buildEntriesForSpec(spec);
-            if (!entries)
-                return this._failToFallback(built);
-            built.push(...entries);
+            const result = this._buildEntriesForSpec(spec);
+            if (!result.entries)
+                return this._failToFallback(built, result.reason);
+            built.push(...result.entries);
         }
 
         // Clutter runs the outermost (last-added) effect first, matching BMS pipeline.js.
@@ -405,7 +447,11 @@ export class BmsPipelineDelegate {
                     effect.queue_repaint();
                 effect.fusedInto?.queue_repaint?.();
                 this._actor?.queue_redraw();
-                this._onInvalidated?.({ fallbackToDualKawase: false });
+                this._onInvalidated?.({
+                    fallbackToDualKawase: false,
+                    isFailure: false,
+                    reason: null,
+                });
             };
 
             try {
@@ -418,8 +464,8 @@ export class BmsPipelineDelegate {
                             return;
                         applyEffectParamUpdate(this._effectsManager, entry, key, defaults[key]);
                         notifyUpdate();
-                    } catch {
-                        this._failToFallback();
+                    } catch (error) {
+                        this._failToFallback([], formatFailureReason(error));
                     }
                 });
                 this._effectSignalIds.push(removedId);
@@ -431,8 +477,8 @@ export class BmsPipelineDelegate {
                         try {
                             applyEffectParamUpdate(this._effectsManager, entry, key, value);
                             notifyUpdate();
-                        } catch {
-                            this._failToFallback();
+                        } catch (error) {
+                            this._failToFallback([], formatFailureReason(error));
                         }
                     }
                 );
@@ -445,22 +491,27 @@ export class BmsPipelineDelegate {
                         try {
                             applyEffectParamUpdate(this._effectsManager, entry, key, value);
                             notifyUpdate();
-                        } catch {
-                            this._failToFallback();
+                        } catch (error) {
+                            this._failToFallback([], formatFailureReason(error));
                         }
                     }
                 );
                 this._effectSignalIds.push(addedId);
-            } catch {
-                return this._failToFallback();
+            } catch (error) {
+                return this._failToFallback([], formatFailureReason(error));
             }
         }
 
         if (!this._linkBlurFusion())
-            return this._failToFallback();
+            return this._failToFallback([], 'effect-fusion-failed');
+        this._failureReason = null;
         this._active = true;
         this._fallbackRequired = false;
-        this._onInvalidated?.({ fallbackToDualKawase: false });
+        this._onInvalidated?.({
+            fallbackToDualKawase: false,
+            isFailure: false,
+            reason: null,
+        });
         return true;
     }
 
@@ -558,6 +609,7 @@ export class BmsPipelineDelegate {
 
         this._active = false;
         this._fallbackRequired = false;
+        this._failureReason = null;
         this._bms = null;
         this._effectsManager = null;
         this._pipelinesManager = null;

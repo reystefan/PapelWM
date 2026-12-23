@@ -57,3 +57,10 @@ list.combos > .editing {
 .winprops .option-list {
     background-color: transparent;
 }
+
+.papelwm-compat-error-banner {
+    background-color: alpha(@error_color, 0.12);
+    border: 1px solid alpha(@error_color, 0.45);
+    border-radius: 8px;
+    padding: 10px 12px;
+}

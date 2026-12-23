@@ -27,6 +27,9 @@ import {
     classifyBmsPipeline,
     resolveBmsEffectParams,
     computeDelegatedCacheDimensions,
+    formatFailureReason,
+    hasNonDefaultPipelineEffects,
+    createBlurFallbackTracker,
 } from '../../core/blurCompatParams.js';
 
 describe('core/blurCompatParams', () => {
@@ -384,5 +387,93 @@ describe('core/blurCompatParams', () => {
         assert.deepEqual(computeDelegatedCacheDimensions(100, 100, Number.NaN), { width: 100, height: 100 });
         assert.equal(computeDelegatedCacheDimensions(0, 1080, 1.0), null);
         assert.equal(computeDelegatedCacheDimensions(1920, -1, 1.0), null);
+    });
+
+    it('formats failure reasons cleanly and caps length at 200 chars', () => {
+        assert.equal(formatFailureReason(new Error('  boom\n\tfailed  ')), 'boom failed');
+        const emptyMsgErr = new TypeError('');
+        assert.equal(formatFailureReason(emptyMsgErr), 'TypeError');
+        assert.equal(formatFailureReason('  line1\nline2  '), 'line1 line2');
+        assert.equal(formatFailureReason('   '), 'unknown error');
+        assert.equal(formatFailureReason(null), 'unknown error');
+        assert.equal(formatFailureReason(undefined), 'unknown error');
+        assert.equal(formatFailureReason({ message: 'obj  msg' }), 'obj msg');
+        assert.equal(formatFailureReason(42), '42');
+        const longReason = 'x'.repeat(250);
+        assert.equal(formatFailureReason(longReason).length, 200);
+        assert.equal(formatFailureReason(longReason), 'x'.repeat(200));
+    });
+
+    it('detects non-default pipelines on inspection failure', () => {
+        const blur = { radius: 30, brightness: 0.6 };
+        // Default single blur -> not non-default
+        assert.equal(hasNonDefaultPipelineEffects('pipeline_default', [{}], blur), false);
+        assert.equal(hasNonDefaultPipelineEffects(null, [{}], blur), false);
+        assert.equal(hasNonDefaultPipelineEffects('', [{}], blur), false);
+        // No extracted blur -> non-default
+        assert.equal(hasNonDefaultPipelineEffects('pipeline_default', [{}], null), true);
+        // Multiple effects -> non-default
+        assert.equal(hasNonDefaultPipelineEffects('pipeline_default', [{}, {}], blur), true);
+        // Custom pipeline ID -> non-default
+        assert.equal(hasNonDefaultPipelineEffects('pipeline_tinted', [{}], blur), true);
+    });
+
+    it('deduplicates Level 1 notifications and enforces Level 2 circuit breaker state', () => {
+        const tracker = createBlurFallbackTracker();
+        assert.equal(tracker.isTripped(), false);
+        assert.equal(tracker.getTripReason(), null);
+        assert.equal(tracker.hasNotifiedLevel1('pipeline_a'), false);
+
+        // First failure per pipelineId notifies once
+        assert.equal(tracker.recordLevel1Failure('pipeline_a'), true);
+        assert.equal(tracker.hasNotifiedLevel1('pipeline_a'), true);
+        assert.equal(tracker.recordLevel1Failure('pipeline_a'), false);
+
+        // Separate pipelineId still notifies once
+        assert.equal(tracker.recordLevel1Failure('pipeline_b'), true);
+        assert.equal(tracker.recordLevel1Failure('pipeline_b'), false);
+
+        // Null/empty normalize to '__unknown__'
+        assert.equal(tracker.recordLevel1Failure(null), true);
+        assert.equal(tracker.hasNotifiedLevel1(''), true);
+        assert.equal(tracker.recordLevel1Failure(undefined), false);
+
+        // resetLevel1 clears only Level 1 dedup
+        tracker.resetLevel1();
+        assert.equal(tracker.hasNotifiedLevel1('pipeline_a'), false);
+        assert.equal(tracker.recordLevel1Failure('pipeline_a'), true);
+
+        // Level 2 trip suppresses future Level 1 and Level 2 notifications
+        const firstTrip = tracker.tripLevel2(new Error('FBO  failed\nnow'));
+        assert.deepEqual(firstTrip, {
+            newlyTripped: true,
+            shouldNotify: true,
+            reason: 'FBO failed now',
+        });
+        assert.equal(tracker.isTripped(), true);
+        assert.equal(tracker.getTripReason(), 'FBO failed now');
+        assert.equal(tracker.recordLevel1Failure('pipeline_c'), false);
+
+        const secondTrip = tracker.tripLevel2('second error');
+        assert.deepEqual(secondTrip, {
+            newlyTripped: false,
+            shouldNotify: false,
+            reason: 'FBO failed now',
+        });
+
+        // resetForReenable restores clean state
+        tracker.resetForReenable();
+        assert.equal(tracker.isTripped(), false);
+        assert.equal(tracker.getTripReason(), null);
+        assert.equal(tracker.hasNotifiedLevel1('pipeline_a'), false);
+        assert.equal(tracker.recordLevel1Failure('pipeline_a'), true);
+
+        // resetAll restores clean state after trip
+        tracker.tripLevel2('trip again');
+        assert.equal(tracker.isTripped(), true);
+        tracker.resetAll();
+        assert.equal(tracker.isTripped(), false);
+        assert.equal(tracker.getTripReason(), null);
+        assert.equal(tracker.hasNotifiedLevel1('pipeline_a'), false);
     });
 });

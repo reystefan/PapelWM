@@ -805,6 +805,12 @@
         <description>Keeps Blur my Shell application blur (Dynamic and Static) visible during PapelWM strip, workspace, and resize animations using a cached blurred workspace background.</description>
     </key>
 
+    <key type="b" name="blur-my-shell-compat-failed">
+        <default>false</default>
+        <summary>Blur my Shell compatibility was automatically disabled after an error</summary>
+        <description>Set automatically when PapelWM disables Blur my Shell compatibility due to a runtime or GPU error. Cleared when compatibility is manually re-enabled.</description>
+    </key>
+
     <key type="b" name="blur-my-shell-auto-corner-radius">
         <default>true</default>
         <summary>Inherit corner radius automatically from Blur my Shell</summary>

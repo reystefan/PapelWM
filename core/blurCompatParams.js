@@ -422,3 +422,110 @@ export function computeDelegatedCacheDimensions(spaceWidth, spaceHeight, resourc
         height: Math.max(2, Math.ceil(size.height * safeScale)),
     };
 }
+
+/**
+ * Normalize an error or reason value into a concise single-line string (max 200 chars).
+ * @param {unknown} reason
+ * @returns {string}
+ */
+export function formatFailureReason(reason) {
+    let raw = '';
+    if (reason instanceof Error) {
+        raw = reason.message || reason.name || '';
+    } else if (typeof reason === 'string') {
+        raw = reason;
+    } else if (reason && typeof reason === 'object' && typeof reason.message === 'string') {
+        raw = reason.message;
+    } else if (reason !== null && reason !== undefined) {
+        raw = String(reason);
+    }
+
+    const normalized = raw.replace(/\s+/g, ' ').trim();
+    if (normalized.length === 0)
+        return 'unknown error';
+    return normalized.length > 200 ? normalized.slice(0, 200) : normalized;
+}
+
+/**
+ * Decide whether a failed BMS pipeline descriptor inspection represents a
+ * non-default pipeline (as opposed to the standard single default blur).
+ * @param {string|null|undefined} pipelineId
+ * @param {Array<object>|null|undefined} effects
+ * @param {object|null|undefined} extractedBlur
+ * @returns {boolean}
+ */
+export function hasNonDefaultPipelineEffects(pipelineId, effects, extractedBlur) {
+    if (!extractedBlur)
+        return true;
+    if (Array.isArray(effects) && effects.length > 1)
+        return true;
+    if (typeof pipelineId === 'string' && pipelineId.length > 0 && pipelineId !== 'pipeline_default')
+        return true;
+    return false;
+}
+
+/**
+ * Create a pure state machine that deduplicates Level 1 fallback notifications
+ * per pipeline ID and tracks Level 2 circuit-breaker tripping.
+ */
+export function createBlurFallbackTracker() {
+    const notifiedLevel1 = new Set();
+    let tripped = false;
+    let level2Notified = false;
+    let tripReason = null;
+
+    const normalizeKey = pipelineId =>
+        (typeof pipelineId === 'string' && pipelineId.length > 0) ? pipelineId : '__unknown__';
+
+    return {
+        recordLevel1Failure(pipelineId) {
+            if (tripped)
+                return false;
+            const key = normalizeKey(pipelineId);
+            if (notifiedLevel1.has(key))
+                return false;
+            notifiedLevel1.add(key);
+            return true;
+        },
+
+        tripLevel2(reason) {
+            if (tripped)
+                return { newlyTripped: false, shouldNotify: false, reason: tripReason };
+            tripped = true;
+            tripReason = formatFailureReason(reason);
+            const shouldNotify = !level2Notified;
+            level2Notified = true;
+            return { newlyTripped: true, shouldNotify, reason: tripReason };
+        },
+
+        isTripped() {
+            return tripped;
+        },
+
+        getTripReason() {
+            return tripReason;
+        },
+
+        hasNotifiedLevel1(pipelineId) {
+            return notifiedLevel1.has(normalizeKey(pipelineId));
+        },
+
+        resetLevel1() {
+            notifiedLevel1.clear();
+        },
+
+        resetForReenable() {
+            tripped = false;
+            level2Notified = false;
+            tripReason = null;
+            notifiedLevel1.clear();
+        },
+
+        resetAll() {
+            tripped = false;
+            level2Notified = false;
+            tripReason = null;
+            notifiedLevel1.clear();
+        },
+    };
+}

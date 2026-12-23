@@ -5,6 +5,7 @@
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
@@ -24,8 +25,11 @@ import {
     computeDualKawasePasses,
     computeXrayCacheDimensions,
     computeXrayUvRect,
+    createBlurFallbackTracker,
     decodeBmsCornerMask,
     extractBlurEffectParams,
+    formatFailureReason,
+    hasNonDefaultPipelineEffects,
     resolveCornerConfig,
 } from './blurCompatParams.js';
 import {
@@ -41,6 +45,15 @@ const CACHE_EFFECT_NAME = 'papelwm-xray-cache-effect';
 const PIPELINE_CAPTURE_ACTOR_NAME = 'papelwm-xray-pipeline-capture';
 const PIPELINE_CLONE_NAME = 'papelwm-xray-pipeline-clone';
 const PIPELINE_CAPTURE_EFFECT_NAME = 'papelwm-xray-pipeline-capture-effect';
+
+const LEVEL1_NOTIFY_TITLE = 'PapelWM — Blur my Shell Fallback';
+const LEVEL1_NOTIFY_BODY =
+    'Advanced Blur my Shell pipeline effects could not be applied during animations. ' +
+    'Switched to simplified mode (Dual Kawase blur and brightness) to avoid errors.';
+const LEVEL2_NOTIFY_TITLE = 'PapelWM — Blur my Shell Disabled';
+const LEVEL2_NOTIFY_BODY =
+    'Blur my Shell compatibility was automatically disabled due to an error ' +
+    'so PapelWM can continue working safely.';
 
 const DOWNSAMPLE_DECLARATIONS = [
     'uniform float u_halfpixel_x;',
@@ -397,67 +410,76 @@ const XrayCacheEffect = GObject.registerClass({
     }
 
     vfunc_paint_node(node, paintContext, flags) {
-        const actor = this.get_actor();
-        if (!actor || actor.width <= 0 || actor.height <= 0)
+        if (fallbackTracker.isTripped())
             return;
 
-        const dims = computeXrayCacheDimensions(actor.width, actor.height, XRAY_CACHE_SCALE);
-        if (!dims)
-            return;
+        try {
+            const actor = this.get_actor();
+            if (!actor || actor.width <= 0 || actor.height <= 0)
+                return;
 
-        const ctx = paintContext.get_framebuffer().get_context();
-        if (!this._ensureTargets(ctx, dims.width, dims.height, this._passes))
-            return;
+            const dims = computeXrayCacheDimensions(actor.width, actor.height, XRAY_CACHE_SCALE);
+            if (!dims)
+                return;
 
-        if (this._valid && !(flags & Clutter.EffectPaintFlags.ACTOR_DIRTY))
-            return;
+            const ctx = paintContext.get_framebuffer().get_context();
+            if (!this._ensureTargets(ctx, dims.width, dims.height, this._passes)) {
+                tripBlurCompat('xray-cache-allocation-failed', { deferred: true });
+                return;
+            }
 
-        configurePassTarget(this._baseTarget, actor.width, actor.height);
-        const captureLayer = Clutter.LayerNode.new_to_framebuffer(
-            this._baseTarget.fb,
-            this._baseTarget.layerPipeline
-        );
-        captureLayer.set_name('PapelWMXray capture');
-        captureLayer.add_child(new Clutter.ActorNode(actor, 255));
-        node.add_child(captureLayer);
+            if (this._valid && !(flags & Clutter.EffectPaintFlags.ACTOR_DIRTY))
+                return;
 
-        const passes = this._passes;
-        if (passes > 0) {
-            for (let level = 1; level <= passes; level++) {
+            configurePassTarget(this._baseTarget, actor.width, actor.height);
+            const captureLayer = Clutter.LayerNode.new_to_framebuffer(
+                this._baseTarget.fb,
+                this._baseTarget.layerPipeline
+            );
+            captureLayer.set_name('PapelWMXray capture');
+            captureLayer.add_child(new Clutter.ActorNode(actor, 255));
+            node.add_child(captureLayer);
+
+            const passes = this._passes;
+            if (passes > 0) {
+                for (let level = 1; level <= passes; level++) {
+                    addPassNode(
+                        node,
+                        this._downTargets[level],
+                        this._downPipelines[level],
+                        `PapelWMXray downsample ${level}`
+                    );
+                }
+
+                for (let level = passes - 1; level >= 1; level--) {
+                    const pipeline = this._upPipelines[level];
+                    const blend = level === passes - 1 ? this._blend : 1.0;
+                    pipeline.set_uniform_1f(pipeline.get_uniform_location('u_blend'), blend);
+                    addPassNode(
+                        node,
+                        this._upTargets[level],
+                        pipeline,
+                        `PapelWMXray upsample ${level}`
+                    );
+                }
+
+                const finalBlend = passes === 1 ? this._blend : 1.0;
+                this._outputPipeline.set_uniform_1f(
+                    this._outputPipeline.get_uniform_location('u_blend'),
+                    finalBlend
+                );
                 addPassNode(
                     node,
-                    this._downTargets[level],
-                    this._downPipelines[level],
-                    `PapelWMXray downsample ${level}`
+                    this._outputTarget,
+                    this._outputPipeline,
+                    'PapelWMXray output'
                 );
             }
 
-            for (let level = passes - 1; level >= 1; level--) {
-                const pipeline = this._upPipelines[level];
-                const blend = level === passes - 1 ? this._blend : 1.0;
-                pipeline.set_uniform_1f(pipeline.get_uniform_location('u_blend'), blend);
-                addPassNode(
-                    node,
-                    this._upTargets[level],
-                    pipeline,
-                    `PapelWMXray upsample ${level}`
-                );
-            }
-
-            const finalBlend = passes === 1 ? this._blend : 1.0;
-            this._outputPipeline.set_uniform_1f(
-                this._outputPipeline.get_uniform_location('u_blend'),
-                finalBlend
-            );
-            addPassNode(
-                node,
-                this._outputTarget,
-                this._outputPipeline,
-                'PapelWMXray output'
-            );
+            this._valid = true;
+        } catch (error) {
+            tripBlurCompat(error, { deferred: true });
         }
-
-        this._valid = true;
     }
 });
 
@@ -475,6 +497,24 @@ const PipelineCaptureEffect = GObject.registerClass({
         this._height = 0;
         this._valid = false;
         this._target = null;
+        this._failed = false;
+        this._onFailure = null;
+    }
+
+    setOnFailure(callback) {
+        this._onFailure = typeof callback === 'function' ? callback : null;
+    }
+
+    hasFailed() {
+        return this._failed;
+    }
+
+    _markFailed(reason) {
+        if (this._failed)
+            return;
+        this._failed = true;
+        this._valid = false;
+        this._onFailure?.(reason);
     }
 
     invalidate() {
@@ -483,7 +523,7 @@ const PipelineCaptureEffect = GObject.registerClass({
     }
 
     getOutputTexture() {
-        if (!this._valid || !this._target)
+        if (!this._valid || !this._target || this._failed)
             return null;
         return this._target.tex;
     }
@@ -498,6 +538,8 @@ const PipelineCaptureEffect = GObject.registerClass({
 
     disposeResources() {
         this.releaseTargets();
+        this._failed = false;
+        this._onFailure = null;
     }
 
     _ensureTarget(ctx, width, height) {
@@ -518,34 +560,43 @@ const PipelineCaptureEffect = GObject.registerClass({
     }
 
     vfunc_paint_node(node, paintContext, flags) {
-        const actor = this.get_actor();
-        if (!actor || actor.width <= 0 || actor.height <= 0)
+        if (this._failed || fallbackTracker.isTripped())
             return;
 
-        const dims = computeDelegatedCacheDimensions(
-            actor.width,
-            actor.height,
-            actor.get_resource_scale()
-        );
-        if (!dims)
-            return;
+        try {
+            const actor = this.get_actor();
+            if (!actor || actor.width <= 0 || actor.height <= 0)
+                return;
 
-        const ctx = paintContext.get_framebuffer().get_context();
-        if (!this._ensureTarget(ctx, dims.width, dims.height))
-            return;
+            const dims = computeDelegatedCacheDimensions(
+                actor.width,
+                actor.height,
+                actor.get_resource_scale()
+            );
+            if (!dims)
+                return;
 
-        if (this._valid && !(flags & Clutter.EffectPaintFlags.ACTOR_DIRTY))
-            return;
+            const ctx = paintContext.get_framebuffer().get_context();
+            if (!this._ensureTarget(ctx, dims.width, dims.height)) {
+                this._markFailed('delegated-cache-allocation-failed');
+                return;
+            }
 
-        configurePassTarget(this._target, actor.width, actor.height);
-        const captureLayer = Clutter.LayerNode.new_to_framebuffer(
-            this._target.fb,
-            this._target.layerPipeline
-        );
-        captureLayer.set_name('PapelWMPipelineCapture');
-        captureLayer.add_child(new Clutter.ActorNode(actor, 255));
-        node.add_child(captureLayer);
-        this._valid = true;
+            if (this._valid && !(flags & Clutter.EffectPaintFlags.ACTOR_DIRTY))
+                return;
+
+            configurePassTarget(this._target, actor.width, actor.height);
+            const captureLayer = Clutter.LayerNode.new_to_framebuffer(
+                this._target.fb,
+                this._target.layerPipeline
+            );
+            captureLayer.set_name('PapelWMPipelineCapture');
+            captureLayer.add_child(new Clutter.ActorNode(actor, 255));
+            node.add_child(captureLayer);
+            this._valid = true;
+        } catch (error) {
+            this._markFailed(error);
+        }
     }
 });
 
@@ -656,67 +707,75 @@ const XrayBackdrop = GObject.registerClass({
     }
 
     vfunc_paint_node(node, paintContext) {
-        const opacity = this.get_paint_opacity() / 255.0;
-        if (opacity <= 0.0 || !this._getSampleSource || !this._getSampleRect)
+        if (fallbackTracker.isTripped())
             return;
 
-        const w = this.width;
-        const h = this.height;
-        if (w <= 0 || h <= 0)
-            return;
+        try {
+            const opacity = this.get_paint_opacity() / 255.0;
+            if (opacity <= 0.0 || !this._getSampleSource || !this._getSampleRect)
+                return;
 
-        const sample = this._getSampleSource();
-        if (!sample || !sample.texture)
-            return;
-        const tex = sample.texture;
-        const isDelegated = Boolean(sample.delegated);
+            const w = this.width;
+            const h = this.height;
+            if (w <= 0 || h <= 0)
+                return;
 
-        const rect = this._getSampleRect();
-        if (!rect)
-            return;
+            const sample = this._getSampleSource();
+            if (!sample || !sample.texture)
+                return;
+            const tex = sample.texture;
+            const isDelegated = Boolean(sample.delegated);
 
-        const uv = computeXrayUvRect(rect.winX, rect.winY, w, h, rect.spaceW, rect.spaceH);
-        if (!uv)
-            return;
+            const rect = this._getSampleRect();
+            if (!rect)
+                return;
 
-        const ctx = paintContext.get_framebuffer().get_context();
-        const pipeline = this._ensurePipeline(ctx);
-        if (this._boundTex !== tex) {
-            pipeline.set_layer_texture(0, tex);
-            this._boundTex = tex;
+            const uv = computeXrayUvRect(rect.winX, rect.winY, w, h, rect.spaceW, rect.spaceH);
+            if (!uv)
+                return;
+
+            const ctx = paintContext.get_framebuffer().get_context();
+            const pipeline = this._ensurePipeline(ctx);
+            if (this._boundTex !== tex) {
+                pipeline.set_layer_texture(0, tex);
+                this._boundTex = tex;
+            }
+
+            const stage = this.get_stage();
+            const themeScale = stage ? St.ThemeContext.get_for_stage(stage).scale_factor : 1.0;
+            const resourceScale = Math.max(1.0, this.get_resource_scale());
+            const scaledRadius = (this._cornersTop || this._cornersBottom)
+                ? Math.min(this._cornerRadius * themeScale, w * 0.5, h * 0.5)
+                : 0.0;
+
+            pipeline.set_uniform_1f(this._uBrightness, isDelegated ? 1.0 : this._brightness);
+            pipeline.set_uniform_1f(this._uDither, isDelegated ? 0.0 : 1.0);
+            pipeline.set_uniform_1f(this._uOpacity, opacity);
+            pipeline.set_uniform_1f(this._uRadius, scaledRadius);
+            pipeline.set_uniform_1f(this._uAa, 0.75 / resourceScale);
+            pipeline.set_uniform_1i(this._uCornersTop, this._cornersTop ? 1 : 0);
+            pipeline.set_uniform_1i(this._uCornersBottom, this._cornersBottom ? 1 : 0);
+            pipeline.set_uniform_1f(this._uSizeX, w);
+            pipeline.set_uniform_1f(this._uSizeY, h);
+            pipeline.set_uniform_1f(this._uUvX, uv.u1);
+            pipeline.set_uniform_1f(this._uUvY, uv.v1);
+            pipeline.set_uniform_1f(this._uUvW, uv.u2 - uv.u1);
+            pipeline.set_uniform_1f(this._uUvH, uv.v2 - uv.v1);
+
+            const pipelineNode = new Clutter.PipelineNode(pipeline);
+            pipelineNode.set_name('PapelWMXrayBackdrop');
+            pipelineNode.add_texture_rectangle(
+                getSharedBox(0, 0, w, h),
+                uv.u1, uv.v1, uv.u2, uv.v2
+            );
+            node.add_child(pipelineNode);
+        } catch (error) {
+            tripBlurCompat(error, { deferred: true });
         }
-
-        const stage = this.get_stage();
-        const themeScale = stage ? St.ThemeContext.get_for_stage(stage).scale_factor : 1.0;
-        const resourceScale = Math.max(1.0, this.get_resource_scale());
-        const scaledRadius = (this._cornersTop || this._cornersBottom)
-            ? Math.min(this._cornerRadius * themeScale, w * 0.5, h * 0.5)
-            : 0.0;
-
-        pipeline.set_uniform_1f(this._uBrightness, isDelegated ? 1.0 : this._brightness);
-        pipeline.set_uniform_1f(this._uDither, isDelegated ? 0.0 : 1.0);
-        pipeline.set_uniform_1f(this._uOpacity, opacity);
-        pipeline.set_uniform_1f(this._uRadius, scaledRadius);
-        pipeline.set_uniform_1f(this._uAa, 0.75 / resourceScale);
-        pipeline.set_uniform_1i(this._uCornersTop, this._cornersTop ? 1 : 0);
-        pipeline.set_uniform_1i(this._uCornersBottom, this._cornersBottom ? 1 : 0);
-        pipeline.set_uniform_1f(this._uSizeX, w);
-        pipeline.set_uniform_1f(this._uSizeY, h);
-        pipeline.set_uniform_1f(this._uUvX, uv.u1);
-        pipeline.set_uniform_1f(this._uUvY, uv.v1);
-        pipeline.set_uniform_1f(this._uUvW, uv.u2 - uv.u1);
-        pipeline.set_uniform_1f(this._uUvH, uv.v2 - uv.v1);
-
-        const pipelineNode = new Clutter.PipelineNode(pipeline);
-        pipelineNode.set_name('PapelWMXrayBackdrop');
-        pipelineNode.add_texture_rectangle(
-            getSharedBox(0, 0, w, h),
-            uv.u1, uv.v1, uv.u2, uv.v2
-        );
-        node.add_child(pipelineNode);
     }
 });
 
+const fallbackTracker = createBlurFallbackTracker();
 let host = null;
 let enabled = false;
 let gsettings = null;
@@ -727,6 +786,149 @@ let spaceCaches = null;
 let suppressedBlurActors = null;
 let overviewShowingId = 0;
 let extensionStateChangedId = 0;
+let pendingTripLaterId = 0;
+let pendingLevel1LaterId = 0;
+let pendingLevel1Fallbacks = null;
+let settingCompatFromTrip = false;
+
+function sendNotification(title, body) {
+    try {
+        Main.notify(title, body);
+    } catch (error) {
+        console.warn(`PapelWM: failed to show Blur my Shell notification: ${formatFailureReason(error)}`);
+    }
+}
+
+function notifyLevel1Fallback(pipelineId, _reason) {
+    if (!enabled || fallbackTracker.isTripped())
+        return;
+    if (fallbackTracker.recordLevel1Failure(pipelineId))
+        sendNotification(LEVEL1_NOTIFY_TITLE, LEVEL1_NOTIFY_BODY);
+}
+
+function cancelDeferredWork() {
+    if (pendingTripLaterId) {
+        global.compositor.get_laters().remove(pendingTripLaterId);
+        pendingTripLaterId = 0;
+    }
+    if (pendingLevel1LaterId) {
+        global.compositor.get_laters().remove(pendingLevel1LaterId);
+        pendingLevel1LaterId = 0;
+    }
+    pendingLevel1Fallbacks?.clear();
+}
+
+function redrawBackdropsForSpace(space) {
+    if (tiledBackdrops) {
+        for (const entry of tiledBackdrops.values()) {
+            if (entry.space === space && entry.backdrop)
+                entry.backdrop.queue_redraw();
+        }
+    }
+    if (floatingBackdrops) {
+        for (const entry of floatingBackdrops) {
+            if (entry.space === space && entry.backdrop)
+                entry.backdrop.queue_redraw();
+        }
+    }
+}
+
+function flushPendingLevel1Fallbacks() {
+    pendingLevel1LaterId = 0;
+    if (!enabled || fallbackTracker.isTripped() || !pendingLevel1Fallbacks) {
+        pendingLevel1Fallbacks?.clear();
+        return GLib.SOURCE_REMOVE;
+    }
+
+    const entries = [...pendingLevel1Fallbacks.values()];
+    pendingLevel1Fallbacks.clear();
+    for (const { space, cache, pipelineId, descriptor, reason } of entries) {
+        if (spaceCaches?.get(space) !== cache)
+            continue;
+        const slot = cache.delegatedSlots.get(pipelineId);
+        const fallbackRadius = slot?.fallbackRadius ?? 0;
+        cache.failedPipelineIds.set(pipelineId, descriptor ?? null);
+        destroyDelegatedSlot(cache, pipelineId);
+        ensureFallbackCache(cache, fallbackRadius);
+        redrawBackdropsForSpace(space);
+        notifyLevel1Fallback(pipelineId, reason);
+    }
+
+    return GLib.SOURCE_REMOVE;
+}
+
+function scheduleLevel1SlotFallback(space, cache, pipelineId, descriptor, reason) {
+    if (!enabled || fallbackTracker.isTripped() || !pendingLevel1Fallbacks)
+        return;
+
+    pendingLevel1Fallbacks.set(pipelineId, {
+        space,
+        cache,
+        pipelineId,
+        descriptor,
+        reason,
+    });
+    if (!pendingLevel1LaterId) {
+        pendingLevel1LaterId = global.compositor.get_laters().add(
+            Meta.LaterType.IDLE,
+            () => flushPendingLevel1Fallbacks()
+        );
+    }
+}
+
+function executeTripTeardown(shouldNotify) {
+    if (!enabled)
+        return;
+
+    if (pendingLevel1LaterId) {
+        global.compositor.get_laters().remove(pendingLevel1LaterId);
+        pendingLevel1LaterId = 0;
+    }
+    pendingLevel1Fallbacks?.clear();
+
+    destroyAllBackdrops();
+    destroyAllSpaceCaches();
+
+    if (gsettings) {
+        settingCompatFromTrip = true;
+        try {
+            gsettings.set_boolean('blur-my-shell-compat-failed', true);
+            if (gsettings.get_boolean('blur-my-shell-compat'))
+                gsettings.set_boolean('blur-my-shell-compat', false);
+        } finally {
+            settingCompatFromTrip = false;
+        }
+    }
+
+    if (shouldNotify)
+        sendNotification(LEVEL2_NOTIFY_TITLE, LEVEL2_NOTIFY_BODY);
+}
+
+function tripBlurCompat(reason, { deferred = false } = {}) {
+    if (!enabled)
+        return;
+
+    const trip = fallbackTracker.tripLevel2(reason);
+    if (!trip.newlyTripped)
+        return;
+
+    console.warn(`PapelWM: disabling Blur my Shell compatibility after error: ${trip.reason}`);
+    if (deferred) {
+        if (!pendingTripLaterId) {
+            pendingTripLaterId = global.compositor.get_laters().add(
+                Meta.LaterType.IDLE,
+                () => {
+                    pendingTripLaterId = 0;
+                    executeTripTeardown(trip.shouldNotify);
+                    return GLib.SOURCE_REMOVE;
+                }
+            );
+        }
+        return;
+    }
+
+    executeTripTeardown(trip.shouldNotify);
+}
 
 /**
  * Inject runtime host lookups from `extension.js` to keep `core/` acyclic.
@@ -771,121 +973,168 @@ function inspectWindowBlur(metaWindow) {
     if (!isEnabled() || !metaWindow)
         return null;
 
-    const actor = metaWindow.get_compositor_private();
-    if (!actor || actor.is_destroyed())
-        return null;
+    try {
+        const actor = metaWindow.get_compositor_private();
+        if (!actor || actor.is_destroyed())
+            return null;
 
-    const suppressed = suppressedBlurActors?.get(metaWindow)?.blurActor ?? null;
-    const extractOpts = {
-        backgroundMode: Shell.BlurMode.BACKGROUND,
-        isShellBlurEffect: effect => effect instanceof Shell.BlurEffect,
-    };
+        const suppressed = suppressedBlurActors?.get(metaWindow)?.blurActor ?? null;
+        const extractOpts = {
+            backgroundMode: Shell.BlurMode.BACKGROUND,
+            isShellBlurEffect: effect => effect instanceof Shell.BlurEffect,
+        };
 
-    const children = actor.get_children();
-    for (const child of children) {
-        const isSuppressed = child === suppressed;
-        if (!isSuppressed && (!child.visible || child.opacity <= 0))
-            continue;
+        const children = actor.get_children();
+        for (const child of children) {
+            const isSuppressed = child === suppressed;
+            if (!isSuppressed && (!child.visible || child.opacity <= 0))
+                continue;
 
-        if (child.name === BMS_BLUR_ACTOR_NAME || child === metaWindow.blur_actor) {
-            const bmsPipeline = metaWindow.bg_manager?._bms_pipeline ?? null;
-            if (bmsPipeline?.pipeline) {
-                const rawId = bmsPipeline.pipeline.pipeline_id ?? bmsPipeline.pipelineId ?? null;
-                const pipelineMeta = inspectBmsPipelineDescriptor(rawId);
-                const found = extractBlurEffectParams(bmsPipeline.pipeline.effects, extractOpts);
-                if (found || pipelineMeta?.classification.hasAnyEffect) {
+            if (child.name === BMS_BLUR_ACTOR_NAME || child === metaWindow.blur_actor) {
+                const bmsPipeline = metaWindow.bg_manager?._bms_pipeline ?? null;
+                if (bmsPipeline?.pipeline) {
+                    const rawId = bmsPipeline.pipeline.pipeline_id ?? bmsPipeline.pipelineId ?? null;
+                    const effects = bmsPipeline.pipeline.effects;
+                    const pipelineResult = inspectBmsPipelineDescriptor(rawId);
+                    const found = extractBlurEffectParams(effects, extractOpts);
+                    let delegationFailureReason = null;
+                    let shouldDelegate = false;
+                    let resolvedPipelineId = rawId ?? null;
+                    if (pipelineResult.ok) {
+                        resolvedPipelineId = pipelineResult.pipelineId;
+                        shouldDelegate = Boolean(pipelineResult.classification.shouldDelegate);
+                    } else if (pipelineResult.reason !== 'invalid-pipeline-id' &&
+                        hasNonDefaultPipelineEffects(rawId, effects, found)) {
+                        delegationFailureReason = pipelineResult.reason;
+                    }
+                    const hasAnyPipelineEffect = pipelineResult.ok && pipelineResult.classification.hasAnyEffect;
+                    if (found || hasAnyPipelineEffect ||
+                        (delegationFailureReason && Array.isArray(effects) && effects.length > 0)) {
+                        return {
+                            radius: found?.radius ?? 0,
+                            brightness: found?.brightness ?? 1.0,
+                            corners: extractBmsCornerMetadata(bmsPipeline) ?? found?.corners ?? null,
+                            blurActor: child,
+                            isDynamic: true,
+                            pipelineId: resolvedPipelineId,
+                            shouldDelegate,
+                            delegationFailureReason,
+                        };
+                    }
+                }
+
+                const staticPipeline = child.background?.pipeline ?? child.own?.pipeline ?? null;
+                const staticRawId = child.pipelineId ?? staticPipeline?.pipeline_id ?? null;
+                if (staticPipeline || staticRawId) {
+                    const effects = staticPipeline?.effects ?? null;
+                    const pipelineResult = inspectBmsPipelineDescriptor(staticRawId);
+                    const found = staticPipeline
+                        ? extractBlurEffectParams(effects, extractOpts)
+                        : null;
+                    let delegationFailureReason = null;
+                    let shouldDelegate = false;
+                    let resolvedPipelineId = staticRawId ?? null;
+                    if (pipelineResult.ok) {
+                        resolvedPipelineId = pipelineResult.pipelineId;
+                        shouldDelegate = Boolean(pipelineResult.classification.shouldDelegate);
+                    } else if (pipelineResult.reason !== 'invalid-pipeline-id' &&
+                        hasNonDefaultPipelineEffects(staticRawId, effects, found)) {
+                        delegationFailureReason = pipelineResult.reason;
+                    }
+                    const hasAnyPipelineEffect = pipelineResult.ok && pipelineResult.classification.hasAnyEffect;
+                    if (found || hasAnyPipelineEffect ||
+                        (delegationFailureReason && Array.isArray(effects) && effects.length > 0)) {
+                        return {
+                            radius: found?.radius ?? 0,
+                            brightness: found?.brightness ?? 1.0,
+                            corners: extractBmsCornerMetadata(child) ?? found?.corners ?? null,
+                            blurActor: child,
+                            isDynamic: false,
+                            pipelineId: resolvedPipelineId,
+                            shouldDelegate,
+                            delegationFailureReason,
+                        };
+                    }
+                }
+
+                const contentEffects = child.first_child?.get_effects();
+                const foundNested = extractBlurEffectParams(contentEffects, extractOpts);
+                if (foundNested) {
                     return {
-                        radius: found?.radius ?? 0,
-                        brightness: found?.brightness ?? 1.0,
-                        corners: extractBmsCornerMetadata(bmsPipeline) ?? found?.corners ?? null,
+                        radius: foundNested.radius,
+                        brightness: foundNested.brightness,
+                        corners: foundNested.corners ?? extractBmsCornerMetadata(child),
                         blurActor: child,
                         isDynamic: true,
-                        pipelineId: pipelineMeta?.pipelineId ?? rawId ?? null,
-                        shouldDelegate: Boolean(pipelineMeta?.classification.shouldDelegate),
+                        pipelineId: null,
+                        shouldDelegate: false,
+                        delegationFailureReason: null,
                     };
                 }
             }
 
-            const staticPipeline = child.background?.pipeline ?? child.own?.pipeline ?? null;
-            const staticRawId = child.pipelineId ?? staticPipeline?.pipeline_id ?? null;
-            if (staticPipeline || staticRawId) {
-                const pipelineMeta = inspectBmsPipelineDescriptor(staticRawId);
-                const found = staticPipeline
-                    ? extractBlurEffectParams(staticPipeline.effects, extractOpts)
-                    : null;
-                if (found || pipelineMeta?.classification.hasAnyEffect) {
-                    return {
-                        radius: found?.radius ?? 0,
-                        brightness: found?.brightness ?? 1.0,
-                        corners: extractBmsCornerMetadata(child) ?? found?.corners ?? null,
-                        blurActor: child,
-                        isDynamic: false,
-                        pipelineId: pipelineMeta?.pipelineId ?? staticRawId ?? null,
-                        shouldDelegate: Boolean(pipelineMeta?.classification.shouldDelegate),
-                    };
-                }
-            }
-
-            const contentEffects = child.first_child?.get_effects();
-            const foundNested = extractBlurEffectParams(contentEffects, extractOpts);
-            if (foundNested) {
+            const foundLegacy = extractBlurEffectParams(child.get_effects(), extractOpts);
+            if (foundLegacy) {
                 return {
-                    radius: foundNested.radius,
-                    brightness: foundNested.brightness,
-                    corners: foundNested.corners ?? extractBmsCornerMetadata(child),
+                    radius: foundLegacy.radius,
+                    brightness: foundLegacy.brightness,
+                    corners: foundLegacy.corners,
                     blurActor: child,
                     isDynamic: true,
                     pipelineId: null,
                     shouldDelegate: false,
+                    delegationFailureReason: null,
                 };
             }
         }
 
-        const foundLegacy = extractBlurEffectParams(child.get_effects(), extractOpts);
-        if (foundLegacy) {
-            return {
-                radius: foundLegacy.radius,
-                brightness: foundLegacy.brightness,
-                corners: foundLegacy.corners,
-                blurActor: child,
-                isDynamic: true,
-                pipelineId: null,
-                shouldDelegate: false,
-            };
-        }
+        return null;
+    } catch (error) {
+        tripBlurCompat(error);
+        return null;
     }
-
-    return null;
 }
 
 function suppressBmsBlurActor(metaWindow, blurActor) {
     if (!suppressedBlurActors || !metaWindow || !blurActor)
-        return;
+        return false;
 
-    const existing = suppressedBlurActors.get(metaWindow);
-    if (existing) {
-        if (existing.blurActor === blurActor) {
-            if (blurActor.visible)
-                blurActor.hide();
-            return;
+    try {
+        const existing = suppressedBlurActors.get(metaWindow);
+        if (existing) {
+            if (existing.blurActor === blurActor) {
+                if (blurActor.visible)
+                    blurActor.hide();
+                return true;
+            }
+            restoreBmsBlurActor(metaWindow);
         }
-        restoreBmsBlurActor(metaWindow);
-    }
 
-    const entry = { blurActor, visibleId: 0, destroyId: 0 };
-    // Keep BMS blur hidden if reconcile_window_visibility() runs on focus change mid-animation.
-    entry.visibleId = blurActor.connect('notify::visible', () => {
-        if (blurActor.visible && suppressedBlurActors?.get(metaWindow) === entry)
-            blurActor.hide();
-    });
-    entry.destroyId = blurActor.connect('destroy', () => {
-        entry.visibleId = 0;
-        entry.destroyId = 0;
-        if (suppressedBlurActors?.get(metaWindow) === entry)
-            suppressedBlurActors.delete(metaWindow);
-    });
-    suppressedBlurActors.set(metaWindow, entry);
-    blurActor.hide();
+        const entry = { blurActor, visibleId: 0, destroyId: 0 };
+        // Keep BMS blur hidden if reconcile_window_visibility() runs on focus change mid-animation.
+        entry.visibleId = blurActor.connect('notify::visible', () => {
+            if (fallbackTracker.isTripped())
+                return;
+            try {
+                if (blurActor.visible && suppressedBlurActors?.get(metaWindow) === entry)
+                    blurActor.hide();
+            } catch (error) {
+                tripBlurCompat(error);
+            }
+        });
+        entry.destroyId = blurActor.connect('destroy', () => {
+            entry.visibleId = 0;
+            entry.destroyId = 0;
+            if (suppressedBlurActors?.get(metaWindow) === entry)
+                suppressedBlurActors.delete(metaWindow);
+        });
+        suppressedBlurActors.set(metaWindow, entry);
+        blurActor.hide();
+        return true;
+    } catch (error) {
+        tripBlurCompat(error);
+        return false;
+    }
 }
 
 function restoreBmsBlurActor(metaWindow) {
@@ -894,20 +1143,33 @@ function restoreBmsBlurActor(metaWindow) {
         return;
 
     suppressedBlurActors.delete(metaWindow);
-    if (entry.visibleId)
-        entry.blurActor.disconnect(entry.visibleId);
-    if (entry.destroyId)
-        entry.blurActor.disconnect(entry.destroyId);
-    if (!entry.blurActor.get_parent())
-        return;
+    try {
+        if (entry.visibleId)
+            entry.blurActor.disconnect(entry.visibleId);
+        if (entry.destroyId)
+            entry.blurActor.disconnect(entry.destroyId);
+        if (!entry.blurActor.get_parent())
+            return;
 
-    const bmsApps = global.blur_my_shell?._applications_blur;
-    if (bmsApps?.enabled &&
-        metaWindow.blur_actor === entry.blurActor &&
-        typeof bmsApps.reconcile_window_visibility === 'function') {
-        bmsApps.reconcile_window_visibility(metaWindow);
-    } else {
-        entry.blurActor.show();
+        const bmsApps = global.blur_my_shell?._applications_blur;
+        if (bmsApps?.enabled &&
+            metaWindow.blur_actor === entry.blurActor &&
+            typeof bmsApps.reconcile_window_visibility === 'function') {
+            try {
+                bmsApps.reconcile_window_visibility(metaWindow);
+            } catch (reconcileError) {
+                try {
+                    entry.blurActor.show();
+                } catch {
+                    // Best-effort fallback if the actor was already disposed.
+                }
+                tripBlurCompat(reconcileError);
+            }
+        } else {
+            entry.blurActor.show();
+        }
+    } catch (error) {
+        tripBlurCompat(error);
     }
 }
 
@@ -982,12 +1244,13 @@ function teardownAllDelegatedSlots() {
         destroyAllDelegatedSlots(cache);
 }
 
-function ensureDelegatedSlot(cache, pipelineId) {
+function ensureDelegatedSlot(space, cache, pipelineId, fallbackRadius) {
     if (!cache || !cache.holder || !cache.sourceBg || !pipelineId)
         return null;
 
     const existing = cache.delegatedSlots.get(pipelineId);
     if (existing) {
+        existing.fallbackRadius = fallbackRadius;
         cache.delegatedSlots.delete(pipelineId);
         cache.delegatedSlots.set(pipelineId, existing);
         if (!existing.captureEffect.getOutputTexture()) {
@@ -998,10 +1261,13 @@ function ensureDelegatedSlot(cache, pipelineId) {
     }
 
     const inspected = inspectBmsPipelineDescriptor(pipelineId);
-    if (!inspected || !inspected.classification.shouldDelegate) {
-        cache.failedPipelineIds.set(pipelineId, inspected?.descriptor ?? null);
+    if (!inspected.ok) {
+        cache.failedPipelineIds.set(pipelineId, null);
+        notifyLevel1Fallback(pipelineId, inspected.reason);
         return null;
     }
+    if (!inspected.classification.shouldDelegate)
+        return null;
 
     if (cache.failedPipelineIds.has(pipelineId)) {
         const failedDesc = cache.failedPipelineIds.get(pipelineId);
@@ -1036,6 +1302,9 @@ function ensureDelegatedSlot(cache, pipelineId) {
         reactive: false,
     });
     const captureEffect = new PipelineCaptureEffect();
+    captureEffect.setOnFailure(reason => {
+        scheduleLevel1SlotFallback(space, cache, pipelineId, inspected.descriptor, reason);
+    });
     captureActor.add_child(pipelineClone);
     captureActor.add_effect_with_name(PIPELINE_CAPTURE_EFFECT_NAME, captureEffect);
     cache.holder.add_child(captureActor);
@@ -1044,18 +1313,22 @@ function ensureDelegatedSlot(cache, pipelineId) {
     const delegate = new BmsPipelineDelegate(
         inspected.pipelineId,
         pipelineClone,
-        ({ fallbackToDualKawase }) => {
+        ({ fallbackToDualKawase, isFailure, reason }) => {
             if (!slot)
                 return;
             if (fallbackToDualKawase) {
                 if (cache.delegatedSlots.get(pipelineId) === slot) {
-                    const currentDesc = inspectBmsPipelineDescriptor(pipelineId)?.descriptor ?? null;
-                    cache.failedPipelineIds.set(pipelineId, currentDesc);
-                    destroyDelegatedSlot(cache, pipelineId);
-                    if (cache.fallback) {
-                        cache.fallback.effect.invalidate();
-                        cache.fallback.clone.queue_redraw();
+                    const radius = slot.fallbackRadius ?? 0;
+                    if (isFailure) {
+                        const currentInspected = inspectBmsPipelineDescriptor(pipelineId);
+                        const currentDesc = currentInspected.ok ? currentInspected.descriptor : null;
+                        cache.failedPipelineIds.set(pipelineId, currentDesc);
                     }
+                    destroyDelegatedSlot(cache, pipelineId);
+                    ensureFallbackCache(cache, radius);
+                    redrawBackdropsForSpace(space);
+                    if (isFailure)
+                        notifyLevel1Fallback(pipelineId, reason);
                 }
                 return;
             }
@@ -1065,16 +1338,20 @@ function ensureDelegatedSlot(cache, pipelineId) {
     );
 
     if (!delegate.isActive || delegate.needsFallback) {
+        const failureReason = delegate.failureReason;
         delegate.destroy();
         captureEffect.disposeResources();
         cache.holder.remove_child(captureActor);
         captureActor.destroy();
         cache.failedPipelineIds.set(pipelineId, inspected.descriptor);
+        if (failureReason)
+            notifyLevel1Fallback(pipelineId, failureReason);
         return null;
     }
 
     slot = {
         pipelineId,
+        fallbackRadius,
         captureActor,
         pipelineClone,
         captureEffect,
@@ -1086,7 +1363,13 @@ function ensureDelegatedSlot(cache, pipelineId) {
     return slot;
 }
 
-function ensureSpaceCache(space, radius, pipelineId = null, shouldDelegate = false) {
+function ensureSpaceCache(
+    space,
+    radius,
+    pipelineId = null,
+    shouldDelegate = false,
+    delegationFailureReason = null
+) {
     if (!spaceCaches || !space || !space.actor || !space.metaBackground || !space.monitor)
         return null;
 
@@ -1135,8 +1418,14 @@ function ensureSpaceCache(space, radius, pipelineId = null, shouldDelegate = fal
         spaceCaches.set(space, cache);
     }
 
+    if (delegationFailureReason) {
+        notifyLevel1Fallback(pipelineId, delegationFailureReason);
+        ensureFallbackCache(cache, radius);
+        return cache;
+    }
+
     if (shouldDelegate && pipelineId) {
-        const slot = ensureDelegatedSlot(cache, pipelineId);
+        const slot = ensureDelegatedSlot(space, cache, pipelineId, radius);
         if (slot)
             return cache;
     }
@@ -1149,29 +1438,19 @@ function getSpaceCacheSample(space, entry) {
     if (!space || !entry)
         return null;
 
-    const cache = spaceCaches?.get(space) ?? ensureSpaceCache(
-        space,
-        entry.radius,
-        entry.pipelineId,
-        entry.shouldDelegate
-    );
+    const cache = spaceCaches?.get(space);
     if (!cache)
         return null;
 
     if (entry.shouldDelegate && entry.pipelineId) {
         const slot = cache.delegatedSlots.get(entry.pipelineId);
-        if (slot && slot.delegate.isActive) {
+        if (slot && slot.delegate.isActive && !slot.captureEffect.hasFailed()) {
             const tex = slot.captureEffect.getOutputTexture();
-            if (!tex) {
-                slot.captureEffect.invalidate();
-                slot.captureActor.queue_redraw();
-            }
             return tex ? { texture: tex, delegated: true } : null;
         }
     }
 
-    const fb = ensureFallbackCache(cache, entry.radius);
-    const tex = fb ? fb.effect.getOutputTexture() : null;
+    const tex = cache.fallback ? cache.fallback.effect.getOutputTexture() : null;
     return tex ? { texture: tex, delegated: false } : null;
 }
 
@@ -1271,6 +1550,11 @@ function deactivateAllForOverview() {
  */
 export function enable(extension) {
     enabled = true;
+    fallbackTracker.resetAll();
+    settingCompatFromTrip = false;
+    pendingTripLaterId = 0;
+    pendingLevel1LaterId = 0;
+    pendingLevel1Fallbacks = new Map();
     tiledBackdrops = new Map();
     floatingBackdrops = new Set();
     spaceCaches = new Map();
@@ -1279,16 +1563,26 @@ export function enable(extension) {
     extensionStateChangedId = Main.extensionManager.connect(
         'extension-state-changed',
         (_mgr, ext) => {
-            if (ext?.uuid === BMS_EXTENSION_UUID)
+            if (ext?.uuid === BMS_EXTENSION_UUID) {
                 teardownAllDelegatedSlots();
+                fallbackTracker.resetLevel1();
+            }
         }
     );
     gsettings = extension.getSettings();
     gsettingsSignalIds = [
         gsettings.connect('changed::blur-my-shell-compat', () => {
+            if (settingCompatFromTrip)
+                return;
             if (!gsettings.get_boolean('blur-my-shell-compat')) {
+                cancelDeferredWork();
+                fallbackTracker.resetLevel1();
                 destroyAllBackdrops();
                 destroyAllSpaceCaches();
+            } else {
+                fallbackTracker.resetForReenable();
+                if (gsettings.get_boolean('blur-my-shell-compat-failed'))
+                    gsettings.set_boolean('blur-my-shell-compat-failed', false);
             }
         }),
         gsettings.connect('changed::blur-my-shell-auto-corner-radius', () => {
@@ -1305,6 +1599,7 @@ export function enable(extension) {
  */
 export function disable() {
     enabled = false;
+    cancelDeferredWork();
     if (overviewShowingId) {
         Main.overview.disconnect(overviewShowingId);
         overviewShowingId = 0;
@@ -1323,6 +1618,9 @@ export function disable() {
     destroyAllBackdrops();
     destroyAllSpaceCaches();
     clearSnippets();
+    fallbackTracker.resetAll();
+    settingCompatFromTrip = false;
+    pendingLevel1Fallbacks = null;
     host = null;
     tiledBackdrops = null;
     floatingBackdrops = null;
@@ -1335,7 +1633,7 @@ export function disable() {
  * @returns {boolean}
  */
 export function isEnabled() {
-    return Boolean(enabled && Settings.prefs?.blur_my_shell_compat);
+    return Boolean(enabled && !fallbackTracker.isTripped() && Settings.prefs?.blur_my_shell_compat);
 }
 
 /**
@@ -1480,8 +1778,7 @@ export function prepareResizeSnapshot(metaWindow) {
     const info = inspectWindowBlur(metaWindow);
     if (!info)
         return false;
-    suppressBmsBlurActor(metaWindow, info.blurActor);
-    return true;
+    return suppressBmsBlurActor(metaWindow, info.blurActor);
 }
 
 /**
@@ -1506,99 +1803,113 @@ export function activateBackdrop(metaWindow) {
         return false;
     }
 
-    const clone = metaWindow.clone;
-    if (!clone)
-        return false;
+    try {
+        const clone = metaWindow.clone;
+        if (!clone)
+            return false;
 
-    const space = host?.getSpaceForWindow(metaWindow) ?? null;
-    if (!space)
-        return false;
+        const space = host?.getSpaceForWindow(metaWindow) ?? null;
+        if (!space)
+            return false;
 
-    const blurInfo = inspectWindowBlur(metaWindow);
-    if (!blurInfo) {
-        deactivateBackdrop(metaWindow);
-        return false;
-    }
-
-    ensureSpaceCache(space, blurInfo.radius, blurInfo.pipelineId, blurInfo.shouldDelegate);
-    suppressBmsBlurActor(metaWindow, blurInfo.blurActor);
-
-    const cornerConfig = getEffectiveCornerConfig(blurInfo.corners);
-    let entry = tiledBackdrops.get(metaWindow);
-
-    if (!entry) {
-        entry = {
-            backdrop: null,
-            clone,
-            space,
-            radius: blurInfo.radius,
-            pipelineId: blurInfo.pipelineId,
-            shouldDelegate: blurInfo.shouldDelegate,
-            detectedCorners: blurInfo.corners,
-            destroyId: 0,
-        };
-        const backdrop = new XrayBackdrop({
-            name: BACKDROP_NAME,
-            x: 0,
-            y: 0,
-            opacity: 255,
-            reactive: false,
-            getSampleSource: () => getSpaceCacheSample(entry.space, entry),
-            getSampleRect: () => {
-                const sp = entry.space;
-                const cl = entry.clone;
-                if (!sp || !cl)
-                    return null;
-                const isTiled = sp.indexOf(metaWindow) !== -1;
-                const winX = isTiled ? sp.cloneContainer.x + cl.x : cl.x;
-                const winY = isTiled ? sp.cloneContainer.y + cl.y : cl.y;
-                return { winX, winY, spaceW: sp.width, spaceH: sp.height };
-            },
-        });
-        backdrop.setBrightness(blurInfo.brightness);
-        backdrop.setCorners(cornerConfig);
-        insertBackdropInClone(clone, backdrop);
-
-        entry.backdrop = backdrop;
-        entry.destroyId = backdrop.connect('destroy', () => {
-            entry.destroyId = 0;
-            backdrop.disposeResources();
-            entry.backdrop = null;
-            if (tiledBackdrops?.get(metaWindow) === entry)
-                tiledBackdrops.delete(metaWindow);
-        });
-        tiledBackdrops.set(metaWindow, entry);
-    } else {
-        entry.space = space;
-        entry.radius = blurInfo.radius;
-        entry.pipelineId = blurInfo.pipelineId;
-        entry.shouldDelegate = blurInfo.shouldDelegate;
-        entry.detectedCorners = blurInfo.corners;
-        if (entry.backdrop.get_parent() !== clone) {
-            const oldParent = entry.backdrop.get_parent();
-            if (oldParent)
-                oldParent.remove_child(entry.backdrop);
-            insertBackdropInClone(clone, entry.backdrop);
-            entry.clone = clone;
-        } else {
-            ensureBackdropOrderInClone(clone, entry.backdrop);
+        const blurInfo = inspectWindowBlur(metaWindow);
+        if (!blurInfo) {
+            deactivateBackdrop(metaWindow);
+            return false;
         }
-        entry.backdrop.setBrightness(blurInfo.brightness);
-        entry.backdrop.setCorners(cornerConfig);
-    }
 
-    let size = computeBlurBackdropSize(clone.width, clone.height);
-    if (!size) {
-        const frame = metaWindow.get_frame_rect();
-        size = computeBlurBackdropSize(frame.width, frame.height);
-    }
-    if (size) {
-        entry.backdrop.set_position(0, 0);
-        entry.backdrop.set_size(size.width, size.height);
-    }
+        ensureSpaceCache(
+            space,
+            blurInfo.radius,
+            blurInfo.pipelineId,
+            blurInfo.shouldDelegate,
+            blurInfo.delegationFailureReason
+        );
+        if (!isEnabled())
+            return false;
+        if (!suppressBmsBlurActor(metaWindow, blurInfo.blurActor) || !isEnabled())
+            return false;
 
-    entry.backdrop.show();
-    return true;
+        const cornerConfig = getEffectiveCornerConfig(blurInfo.corners);
+        let entry = tiledBackdrops.get(metaWindow);
+
+        if (!entry) {
+            entry = {
+                backdrop: null,
+                clone,
+                space,
+                radius: blurInfo.radius,
+                pipelineId: blurInfo.pipelineId,
+                shouldDelegate: blurInfo.shouldDelegate,
+                detectedCorners: blurInfo.corners,
+                destroyId: 0,
+            };
+            const backdrop = new XrayBackdrop({
+                name: BACKDROP_NAME,
+                x: 0,
+                y: 0,
+                opacity: 255,
+                reactive: false,
+                getSampleSource: () => getSpaceCacheSample(entry.space, entry),
+                getSampleRect: () => {
+                    const sp = entry.space;
+                    const cl = entry.clone;
+                    if (!sp || !cl)
+                        return null;
+                    const isTiled = sp.indexOf(metaWindow) !== -1;
+                    const winX = isTiled ? sp.cloneContainer.x + cl.x : cl.x;
+                    const winY = isTiled ? sp.cloneContainer.y + cl.y : cl.y;
+                    return { winX, winY, spaceW: sp.width, spaceH: sp.height };
+                },
+            });
+            backdrop.setBrightness(blurInfo.brightness);
+            backdrop.setCorners(cornerConfig);
+            insertBackdropInClone(clone, backdrop);
+
+            entry.backdrop = backdrop;
+            entry.destroyId = backdrop.connect('destroy', () => {
+                entry.destroyId = 0;
+                backdrop.disposeResources();
+                entry.backdrop = null;
+                if (tiledBackdrops?.get(metaWindow) === entry)
+                    tiledBackdrops.delete(metaWindow);
+            });
+            tiledBackdrops.set(metaWindow, entry);
+        } else {
+            entry.space = space;
+            entry.radius = blurInfo.radius;
+            entry.pipelineId = blurInfo.pipelineId;
+            entry.shouldDelegate = blurInfo.shouldDelegate;
+            entry.detectedCorners = blurInfo.corners;
+            if (entry.backdrop.get_parent() !== clone) {
+                const oldParent = entry.backdrop.get_parent();
+                if (oldParent)
+                    oldParent.remove_child(entry.backdrop);
+                insertBackdropInClone(clone, entry.backdrop);
+                entry.clone = clone;
+            } else {
+                ensureBackdropOrderInClone(clone, entry.backdrop);
+            }
+            entry.backdrop.setBrightness(blurInfo.brightness);
+            entry.backdrop.setCorners(cornerConfig);
+        }
+
+        let size = computeBlurBackdropSize(clone.width, clone.height);
+        if (!size) {
+            const frame = metaWindow.get_frame_rect();
+            size = computeBlurBackdropSize(frame.width, frame.height);
+        }
+        if (size) {
+            entry.backdrop.set_position(0, 0);
+            entry.backdrop.set_size(size.width, size.height);
+        }
+
+        entry.backdrop.show();
+        return true;
+    } catch (error) {
+        tripBlurCompat(error);
+        return false;
+    }
 }
 
 /**
@@ -1679,68 +1990,82 @@ export function createOverlayBackdrop(metaWindow, overlay, width, height) {
     if (!isEnabled() || !floatingBackdrops || !metaWindow || !overlay || Main.overview.visible)
         return null;
 
-    const blurInfo = inspectWindowBlur(metaWindow);
-    if (!blurInfo)
+    try {
+        const blurInfo = inspectWindowBlur(metaWindow);
+        if (!blurInfo)
+            return null;
+
+        const space = host?.getActiveSpaceForMonitor(metaWindow.get_monitor()) ?? null;
+        if (!space)
+            return null;
+
+        ensureSpaceCache(
+            space,
+            blurInfo.radius,
+            blurInfo.pipelineId,
+            blurInfo.shouldDelegate,
+            blurInfo.delegationFailureReason
+        );
+        if (!isEnabled())
+            return null;
+        if (!suppressBmsBlurActor(metaWindow, blurInfo.blurActor) || !isEnabled())
+            return null;
+
+        const size = computeBlurBackdropSize(width, height) ?? { width: 1, height: 1 };
+        const entry = {
+            metaWindow,
+            backdrop: null,
+            space,
+            radius: blurInfo.radius,
+            pipelineId: blurInfo.pipelineId,
+            shouldDelegate: blurInfo.shouldDelegate,
+            detectedCorners: blurInfo.corners,
+            destroyId: 0,
+        };
+        const backdrop = new XrayBackdrop({
+            name: BACKDROP_NAME,
+            x: 0,
+            y: 0,
+            width: size.width,
+            height: size.height,
+            opacity: 255,
+            reactive: false,
+            getSampleSource: () => {
+                const activeSpace = host?.getActiveSpaceForMonitor(metaWindow.get_monitor()) ?? entry.space;
+                entry.space = activeSpace;
+                return getSpaceCacheSample(activeSpace, entry);
+            },
+            getSampleRect: () => {
+                const sp = entry.space;
+                if (!sp || !sp.monitor)
+                    return null;
+                return {
+                    winX: overlay.x - sp.monitor.x,
+                    winY: overlay.y - sp.monitor.y,
+                    spaceW: sp.width,
+                    spaceH: sp.height,
+                };
+            },
+        });
+        backdrop.setBrightness(blurInfo.brightness);
+        backdrop.setCorners(getEffectiveCornerConfig(blurInfo.corners));
+        overlay.insert_child_at_index(backdrop, 0);
+
+        entry.backdrop = backdrop;
+        entry.destroyId = backdrop.connect('destroy', () => {
+            entry.destroyId = 0;
+            backdrop.disposeResources();
+            entry.backdrop = null;
+            floatingBackdrops?.delete(entry);
+            restoreBmsBlurActor(metaWindow);
+        });
+        floatingBackdrops.add(entry);
+
+        return backdrop;
+    } catch (error) {
+        tripBlurCompat(error);
         return null;
-
-    const space = host?.getActiveSpaceForMonitor(metaWindow.get_monitor()) ?? null;
-    if (!space)
-        return null;
-
-    ensureSpaceCache(space, blurInfo.radius, blurInfo.pipelineId, blurInfo.shouldDelegate);
-    suppressBmsBlurActor(metaWindow, blurInfo.blurActor);
-
-    const size = computeBlurBackdropSize(width, height) ?? { width: 1, height: 1 };
-    const entry = {
-        metaWindow,
-        backdrop: null,
-        space,
-        radius: blurInfo.radius,
-        pipelineId: blurInfo.pipelineId,
-        shouldDelegate: blurInfo.shouldDelegate,
-        detectedCorners: blurInfo.corners,
-        destroyId: 0,
-    };
-    const backdrop = new XrayBackdrop({
-        name: BACKDROP_NAME,
-        x: 0,
-        y: 0,
-        width: size.width,
-        height: size.height,
-        opacity: 255,
-        reactive: false,
-        getSampleSource: () => {
-            const activeSpace = host?.getActiveSpaceForMonitor(metaWindow.get_monitor()) ?? entry.space;
-            entry.space = activeSpace;
-            return getSpaceCacheSample(activeSpace, entry);
-        },
-        getSampleRect: () => {
-            const sp = entry.space;
-            if (!sp || !sp.monitor)
-                return null;
-            return {
-                winX: overlay.x - sp.monitor.x,
-                winY: overlay.y - sp.monitor.y,
-                spaceW: sp.width,
-                spaceH: sp.height,
-            };
-        },
-    });
-    backdrop.setBrightness(blurInfo.brightness);
-    backdrop.setCorners(getEffectiveCornerConfig(blurInfo.corners));
-    overlay.insert_child_at_index(backdrop, 0);
-
-    entry.backdrop = backdrop;
-    entry.destroyId = backdrop.connect('destroy', () => {
-        entry.destroyId = 0;
-        backdrop.disposeResources();
-        entry.backdrop = null;
-        floatingBackdrops?.delete(entry);
-        restoreBmsBlurActor(metaWindow);
-    });
-    floatingBackdrops.add(entry);
-
-    return backdrop;
+    }
 }
 
 /**

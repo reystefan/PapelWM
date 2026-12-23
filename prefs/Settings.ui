@@ -2607,6 +2607,67 @@ button or using the &lt;i&gt;Switch between positions for creating windows (e.g.
                       </object>
                     </child>
                     <child>
+                      <object class="GtkListBoxRow" id="blur_my_shell_compat_failed_row">
+                        <property name="activatable">False</property>
+                        <property name="focusable">False</property>
+                        <property name="visible">False</property>
+                        <child>
+                          <object class="GtkBox" id="blur_my_shell_compat_failed_box">
+                            <property name="orientation">horizontal</property>
+                            <property name="spacing">12</property>
+                            <property name="margin_start">12</property>
+                            <property name="margin_end">12</property>
+                            <property name="margin_top">8</property>
+                            <property name="margin_bottom">8</property>
+                            <style>
+                              <class name="papelwm-compat-error-banner" />
+                            </style>
+                            <child>
+                              <object class="GtkImage">
+                                <property name="icon_name">dialog-warning-symbolic</property>
+                                <property name="valign">start</property>
+                                <property name="margin_top">2</property>
+                                <style>
+                                  <class name="error" />
+                                </style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkBox">
+                                <property name="orientation">vertical</property>
+                                <property name="spacing">2</property>
+                                <property name="hexpand">1</property>
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="focusable">False</property>
+                                    <property name="label" translatable="yes">Blur my Shell compatibility disabled automatically</property>
+                                    <property name="wrap">True</property>
+                                    <property name="xalign">0</property>
+                                    <style>
+                                      <class name="error" />
+                                      <class name="heading" />
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="focusable">False</property>
+                                    <property name="label" translatable="yes">An error occurred while running Blur my Shell compatibility, so it was turned off to keep PapelWM working safely. Re-enabling it now may not work and could cause bugs. Waiting for a future update or fix is recommended.</property>
+                                    <property name="wrap">True</property>
+                                    <property name="xalign">0</property>
+                                    <style>
+                                      <class name="error" />
+                                      <class name="caption" />
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
                       <object class="GtkListBoxRow" id="blur_my_shell_auto_corner_radius_row">
                         <property name="activatable">False</property>
                         <property name="focusable">False</property>

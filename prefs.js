@@ -472,20 +472,44 @@ class SettingsWidget {
         percentValueChanged('maximize-width-percent', 'maximize-width-percent');
         booleanStateChanged('maximize-within-tiling');
         booleanStateChanged('topbar-mouse-scroll-enable');
-        booleanStateChanged('blur-my-shell-compat');
-        booleanStateChanged('blur-my-shell-auto-corner-radius');
-        intValueChanged('blur_my_shell_corner_radius_spin', 'blur-my-shell-corner-radius');
+        let updatingBlurCompatUi = false;
+        const blurCompatSwitch = this.builder.get_object('blur-my-shell-compat');
+        const blurCompatFailedRow = this.builder.get_object('blur_my_shell_compat_failed_row');
         const blurAutoRadiusRow = this.builder.get_object('blur_my_shell_auto_corner_radius_row');
         const blurRadiusRow = this.builder.get_object('blur_my_shell_corner_radius_row');
-        const updateBlurCompatSensitivity = () => {
-            const compatEnabled = this._settings.get_boolean('blur-my-shell-compat');
-            const autoRadius = this._settings.get_boolean('blur-my-shell-auto-corner-radius');
-            blurAutoRadiusRow.set_sensitive(compatEnabled);
-            blurRadiusRow.set_sensitive(compatEnabled && !autoRadius);
+        const updateBlurCompatUi = () => {
+            if (updatingBlurCompatUi)
+                return;
+            updatingBlurCompatUi = true;
+            try {
+                const compatEnabled = this._settings.get_boolean('blur-my-shell-compat');
+                const compatFailed = this._settings.get_boolean('blur-my-shell-compat-failed');
+                const autoRadius = this._settings.get_boolean('blur-my-shell-auto-corner-radius');
+                if (blurCompatSwitch.active !== compatEnabled)
+                    blurCompatSwitch.active = compatEnabled;
+                blurCompatFailedRow.set_visible(compatFailed);
+                blurAutoRadiusRow.set_sensitive(compatEnabled);
+                blurRadiusRow.set_sensitive(compatEnabled && !autoRadius);
+            } finally {
+                updatingBlurCompatUi = false;
+            }
         };
-        updateBlurCompatSensitivity();
-        this._connectSetting(this._settings, 'changed::blur-my-shell-compat', updateBlurCompatSensitivity);
-        this._connectSetting(this._settings, 'changed::blur-my-shell-auto-corner-radius', updateBlurCompatSensitivity);
+        blurCompatSwitch.active = this._settings.get_boolean('blur-my-shell-compat');
+        blurCompatSwitch.connect('state-set', (_obj, state) => {
+            if (updatingBlurCompatUi)
+                return false;
+            if (state && this._settings.get_boolean('blur-my-shell-compat-failed'))
+                this._settings.set_boolean('blur-my-shell-compat-failed', false);
+            if (this._settings.get_boolean('blur-my-shell-compat') !== state)
+                this._settings.set_boolean('blur-my-shell-compat', state);
+            return false;
+        });
+        booleanStateChanged('blur-my-shell-auto-corner-radius');
+        intValueChanged('blur_my_shell_corner_radius_spin', 'blur-my-shell-corner-radius');
+        updateBlurCompatUi();
+        this._connectSetting(this._settings, 'changed::blur-my-shell-compat', updateBlurCompatUi);
+        this._connectSetting(this._settings, 'changed::blur-my-shell-auto-corner-radius', updateBlurCompatUi);
+        this._connectSetting(this._settings, 'changed::blur-my-shell-compat-failed', updateBlurCompatUi);
 
         // About
         this._aboutState = {

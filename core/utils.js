@@ -233,7 +233,8 @@ export function warpPointerToMonitor(monitor, params = { center: false, ripple: 
  * Optionally shows a ripple effect after warp.
  */
 export function warpPointer(x, y, ripple = true) {
-    const seat = global.stage.get_context().get_backend().get_default_seat();
+    const seat = (global.stage.get_context?.().get_backend() ??
+        Clutter.get_default_backend()).get_default_seat();
     seat.warp_pointer(x, y);
     if (ripple) {
         warpRipple.playAnimation(x, y);

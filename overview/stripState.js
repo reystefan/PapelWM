@@ -105,44 +105,48 @@ export class WorkspaceStripState {
         if (!wsActor)
             return;
 
-        this._scrollController = new Clutter.ScrollController({
-            flags: Clutter.ScrollControllerFlags.SCROLL_HORIZONTAL,
-        });
-        this._scrollController.connect(
-            'scroll',
-            (_controller, _sprite, _source, dx, dy) => this._onHorizontalScroll(dx, dy)
-        );
-        wsActor.add_action(this._scrollController);
+        if (Clutter.ScrollController && Clutter.ScrollControllerFlags) {
+            this._scrollController = new Clutter.ScrollController({
+                flags: Clutter.ScrollControllerFlags.SCROLL_HORIZONTAL,
+            });
+            this._scrollController.connect(
+                'scroll',
+                (_controller, _sprite, _source, dx, dy) => this._onHorizontalScroll(dx, dy)
+            );
+            wsActor.add_action(this._scrollController);
+        }
 
         this._scrollEventId = wsActor.connect('scroll-event', (_actor, event) => this._onScrollEvent(event));
 
-        this._panGesture = new Clutter.PanGesture({
-            pan_axis: Clutter.PanAxis.X,
-            begin_threshold: 4,
-            required_button: Clutter.BUTTON_SECONDARY,
-        });
+        if (Clutter.PanGesture) {
+            this._panGesture = new Clutter.PanGesture({
+                pan_axis: Clutter.PanAxis.X,
+                begin_threshold: 4,
+                required_button: Clutter.BUTTON_SECONDARY ?? 3,
+            });
 
-        this._panGesture.connect('may-recognize', () => {
-            return Boolean(
-                Main.overview.visible &&
-                !this._host.isDragActive() &&
-                this.canScroll() &&
-                this._host.isPaperStripLayout(this.workspace?._container?.layout_manager)
-            );
-        });
-        this._panGesture.connect('recognize', () => {
-            this.markUserScrolled();
-            this.stopScroll();
-            this._panStartScrollX = this.scrollX;
-        });
-        this._panGesture.connect('pan-update', gesture => {
-            const delta = gesture.get_accumulated_delta();
-            if (!delta)
-                return;
-            const stripDelta = -delta.get_x() / Math.max(0.1, this.scale);
-            this.setScrollImmediate(this._panStartScrollX + stripDelta);
-        });
-        wsActor.add_action(this._panGesture);
+            this._panGesture.connect('may-recognize', () => {
+                return Boolean(
+                    Main.overview.visible &&
+                    !this._host.isDragActive() &&
+                    this.canScroll() &&
+                    this._host.isPaperStripLayout(this.workspace?._container?.layout_manager)
+                );
+            });
+            this._panGesture.connect('recognize', () => {
+                this.markUserScrolled();
+                this.stopScroll();
+                this._panStartScrollX = this.scrollX;
+            });
+            this._panGesture.connect('pan-update', gesture => {
+                const delta = gesture.get_accumulated_delta();
+                if (!delta)
+                    return;
+                const stripDelta = -delta.get_x() / Math.max(0.1, this.scale);
+                this.setScrollImmediate(this._panStartScrollX + stripDelta);
+            });
+            wsActor.add_action(this._panGesture);
+        }
 
         this._destroyId = wsActor.connect('destroy', () => {
             this._workspaceDestroyed = true;

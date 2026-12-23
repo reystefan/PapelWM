@@ -617,7 +617,9 @@ function revealWindow(rec) {
 
     // Same shape as GNOME Shell's native map: grow from the bottom center,
     // skipping the scale when the user asked for reduced motion.
-    const useMotion = St.Settings.get().reducedMotion !== St.ReducedMotion.REDUCE;
+    const useMotion = St.ReducedMotion
+        ? St.Settings.get().reducedMotion !== St.ReducedMotion.REDUCE
+        : true;
     clone.set_pivot_point(0.5, 1.0);
     clone.opacity = 0;
     if (useMotion)

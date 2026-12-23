@@ -18,7 +18,7 @@ export function animationsAllowed() {
     const stSettings = St.Settings.get();
     if (!stSettings.enable_animations)
         return false;
-    return stSettings.reducedMotion !== St.ReducedMotion.REDUCE;
+    return St.ReducedMotion ? stSettings.reducedMotion !== St.ReducedMotion.REDUCE : true;
 }
 
 /**

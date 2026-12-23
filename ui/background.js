@@ -20,7 +20,6 @@ import Cogl from 'gi://Cogl';
 import GDesktopEnums from 'gi://GDesktopEnums';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Glycin from 'gi://Gly';
 import GObject from 'gi://GObject';
 import GnomeBG from 'gi://GnomeBG';
 import GnomeDesktop from 'gi://GnomeDesktop';
@@ -33,6 +32,15 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
 import * as Utils from '../core/utils.js';
+
+const LegacyBackgroundImageCache = Meta.BackgroundImageCache ?? null;
+let _glycinPromise = null;
+
+function getGlycin() {
+    if (!_glycinPromise)
+        _glycinPromise = import('gi://Gly').then(mod => mod.default);
+    return _glycinPromise;
+}
 
 const PRIMARY_COLOR_KEY = 'primary-color';
 const SECONDARY_COLOR_KEY = 'secondary-color';
@@ -201,15 +209,16 @@ class BackgroundTextureCache {
         if (this._textures.has(uri))
             return this._textures.get(uri);
 
+        const Glycin = await getGlycin();
         const [frameData, colorState] =
-            await this._loadGlycinFrame(file, cancellable);
-        const texture = this._createTexture(frameData);
+            await this._loadGlycinFrame(file, cancellable, Glycin);
+        const texture = this._createTexture(frameData, Glycin);
         const entry = { texture, colorState };
         this._textures.set(uri, entry);
         return entry;
     }
 
-    async _loadGlycinFrame(file, cancellable) {
+    async _loadGlycinFrame(file, cancellable, Glycin) {
         const stream = await file.read_async(GLib.PRIORITY_DEFAULT, cancellable);
         const loader = Glycin.Loader.new_for_stream(stream);
 
@@ -261,7 +270,7 @@ class BackgroundTextureCache {
         return [frameData, colorState];
     }
 
-    _glyMemoryFormatToCogl(format) {
+    _glyMemoryFormatToCogl(format, Glycin) {
         switch (format) {
         case Glycin.MemoryFormat.B8G8R8A8_PREMULTIPLIED:
             return Cogl.PixelFormat.BGRA_8888_PRE;
@@ -296,9 +305,9 @@ class BackgroundTextureCache {
         }
     }
 
-    _createTexture(frameData) {
+    _createTexture(frameData, Glycin) {
         const { width, height, stride, bytes, format } = frameData;
-        const coglFormat = this._glyMemoryFormatToCogl(format);
+        const coglFormat = this._glyMemoryFormatToCogl(format, Glycin);
         const data = bytes.get_data();
         const ctx = global.stage.context.get_backend().get_cogl_context();
         const components = Glycin.memory_format_has_alpha(format)
@@ -368,6 +377,7 @@ export const Background = GObject.registerClass({
         this._monitorIndex = params.monitorIndex;
         this._layoutManager = params.layoutManager;
         this._fileWatches = {};
+        this._legacyImageLoads = new Map();
         this._cancellable = new Gio.Cancellable();
         this.isLoaded = false;
 
@@ -407,6 +417,15 @@ export const Background = GObject.registerClass({
             this._cache.disconnect(this._fileWatches[keys[i]]);
 
         this._fileWatches = null;
+
+        if (this._legacyImageLoads) {
+            for (const [image, signalIds] of this._legacyImageLoads) {
+                for (const id of signalIds)
+                    image.disconnect(id);
+            }
+            this._legacyImageLoads.clear();
+            this._legacyImageLoads = null;
+        }
 
         this._clock.disconnectObject(this);
         this._clock = null;
@@ -492,7 +511,10 @@ export const Background = GObject.registerClass({
         let signalId = this._cache.connect('file-changed',
             (cache, changedFile) => {
                 if (changedFile.equal(file)) {
-                    getBackgroundTextureCache().purge(changedFile);
+                    const imageCache = LegacyBackgroundImageCache
+                        ? LegacyBackgroundImageCache.get_default()
+                        : getBackgroundTextureCache();
+                    imageCache.purge(changedFile);
                     this._emitChangedSignal();
                 }
             });
@@ -506,7 +528,75 @@ export const Background = GObject.registerClass({
         }
     }
 
-    async _updateAnimation() {
+    _connectLegacyImageLoaded(image, onLoaded) {
+        let signalIds = this._legacyImageLoads.get(image);
+        if (!signalIds) {
+            signalIds = new Set();
+            this._legacyImageLoads.set(image, signalIds);
+        }
+        const id = image.connect('loaded', () => {
+            image.disconnect(id);
+            signalIds.delete(id);
+            if (signalIds.size === 0)
+                this._legacyImageLoads?.delete(image);
+            if (this._cancellable?.is_cancelled())
+                return;
+            onLoaded();
+        });
+        signalIds.add(id);
+    }
+
+    _updateAnimation() {
+        if (!LegacyBackgroundImageCache) {
+            this._updateAnimationWithTextures();
+            return;
+        }
+
+        this._updateAnimationTimeoutId = 0;
+
+        this._animation.update(this._layoutManager.monitors[this._monitorIndex]);
+        let files = this._animation.keyFrameFiles;
+
+        let finish = () => {
+            if (this._cancellable?.is_cancelled())
+                return;
+            this._setLoaded();
+            if (files.length > 1) {
+                this.set_blend(files[0], files[1],
+                    this._animation.transitionProgress,
+                    this._style);
+            } else if (files.length > 0) {
+                this.set_file(files[0], this._style);
+            } else {
+                this.set_file(null, this._style);
+            }
+            this._queueUpdateAnimation();
+        };
+
+        let cache = LegacyBackgroundImageCache.get_default();
+        let numPendingImages = files.length;
+        if (numPendingImages === 0) {
+            finish();
+            return;
+        }
+        for (let i = 0; i < files.length; i++) {
+            this._watchFile(files[i]);
+            let image = cache.load(files[i]);
+            if (image.is_loaded()) {
+                numPendingImages--;
+                if (numPendingImages === 0)
+                    finish();
+            } else {
+                this._connectLegacyImageLoaded(image, () => {
+                    numPendingImages--;
+                    if (numPendingImages === 0)
+                        finish();
+                });
+            }
+        }
+    }
+
+    async _updateAnimationWithTextures() {
         this._updateAnimationTimeoutId = 0;
         this._animation.update(this._layoutManager.monitors[this._monitorIndex]);
         const files = this._animation.keyFrameFiles;
@@ -594,7 +684,27 @@ export const Background = GObject.registerClass({
         });
     }
 
-    async _loadImage(file) {
+    _loadImage(file) {
+        if (!LegacyBackgroundImageCache) {
+            this._loadImageTexture(file);
+            return;
+        }
+
+        this.set_file(file, this._style);
+        this._watchFile(file);
+
+        let cache = LegacyBackgroundImageCache.get_default();
+        let image = cache.load(file);
+        if (image.is_loaded()) {
+            this._setLoaded();
+        } else {
+            this._connectLegacyImageLoaded(image, () => {
+                this._setLoaded();
+            });
+        }
+    }
+
+    async _loadImageTexture(file) {
         this._watchFile(file);
 
         try {

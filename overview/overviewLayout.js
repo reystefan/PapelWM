@@ -15,6 +15,7 @@ import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
 import * as OverviewDnd from './overviewDnd.js';
+import * as OverviewResize from './overviewResize.js';
 
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported.  Hence, we recreate this class
@@ -373,14 +374,19 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                 for (let i = 0; i < activeWins.length; i++) {
                     const { metaWindow, preview } = activeWins[i];
                     const frame = metaWindow.get_frame_rect();
-                    const entryW = WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
-                        ? metaWindow._targetWidth
-                        : (((metaWindow.fullscreen || metaWindow._fullscreen_lock)
-                            ? metaWindow?._fullscreen_frame?.tiledWidth
-                            : null) ?? frame.width);
-                    const entryH = WindowState.isResizing(metaWindow) && metaWindow._targetHeight > 0
-                        ? metaWindow._targetHeight
-                        : frame.height;
+                    const ovTarget = OverviewResize.getActiveTargetSize(metaWindow);
+                    const entryW = ovTarget?.width ?? (
+                        WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
+                            ? metaWindow._targetWidth
+                            : (((metaWindow.fullscreen || metaWindow._fullscreen_lock)
+                                ? metaWindow?._fullscreen_frame?.tiledWidth
+                                : null) ?? frame.width)
+                    );
+                    const entryH = ovTarget?.height ?? (
+                        WindowState.isResizing(metaWindow) && metaWindow._targetHeight > 0
+                            ? metaWindow._targetHeight
+                            : frame.height
+                    );
                     winEntries.push({
                         metaWindow,
                         preview,
@@ -403,14 +409,17 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                 cursorX = Math.max(cursorX, colX + colWidth + gap);
             } else {
                 const rawMaxW = Math.max(
-                    ...activeWins.map(({ metaWindow }) => (
-                        WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
+                    ...activeWins.map(({ metaWindow }) => {
+                        const ovTarget = OverviewResize.getActiveTargetSize(metaWindow);
+                        if (ovTarget?.width > 0)
+                            return ovTarget.width;
+                        return WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
                             ? metaWindow._targetWidth
                             : (((metaWindow.fullscreen || metaWindow._fullscreen_lock)
                                 ? metaWindow?._fullscreen_frame?.tiledWidth
                                 : null) ??
-                               metaWindow.get_frame_rect().width)
-                    ))
+                               metaWindow.get_frame_rect().width);
+                    })
                 );
                 const colWidth = Math.min(Math.max(200, rawMaxW), maxColW);
 
@@ -591,6 +600,17 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             const offset = state?.windowOffsets?.get(entry.metaWindow);
             const ox = offset?.x ?? 0;
             const oy = offset?.y ?? 0;
+
+            const animRect = OverviewResize.getAnimatedEntryRect(entry.preview);
+            if (animRect && !layout.isDraggingThisSpace) {
+                const animX = originX + (animRect.cloneTargetX + ox - scrollX) * scale;
+                const animY = originY + ((this._monitor.y - layout.workArea.y) + animRect.cloneTargetY + oy) * scale;
+                const animW = Math.max(1, animRect.width * scale);
+                const animH = Math.max(1, animRect.height * scale);
+                OverviewResize.syncPreviewOverlayScale(entry.preview, scale);
+                slots.push([animX, animY, animW, animH, entry.preview]);
+                return;
+            }
 
             const cellX = originX + (entry.x + ox - scrollX) * scale;
             const cellY = originY + (entry.y + oy) * scale;

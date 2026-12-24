@@ -13,6 +13,7 @@ import * as BlurCompat from '../core/blurCompat.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
+import * as OverviewResize from './overviewResize.js';
 import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
@@ -230,6 +231,18 @@ export function notifySpaceTopologyChanged(space, metaWindow = null) {
     }
 }
 
+export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH, options = {}) {
+    return OverviewResize.animateOverviewLayoutResize(metaWindow, space, targetW, targetH, options);
+}
+
+export function isWindowResizingInOverview(metaWindow) {
+    return OverviewResize.isResizingWindow(metaWindow);
+}
+
+export function cancelOverviewResize(metaWindow) {
+    OverviewResize.finishForWindow(metaWindow, { rebuildTopology: false });
+}
+
 function collectOverviewContainers() {
     const workspaces = [];
     const thumbnails = [];
@@ -321,15 +334,22 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
     if (!lm || !lm._layoutStrategy)
         return;
     if (rebuildTopology) {
-        lm._layout = null;
-        lm._needsLayout = true;
-        lm._lastBox = null;
         if (lm._layoutFrozen &&
             isPaperStripLayout(lm) &&
             !Main.overview.closing &&
             !Main.overview.animationInProgress) {
             lm.layout_frozen = false;
         }
+        if (isPaperStripLayout(lm) &&
+            lm._workarea &&
+            OverviewResize.hasResizingPreviewInWorkspace(workspace)) {
+            lm._layout = lm._createBestLayout(lm._workarea);
+            lm._needsLayout = false;
+        } else {
+            lm._layout = null;
+            lm._needsLayout = true;
+        }
+        lm._lastBox = null;
         lm.layout_changed();
         return;
     } else if (!lm._layout) {
@@ -371,9 +391,12 @@ function connectSettingsSignals(_extension) {
     stSettings = St.Settings.get();
     if (stSettings) {
         const onMotionSettingChanged = () => {
-            if (!shouldAnimate() && workspaceStates) {
-                for (const st of workspaceStates.values())
-                    st.settleMotionNow();
+            if (!shouldAnimate()) {
+                OverviewResize.finishAll({ rebuildTopology: true });
+                if (workspaceStates) {
+                    for (const st of workspaceStates.values())
+                        st.settleMotionNow();
+                }
             }
         };
         reducedMotionSignalId = stSettings.connect('notify::reduced-motion', onMotionSettingChanged);
@@ -421,6 +444,13 @@ function registerLayoutOverrides() {
                 height: containerBox.get_height(),
             };
             const slots = this._layoutStrategy.computeWindowSlots(this._layout, availArea);
+            for (const slot of slots) {
+                const preview = slot?.[4];
+                if (preview && OverviewResize.isResizingPreview(preview) &&
+                    this._windows?.get(preview)?.currentTransition) {
+                    preview.remove_transition('allocation');
+                }
+            }
             const state = getStateForLayout(this);
             const ws = state?.workspace ?? this._container?.get_parent() ?? null;
             state?.syncOverviewClip(rawBox);
@@ -454,6 +484,7 @@ function registerDragOverrides() {
         const space = metaWindow ? host?.getSpaces()?.spaceOfWindow(metaWindow) : null;
 
         if (ws && isDraggablePaperWindow(metaWindow) && isPaperStripLayout(ws._container?.layout_manager)) {
+            OverviewResize.finishForPreview(this, { rebuildTopology: false });
             activeDrag = {
                 metaWindow,
                 preview: this,
@@ -663,6 +694,7 @@ function registerOverviewLifecycleSignals() {
     });
 
     signals.connect(Main.overview, 'hiding', () => {
+        OverviewResize.finishAll({ fromHiding: true });
         clearAllDragStates(true);
         if (!workspaceStates)
             return;
@@ -700,6 +732,7 @@ function registerOverviewLifecycleSignals() {
     });
 
     signals.connect(Main.overview, 'hidden', () => {
+        OverviewResize.finishAll({ fromHiding: true });
         clearAllDragStates(true);
         pendingInterDrop = null;
         if (!workspaceStates)
@@ -728,6 +761,16 @@ export function enable(_extension) {
     activeDrag = null;
     pendingInterDrop = null;
 
+    OverviewResize.setHost({
+        getWorkspaceStates: () => workspaceStates,
+        invalidateStripSlots,
+        isPaperStripLayout,
+        getActiveDrag: () => activeDrag,
+        saveFullscreenFrame: (mw, tiled) => host?.saveFullscreenFrame?.(mw, tiled),
+        clampTargetRect: (mw, w, h) => host?.clampTargetRect?.(mw, w, h) ?? [Math.round(w), Math.round(h)],
+    });
+    OverviewResize.enable();
+
     connectSettingsSignals(_extension);
     registerDragMonitor();
     registerLayoutOverrides();
@@ -740,6 +783,7 @@ export function enable(_extension) {
  * NiriAnimator tracks and Clutter.Timelines, destroys indicators, and unregisters overrides.
  */
 export function disable() {
+    OverviewResize.disable();
     clearAllDragStates(true);
     pendingInterDrop = null;
 

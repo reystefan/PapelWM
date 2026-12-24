@@ -84,12 +84,14 @@ export function setResizeBackend(backendId) {
 
 /**
  * Capture an immutable GPU texture snapshot of a stage-attached Meta.WindowActor
- * when mapped directly or while represented by its mapped live Clutter.Clone.
+ * when mapped directly or while represented by its mapped live Clutter.Clone
+ * or Overview WindowPreview container.
  * @param {Meta.WindowActor} actor
  * @param {Clutter.Actor|null} [clone]
+ * @param {Clutter.Actor|null} [mappedProxy]
  * @returns {Clutter.Actor|null}
  */
-export function captureWindowSnapshot(actor, clone = null) {
+export function captureWindowSnapshot(actor, clone = null, mappedProxy = null) {
     if (!actor || actor.is_destroyed() || actor.get_stage() === null)
         return null;
     if (actor.width <= 0 || actor.height <= 0)
@@ -100,7 +102,8 @@ export function captureWindowSnapshot(actor, clone = null) {
         clone.cloneActor.mapped &&
         clone.cloneActor.source === actor
     );
-    if (!actor.mapped && !cloneMapped)
+    const proxyMapped = Boolean(mappedProxy && mappedProxy.mapped);
+    if (!actor.mapped && !cloneMapped && !proxyMapped)
         return null;
 
     let content = null;

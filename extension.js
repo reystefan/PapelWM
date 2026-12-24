@@ -108,6 +108,8 @@ export default class PapelWM extends Extension {
         OverviewDnd.setHost({
             getSpaces: () => Tiling.spaces,
             ensureViewport: (metaWindow, space, options) => Tiling.ensureViewport(metaWindow, space, options),
+            saveFullscreenFrame: (metaWindow, tiled) => Tiling.saveFullscreenFrame(metaWindow, tiled),
+            clampTargetRect: WindowStabilizer.clampTargetRect,
             isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
             unmakeScratch: metaWindow => Scratch.unmakeScratch(metaWindow),
             registerOverridePrototype: (cls, name, override, scope) =>

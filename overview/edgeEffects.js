@@ -6,6 +6,7 @@ import * as Settings from '../shared/settings.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { NiriOverviewEdgeFadeEffect } from '../niri/shaders.js';
 import { clamp } from './dropTarget.js';
+import * as OverviewResize from './overviewResize.js';
 
 /**
  * Manages Workspace._container clip bounds (preserving hover chrome headroom) and
@@ -180,6 +181,8 @@ export class StripEdgeEffects {
             for (const entry of col.windows) {
                 const preview = entry.preview;
                 if (!preview || activeDrag?.preview === preview)
+                    continue;
+                if (OverviewResize.isResizingPreview(preview))
                     continue;
                 const slot = slotByPreview.get(preview);
                 if (!slot || slot.w <= 1)

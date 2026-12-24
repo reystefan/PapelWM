@@ -682,6 +682,7 @@ export class Space extends Array {
 
         if (WindowState.isResizing(metaWindow))
             NiriTransitions.cancelWindowResize(metaWindow, false);
+        OverviewDnd.cancelOverviewResize(metaWindow);
 
         const clone = metaWindow.clone;
         Utils.actor_remove_child(this.cloneContainer, clone);
@@ -729,6 +730,7 @@ export class Space extends Array {
             return false;
         if (WindowState.isResizing(metaWindow))
             NiriTransitions.cancelWindowResize(metaWindow, false);
+        OverviewDnd.cancelOverviewResize(metaWindow);
         this._floating.splice(i, 1);
         Utils.actor_remove_child(this.actor, metaWindow.clone);
         return true;

@@ -105,6 +105,13 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
 
         let resizable = !mw.fullscreen && !isMaximized(mw);
         const isResizing = WindowState.isResizing(mw);
+        const targetCloneX = snapToPhysicalPixel(x, scaleFactor);
+        const targetCloneY = snapToPhysicalPixel(
+            mw.maximized_vertically ? y - Settings.prefs.vertical_margin : y,
+            scaleFactor
+        );
+        const oldCloneX = Number.isFinite(mw.clone?.targetX) ? mw.clone.targetX : targetCloneX;
+        const oldCloneY = Number.isFinite(mw.clone?.targetY) ? mw.clone.targetY : targetCloneY;
 
         if (mw.preferredWidth) {
             const availableWidth =
@@ -139,6 +146,26 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                     if (!animated) {
                         mw._targetWidth = targetWidth;
                         mw._targetHeight = targetHeight;
+                    }
+                } else if (animateResizes && Main.overview.visible &&
+                    !Main.overview.closing && !Main.overview.animationInProgress) {
+                    if (isResizing)
+                        NiriTransitions.cancelWindowResize(mw, false);
+                    const animated = OverviewDnd.animateOverviewLayoutResize(
+                        mw, space, targetWidth, targetHeight, {
+                            oldCloneX,
+                            oldCloneY,
+                            targetCloneX,
+                            targetCloneY,
+                            targetX: f.x,
+                            targetY: space.monitor.y + targetCloneY,
+                        }
+                    );
+                    if (!animated) {
+                        mw._targetWidth = targetWidth;
+                        mw._targetHeight = targetHeight;
+                        if (!targetReached || isResizing)
+                            mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
                     }
                 } else {
                     if (isResizing)
@@ -223,7 +250,10 @@ export function layoutSpace(space, animate = true, options = {}) {
 
     const inGrab = host.getInGrab();
     let time = (!animate || Main.overview.visible) ? 0 : Settings.prefs.animation_time;
-    const animateResizes = time > 0 &&
+    const allowOverviewResizes = Main.overview.visible &&
+        !Main.overview.closing &&
+        !Main.overview.animationInProgress;
+    const animateResizes = (time > 0 || allowOverviewResizes) &&
         !host.isResizeGrab(inGrab) &&
         (options?.animateResizes ?? true);
     const consumePreferredWidth = options?.consumePreferredWidth ?? true;
@@ -541,7 +571,7 @@ export function syncWindowFrames(space) {
         if (!actor)
             return;
 
-        if (WindowState.isBusy(w))
+        if (WindowState.isBusy(w) || OverviewDnd.isWindowResizingInOverview(w))
             return;
 
         if (!w.clone || w.fullscreen || isMaximized(w))
@@ -590,7 +620,7 @@ export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => {
 
         // Guard against races with window teardown: an unmanaging window
         // can crash mutter in meta_window_update_monitor().
-        if (WindowState.isBusy(w))
+        if (WindowState.isBusy(w) || OverviewDnd.isWindowResizingInOverview(w))
             return;
 
         let placeable = space.isPlaceable(w);

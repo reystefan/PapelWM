@@ -370,7 +370,8 @@ export function resizeHandler(metaWindow) {
     if (inGrab && inGrab.window === metaWindow)
         return;
 
-    if (WindowState.isTransitioning(metaWindow))
+    if (WindowState.isTransitioning(metaWindow) ||
+        OverviewDnd.isWindowResizingInOverview(metaWindow))
         return;
 
     // Reached asynchronously (Meta.LaterType.RESIZE); the window may have

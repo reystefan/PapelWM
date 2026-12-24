@@ -2032,6 +2032,8 @@ function needsOverviewSync(workspace, slots) {
             continue;
 
         const blurInfo = inspectWindowBlur(metaWindow);
+        if (!isEnabled())
+            return false;
         if (!blurInfo || blurInfo.isDynamic) {
             if (existing)
                 return true;
@@ -2061,13 +2063,13 @@ function flushPendingOverviewSync() {
     if (!isEnabled() || !Main.overview.visible || !overviewBackdrops)
         return GLib.SOURCE_REMOVE;
 
-    if (isBmsBlurOnOverviewDisabled()) {
-        destroyAllOverviewBackdrops();
-        destroyAllOverviewCaches();
-        return GLib.SOURCE_REMOVE;
-    }
-
     try {
+        if (isBmsBlurOnOverviewDisabled()) {
+            destroyAllOverviewBackdrops();
+            destroyAllOverviewCaches();
+            return GLib.SOURCE_REMOVE;
+        }
+
         const targets = scanAll ? collectOverviewWorkspaces() : queued;
         for (const ws of targets) {
             if (!isEnabled())
@@ -2108,8 +2110,13 @@ function scheduleOverviewSync(workspace = null, scanAll = false) {
 export function scheduleOverviewSyncForWorkspace(workspace, slots = null) {
     if (!isEnabled() || !Main.overview.visible || !workspace)
         return;
-    if (needsOverviewSync(workspace, slots))
-        scheduleOverviewSync(workspace, false);
+
+    try {
+        if (needsOverviewSync(workspace, slots))
+            scheduleOverviewSync(workspace, false);
+    } catch (error) {
+        tripBlurCompat(error);
+    }
 }
 
 /**

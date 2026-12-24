@@ -36,6 +36,7 @@ let host = null;
  *   isPaperStripLayout: (layoutManager: object | null) => boolean,
  *   getActiveDrag: () => object | null,
  *   saveFullscreenFrame: (metaWindow: object, tiled?: boolean) => void,
+ *   clampTargetRect: (metaWindow: object, width: number, height: number) => [number, number],
  * } | null} callbacks
  */
 export function setHost(callbacks) {
@@ -123,12 +124,12 @@ function syncFrameUi(state, clampedProgress) {
 
     state.lastClampedProgress = clampedProgress;
     state.overlay.set_size(state.curW, state.curH);
-    state.backend?.update(state, state.curW, state.curH, clampedProgress);
+    state.backend.update(state, state.curW, state.curH, clampedProgress);
     host?.invalidateStripSlots(state.workspace, false);
 }
 
 function findMatchingPreviewTargets(space, metaWindow) {
-    const workspaceStates = host?.getWorkspaceStates?.();
+    const workspaceStates = host?.getWorkspaceStates();
     if (!workspaceStates || !space || !metaWindow)
         return [];
 
@@ -151,8 +152,8 @@ function findMatchingPreviewTargets(space, metaWindow) {
 }
 
 function hasAttachedDialogsOrMismatchedBox(preview, oldFrame) {
-    const layoutWins = preview.window_container?.layout_manager?.get_windows?.();
-    if (Array.isArray(layoutWins) && layoutWins.length > 1)
+    const layoutWins = preview.window_container.layout_manager.get_windows();
+    if (layoutWins.length > 1)
         return true;
 
     const bbox = preview.boundingBox;
@@ -176,7 +177,7 @@ function finishPreviewResize(preview, {
     clearWaitTimer(state);
     disconnectStateSignals(state);
 
-    state.backend?.destroy(state);
+    state.backend.destroy(state);
 
     if (state.scaleXBinding) {
         state.scaleXBinding.unbind();
@@ -211,12 +212,12 @@ function finishPreviewResize(preview, {
         state.metaWindow._targetWidth = sizeMismatch ? state.targetW : actual.width;
         state.metaWindow._targetHeight = sizeMismatch ? state.targetH : actual.height;
         if (!state.metaWindow.fullscreen && !state.metaWindow._fullscreen_lock)
-            host?.saveFullscreenFrame?.(state.metaWindow, true);
+            host?.saveFullscreenFrame(state.metaWindow, true);
         if (sizeMismatch && state.space && state.space.indexOf(state.metaWindow) !== -1 &&
             (actual.width !== state.startW || actual.height !== state.startH)) {
             state.space.layout(false, { animateResizes: false });
         }
-        state.space?.syncWindowFrames?.();
+        state.space?.syncWindowFrames();
     }
 
     if (rebuildTopology && !fromDisable && !fromHiding && !Main.overview.closing && state.workspace)
@@ -394,7 +395,7 @@ function reusePreviewResizeState(existing, space, clampedW, clampedH, targetClon
     existing.lastClampedProgress = 0.0;
     existing.progressW = 0.0;
     existing.progressH = 0.0;
-    existing.backend?.onRetarget(existing);
+    existing.backend.onRetarget(existing);
 
     return { vx0, vy0, vPosX0, vPosY0 };
 }
@@ -430,92 +431,48 @@ function startPreviewSprings(state, vx0 = 0, vy0 = 0, vPosX0 = 0, vPosY0 = 0) {
             finishPreviewResize(state.preview, { completedNormally: true, rebuildTopology: true });
     };
 
-    if (!doneW) {
-        const propName = '_niri_overview_resize_w';
-        NiriDriver.animateSpring(state.overlay, propName, state.targetW, NIRI_PRESETS.windowResize, {
-            from: state.startW,
-            initialVelocity: vx0,
+    const animateAxis = (propName, from, to, initialVelocity, onAxisUpdate, onAxisComplete) => {
+        NiriDriver.animateSpring(state.overlay, propName, to, NIRI_PRESETS.windowResize, {
+            from,
+            initialVelocity,
             snapToPixel: true,
             scaleFactor,
-            onUpdate: (w, _p, cp) => {
+            onUpdate: (value, _p, cp) => {
                 if (!isAlive())
                     return;
-                state.curW = w;
-                state.progressW = cp;
+                onAxisUpdate(value, cp);
                 if (shouldFlushFrame(state, propName))
                     syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
             },
             onComplete: () => {
-                doneW = true;
-                state.progressW = 1.0;
+                onAxisComplete();
                 checkAllDone();
             },
         });
+    };
+
+    if (!doneW) {
+        animateAxis('_niri_overview_resize_w', state.startW, state.targetW, vx0,
+            (w, cp) => { state.curW = w; state.progressW = cp; },
+            () => { doneW = true; state.progressW = 1.0; });
     }
 
     if (!doneH) {
-        const propName = '_niri_overview_resize_h';
-        NiriDriver.animateSpring(state.overlay, propName, state.targetH, NIRI_PRESETS.windowResize, {
-            from: state.startH,
-            initialVelocity: vy0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: (h, _p, cp) => {
-                if (!isAlive())
-                    return;
-                state.curH = h;
-                state.progressH = cp;
-                if (shouldFlushFrame(state, propName))
-                    syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
-            },
-            onComplete: () => {
-                doneH = true;
-                state.progressH = 1.0;
-                checkAllDone();
-            },
-        });
+        animateAxis('_niri_overview_resize_h', state.startH, state.targetH, vy0,
+            (h, cp) => { state.curH = h; state.progressH = cp; },
+            () => { doneH = true; state.progressH = 1.0; });
     }
 
     if (!doneX) {
-        const propName = '_niri_overview_resize_x';
-        NiriDriver.animateSpring(state.overlay, propName, state.targetCloneX, NIRI_PRESETS.windowResize, {
-            from: state.startCloneX,
-            initialVelocity: vPosX0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: x => {
-                if (!isAlive())
-                    return;
-                state.curCloneX = x;
-                if (shouldFlushFrame(state, propName))
-                    syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
-            },
-            onComplete: () => {
-                doneX = true;
-                checkAllDone();
-            },
-        });
+        animateAxis('_niri_overview_resize_x', state.startCloneX, state.targetCloneX, vPosX0,
+            x => { state.curCloneX = x; },
+            () => { doneX = true; });
     }
 
     if (!doneY) {
-        const propName = '_niri_overview_resize_y';
-        NiriDriver.animateSpring(state.overlay, propName, state.targetCloneY, NIRI_PRESETS.windowResize, {
-            from: state.startCloneY,
-            initialVelocity: vPosY0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: y => {
-                if (!isAlive())
-                    return;
-                state.curCloneY = y;
-                if (shouldFlushFrame(state, propName))
-                    syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
-            },
-            onComplete: () => {
-                doneY = true;
-                checkAllDone();
-            },
-        });
+        animateAxis('_niri_overview_resize_y', state.startCloneY, state.targetCloneY, vPosY0,
+            y => { state.curCloneY = y; },
+            () => { doneY = true; });
     }
 
     if (doneW && doneH && doneX && doneY)
@@ -533,7 +490,7 @@ function launchPendingTransition(state, velocities = null) {
     state.springsStarted = true;
 
     syncNextBufferMetrics(state);
-    state.backend?.onBufferReady(state);
+    state.backend.onBufferReady(state);
 
     startPreviewSprings(
         state,
@@ -574,7 +531,7 @@ function armPendingCommit(state, destX, destY, clampedW, clampedH, sendMoveResiz
         }
 
         if (syncNextBufferMetrics(state))
-            state.backend?.onBufferUpdated(state);
+            state.backend.onBufferUpdated(state);
     };
 
     metaWindow._targetWidth = clampedW;
@@ -670,7 +627,7 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
     const destY = options.targetY !== undefined ? Math.round(options.targetY) : oldFrame.y;
     const targetCloneX = options.targetCloneX ?? (metaWindow.clone?.targetX ?? 0);
     const targetCloneY = options.targetCloneY ?? (metaWindow.clone?.targetY ?? 0);
-    const activeDrag = host?.getActiveDrag?.();
+    const activeDrag = host?.getActiveDrag();
 
     const eligible = [];
     for (const target of matches) {

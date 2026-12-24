@@ -654,16 +654,7 @@ export class WorkspaceStripState {
             if (activePreviews.has(preview))
                 continue;
             this._previewSignals.delete(preview);
-            if (rec.sizeChangedId !== 0) {
-                const id = rec.sizeChangedId;
-                rec.sizeChangedId = 0;
-                preview.disconnect(id);
-            }
-            if (rec.destroyId !== 0) {
-                const id = rec.destroyId;
-                rec.destroyId = 0;
-                preview.disconnect(id);
-            }
+            this._disconnectPreviewSignalRecord(preview, rec);
         }
 
         for (const preview of activePreviews) {
@@ -686,19 +677,23 @@ export class WorkspaceStripState {
         }
     }
 
+    _disconnectPreviewSignalRecord(preview, rec) {
+        if (rec.sizeChangedId !== 0) {
+            const id = rec.sizeChangedId;
+            rec.sizeChangedId = 0;
+            preview.disconnect(id);
+        }
+        if (rec.destroyId !== 0) {
+            const id = rec.destroyId;
+            rec.destroyId = 0;
+            preview.disconnect(id);
+        }
+    }
+
     clearPreviewSizeListeners() {
         for (const [preview, rec] of [...this._previewSignals.entries()]) {
             this._previewSignals.delete(preview);
-            if (rec.sizeChangedId !== 0) {
-                const id = rec.sizeChangedId;
-                rec.sizeChangedId = 0;
-                preview.disconnect(id);
-            }
-            if (rec.destroyId !== 0) {
-                const id = rec.destroyId;
-                rec.destroyId = 0;
-                preview.disconnect(id);
-            }
+            this._disconnectPreviewSignalRecord(preview, rec);
         }
     }
 

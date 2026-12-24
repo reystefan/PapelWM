@@ -334,7 +334,7 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
     if (!lm || !lm._layoutStrategy)
         return;
     if (rebuildTopology) {
-        if (lm._layoutFrozen &&
+        if (lm.layout_frozen &&
             isPaperStripLayout(lm) &&
             !Main.overview.closing &&
             !Main.overview.animationInProgress) {
@@ -766,8 +766,8 @@ export function enable(_extension) {
         invalidateStripSlots,
         isPaperStripLayout,
         getActiveDrag: () => activeDrag,
-        saveFullscreenFrame: (mw, tiled) => host?.saveFullscreenFrame?.(mw, tiled),
-        clampTargetRect: (mw, w, h) => host?.clampTargetRect?.(mw, w, h) ?? [Math.round(w), Math.round(h)],
+        saveFullscreenFrame: (mw, tiled) => host?.saveFullscreenFrame(mw, tiled),
+        clampTargetRect: (mw, w, h) => host?.clampTargetRect(mw, w, h) ?? [Math.round(w), Math.round(h)],
     });
     OverviewResize.enable();
 

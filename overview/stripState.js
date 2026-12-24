@@ -83,6 +83,7 @@ export class WorkspaceStripState {
         this._stateValueId = 0;
         this._allocationId = 0;
         this._hasClipId = 0;
+        this._previewSignals = new Map();
 
         this._attachControllers();
         this._attachClipSignals();
@@ -627,6 +628,89 @@ export class WorkspaceStripState {
         this.edgeEffects.syncEdgeFades(slots);
     }
 
+    syncPreviewSizeListeners(slots = null) {
+        if (!this.workspace || this._workspaceDestroyed)
+            return;
+
+        const activePreviews = new Set();
+        if (Array.isArray(slots) && slots.length > 0) {
+            for (const slot of slots) {
+                const preview = slot?.[4];
+                if (preview)
+                    activePreviews.add(preview);
+            }
+        } else {
+            const windows = this.workspace?._container?.layout_manager?._windows;
+            if (windows) {
+                for (const preview of windows.keys()) {
+                    if (preview)
+                        activePreviews.add(preview);
+                }
+            }
+        }
+
+        for (const [preview, rec] of [...this._previewSignals.entries()]) {
+            if (activePreviews.has(preview))
+                continue;
+            this._previewSignals.delete(preview);
+            if (rec.sizeChangedId !== 0) {
+                const id = rec.sizeChangedId;
+                rec.sizeChangedId = 0;
+                preview.disconnect(id);
+            }
+            if (rec.destroyId !== 0) {
+                const id = rec.destroyId;
+                rec.destroyId = 0;
+                preview.disconnect(id);
+            }
+        }
+
+        for (const preview of activePreviews) {
+            if (this._previewSignals.has(preview))
+                continue;
+            const rec = { sizeChangedId: 0, destroyId: 0 };
+            rec.sizeChangedId = preview.connect(
+                'size-changed',
+                () => this._onPreviewSizeChanged(preview)
+            );
+            rec.destroyId = preview.connect('destroy', () => {
+                const current = this._previewSignals.get(preview);
+                if (current) {
+                    current.sizeChangedId = 0;
+                    current.destroyId = 0;
+                    this._previewSignals.delete(preview);
+                }
+            });
+            this._previewSignals.set(preview, rec);
+        }
+    }
+
+    clearPreviewSizeListeners() {
+        for (const [preview, rec] of [...this._previewSignals.entries()]) {
+            this._previewSignals.delete(preview);
+            if (rec.sizeChangedId !== 0) {
+                const id = rec.sizeChangedId;
+                rec.sizeChangedId = 0;
+                preview.disconnect(id);
+            }
+            if (rec.destroyId !== 0) {
+                const id = rec.destroyId;
+                rec.destroyId = 0;
+                preview.disconnect(id);
+            }
+        }
+    }
+
+    _onPreviewSizeChanged(preview) {
+        if (!this.workspace || this._workspaceDestroyed || !Main.overview.visible || Main.overview.closing)
+            return;
+        if (this._host.getActiveDrag()?.preview === preview)
+            return;
+        if (!this._host.isPaperStripLayout(this.workspace._container?.layout_manager))
+            return;
+        this._host.invalidateStripSlots(this.workspace, true);
+    }
+
     syncMinimapInteractivity() {
         this.minimap.syncInteractivity();
     }
@@ -669,6 +753,7 @@ export class WorkspaceStripState {
     }
 
     _detachSignalsAndActions() {
+        this.clearPreviewSizeListeners();
         const container = this._container;
         const lm = container?.layout_manager;
 

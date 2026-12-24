@@ -375,7 +375,9 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                     const frame = metaWindow.get_frame_rect();
                     const entryW = WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
                         ? metaWindow._targetWidth
-                        : (metaWindow?._fullscreen_frame?.tiledWidth ?? frame.width);
+                        : (((metaWindow.fullscreen || metaWindow._fullscreen_lock)
+                            ? metaWindow?._fullscreen_frame?.tiledWidth
+                            : null) ?? frame.width);
                     const entryH = WindowState.isResizing(metaWindow) && metaWindow._targetHeight > 0
                         ? metaWindow._targetHeight
                         : frame.height;
@@ -404,7 +406,9 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                     ...activeWins.map(({ metaWindow }) => (
                         WindowState.isResizing(metaWindow) && metaWindow._targetWidth > 0
                             ? metaWindow._targetWidth
-                            : (metaWindow?._fullscreen_frame?.tiledWidth ??
+                            : (((metaWindow.fullscreen || metaWindow._fullscreen_lock)
+                                ? metaWindow?._fullscreen_frame?.tiledWidth
+                                : null) ??
                                metaWindow.get_frame_rect().width)
                     ))
                 );

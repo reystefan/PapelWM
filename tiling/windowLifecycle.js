@@ -392,6 +392,8 @@ export function resizeHandler(metaWindow) {
 
     if (space.indexOf(metaWindow) === -1) {
         nonTiledSizeHandler(metaWindow);
+        if (Main.overview.visible && !Main.overview.closing)
+            OverviewDnd.notifySpaceTopologyChanged(space);
         return;
     }
 
@@ -467,6 +469,9 @@ export function resizeHandler(metaWindow) {
     if (space.length === 1) {
         centerWindow(metaWindow);
     }
+
+    if (Main.overview.visible && !Main.overview.closing)
+        OverviewDnd.notifySpaceTopologyChanged(space);
 }
 
 /**

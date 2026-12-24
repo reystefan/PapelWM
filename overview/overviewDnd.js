@@ -215,7 +215,7 @@ export function consumePendingInterDrop(metaWindow, targetSpace) {
 }
 
 export function notifySpaceTopologyChanged(space, metaWindow = null) {
-    if (!workspaceStates || !space)
+    if (!workspaceStates || !space || Main.overview.closing)
         return;
     for (const [ws, state] of workspaceStates) {
         if (state.metaWorkspace === space.workspace && state.monitorIndex === space.monitor?.index) {
@@ -323,6 +323,15 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
     if (rebuildTopology) {
         lm._layout = null;
         lm._needsLayout = true;
+        lm._lastBox = null;
+        if (lm._layoutFrozen &&
+            isPaperStripLayout(lm) &&
+            !Main.overview.closing &&
+            !Main.overview.animationInProgress) {
+            lm.layout_frozen = false;
+        }
+        lm.layout_changed();
+        return;
     } else if (!lm._layout) {
         return;
     }
@@ -418,6 +427,7 @@ function registerLayoutOverrides() {
             if (ws)
                 BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
             state?.syncEdgeFades(slots);
+            state?.syncPreviewSizeListeners(slots);
             state?.scheduleMinimapSync();
             state?.flushPendingEnsureWindow();
             return slots;
@@ -703,6 +713,7 @@ function registerOverviewLifecycleSignals() {
             state._zoomInitialized = false;
             state._zoomFrozenValue = null;
             state.clearAllEdgeFades();
+            state.clearPreviewSizeListeners();
             state.hideMinimap();
             state.clearOverviewClip();
             state.scrollInitialized = false;

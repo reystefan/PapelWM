@@ -10,6 +10,7 @@ import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 import * as NiriTransitions from '../niri/transitions.js';
+import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     stack_margin,
     getMonitorScaleFactor,
@@ -370,8 +371,11 @@ export function layoutSpace(space, animate = true, options = {}) {
         centerWindow(mw, true, false, options?.preset, animate);
     }
 
-    if (Main.overview.visible)
+    if (Main.overview.visible) {
         space.syncWindowFrames();
+        if (!Main.overview.closing)
+            OverviewDnd.notifySpaceTopologyChanged(space);
+    }
 
     callback && callback();
 

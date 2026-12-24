@@ -228,6 +228,33 @@ class SettingsWidget {
         hFric.connect('value-changed', fricChanged);
 
         doubleValueChanged('animation_time_spin', 'animation-time');
+
+        let updatingResizeModeUi = false;
+        const resizeModeCombo = this.builder.get_object('resize-animation-mode');
+        const syncResizeModeUi = () => {
+            if (updatingResizeModeUi)
+                return;
+            updatingResizeModeUi = true;
+            try {
+                const mode = this._settings.get_string('resize-animation-mode');
+                const resolved = mode === 'niri' ? 'niri' : 'gnome';
+                if (resizeModeCombo.get_active_id() !== resolved)
+                    resizeModeCombo.set_active_id(resolved);
+            } finally {
+                updatingResizeModeUi = false;
+            }
+        };
+        syncResizeModeUi();
+        resizeModeCombo.connect('changed', obj => {
+            if (updatingResizeModeUi)
+                return;
+            const id = obj.get_active_id();
+            const resolved = id === 'niri' ? 'niri' : 'gnome';
+            if (this._settings.get_string('resize-animation-mode') !== resolved)
+                this._settings.set_string('resize-animation-mode', resolved);
+        });
+        this._connectSetting(this._settings, 'changed::resize-animation-mode', syncResizeModeUi);
+
         intValueChanged('drift_speed_spin', 'drift-speed');
         intValueChanged('drag_drift_speed_spin', 'drag-drift-speed');
         percentValueChanged('minimap_scale_spin', 'minimap-scale');

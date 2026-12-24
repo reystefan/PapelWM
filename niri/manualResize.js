@@ -9,6 +9,7 @@ import * as BlurCompat from '../core/blurCompat.js';
 import { NIRI_PRESETS } from './math.js';
 import { isResizeCommitReady, shouldIgnoreLayoutResize } from './resizeMath.js';
 import { createGnomeResizeBackend } from './resizeGnomeBackend.js';
+import { createNiriResizeBackend, clearNiriResizeResources } from './resizeNiriBackend.js';
 import { driver as NiriDriver, animationsAllowed } from './driver.js';
 
 /**
@@ -31,6 +32,7 @@ export const DEFAULT_RESIZE_BACKEND = 'gnome';
 
 const BACKEND_FACTORIES = new Map([
     ['gnome', createGnomeResizeBackend],
+    ['niri', createNiriResizeBackend],
 ]);
 
 const MIN_ANIMATED_RESIZE_PX = 10;
@@ -38,6 +40,8 @@ const RESIZE_BUFFER_WAIT_MS = 120;
 
 let activeResizes = null;
 let bridge = null;
+let gsettings = null;
+let resizeModeChangedId = 0;
 let overviewShowingId = 0;
 let activeBackendId = DEFAULT_RESIZE_BACKEND;
 let activeBackend = null;
@@ -69,7 +73,7 @@ export function setResizeBackend(backendId) {
     const resolvedId = BACKEND_FACTORIES.has(backendId)
         ? backendId
         : DEFAULT_RESIZE_BACKEND;
-    if (resolvedId === activeBackendId && activeBackend)
+    if (resolvedId === activeBackendId && (activeBackend || !activeResizes))
         return activeBackendId;
 
     if (activeResizes) {
@@ -77,8 +81,11 @@ export function setResizeBackend(backendId) {
             finishResizeState(metaWindow, true);
     }
 
+    if (activeBackendId === 'niri' && resolvedId !== 'niri')
+        clearNiriResizeResources();
+
     activeBackendId = resolvedId;
-    activeBackend = BACKEND_FACTORIES.get(resolvedId)();
+    activeBackend = activeResizes ? BACKEND_FACTORIES.get(resolvedId)() : null;
     return activeBackendId;
 }
 
@@ -1034,20 +1041,35 @@ export function getResizeTarget(metaWindow) {
 
 /**
  * Enable Niri manual resize transitions with an injected Tiling/Stabilizer bridge.
- * @param {object} hostBridge
+ * @param {object|null} hostBridge
+ * @param {object|null} extension
  */
-export function enable(hostBridge = null) {
+export function enable(hostBridge = null, extension = null) {
     if (overviewShowingId) {
         Main.overview.disconnect(overviewShowingId);
         overviewShowingId = 0;
     }
+    if (resizeModeChangedId && gsettings) {
+        gsettings.disconnect(resizeModeChangedId);
+        resizeModeChangedId = 0;
+    }
 
     bridge = hostBridge;
     activeResizes = new Map();
-    const factory = BACKEND_FACTORIES.get(activeBackendId) ?? BACKEND_FACTORIES.get(DEFAULT_RESIZE_BACKEND);
-    if (!BACKEND_FACTORIES.has(activeBackendId))
-        activeBackendId = DEFAULT_RESIZE_BACKEND;
-    activeBackend = factory();
+    gsettings = extension?.getSettings?.() ?? null;
+
+    const configuredMode = gsettings
+        ? gsettings.get_string('resize-animation-mode')
+        : (Settings.prefs?.resize_animation_mode ?? activeBackendId);
+    setResizeBackend(configuredMode);
+
+    if (gsettings) {
+        resizeModeChangedId = gsettings.connect('changed::resize-animation-mode', () => {
+            if (!gsettings)
+                return;
+            setResizeBackend(gsettings.get_string('resize-animation-mode'));
+        });
+    }
 
     overviewShowingId = Main.overview.connect('showing', () => {
         if (!activeResizes)
@@ -1061,6 +1083,12 @@ export function enable(hostBridge = null) {
  * Synchronously tear down all active resize overlays and clear bridge references.
  */
 export function disable() {
+    if (resizeModeChangedId && gsettings) {
+        gsettings.disconnect(resizeModeChangedId);
+        resizeModeChangedId = 0;
+    }
+    gsettings = null;
+
     if (overviewShowingId) {
         Main.overview.disconnect(overviewShowingId);
         overviewShowingId = 0;
@@ -1073,6 +1101,7 @@ export function disable() {
         activeResizes = null;
     }
 
+    clearNiriResizeResources();
     activeBackend = null;
     bridge = null;
 }

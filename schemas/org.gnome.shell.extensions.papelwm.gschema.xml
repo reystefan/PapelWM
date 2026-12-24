@@ -734,6 +734,16 @@
         <summary>Duration of animations in seconds</summary>
     </key>
 
+    <key type="s" name="resize-animation-mode">
+        <choices>
+            <choice value="gnome"/>
+            <choice value="niri"/>
+        </choices>
+        <default>'gnome'</default>
+        <summary>Window resize animation backend style</summary>
+        <description>Selects the resize animation backend: 'gnome' (default) cross-scales live content with zero custom shaders or offscreen FBOs, while 'niri' composites old and new textures in a single GPU pass (ideal for translucent windows and Blur my Shell).</description>
+    </key>
+
     <key type="i" name="drift-speed">
         <default>2</default>
         <summary>Drift speed (px/ms) when using "drifting view to the left/right" keybinds</summary>

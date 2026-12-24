@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
     computeScaledCsdTransform,
+    computeNiriResizeGeometry,
+    computeEffectiveCrossfadeProgress,
     isResizeCommitReady,
     shouldIgnoreLayoutResize,
 } from '../../niri/resizeMath.js';
@@ -107,5 +109,130 @@ describe('shouldIgnoreLayoutResize', () => {
         assert.equal(shouldIgnoreLayoutResize(900, 500, 911, 500), false);
         assert.equal(shouldIgnoreLayoutResize(900, 500, 900, 489), false);
         assert.equal(shouldIgnoreLayoutResize(900, 500, 900, 520, 10), false);
+    });
+});
+
+function sampleUv(offsetX, offsetY, scaleX, scaleY, geom, localX, localY) {
+    const qx = (localX - geom.drawX) / geom.drawW;
+    const qy = (localY - geom.drawY) / geom.drawH;
+    return [offsetX + qx * scaleX, offsetY + qy * scaleY];
+}
+
+describe('computeNiriResizeGeometry', () => {
+    it('aligns frame corners accurately across CSD-to-CSD grow, shrink, asymmetric, and 1:1', () => {
+        const prev = { frameW: 800, frameH: 600, bufW: 852, bufH: 646, csdOffsetX: -26, csdOffsetY: -23 };
+        const next = { frameW: 1200, frameH: 900, bufW: 1252, bufH: 946, csdOffsetX: -26, csdOffsetY: -23 };
+
+        for (const [curW, curH] of [
+            [800, 600],
+            [1000, 750],
+            [1200, 900],
+            [1400, 500],
+            [500, 400],
+        ]) {
+            const g = computeNiriResizeGeometry(curW, curH, prev, next);
+            assert.equal(g.hasNext, true);
+            assert.ok(g.drawX < 0 && g.drawY < 0);
+            assert.ok(g.drawX + g.drawW > curW);
+            assert.ok(g.drawY + g.drawH > curH);
+
+            const [p0x, p0y] = sampleUv(g.prevUvX, g.prevUvY, g.prevUvW, g.prevUvH, g, 0, 0);
+            const [p1x, p1y] = sampleUv(g.prevUvX, g.prevUvY, g.prevUvW, g.prevUvH, g, curW, curH);
+            assert.ok(Math.abs(p0x - (-prev.csdOffsetX / prev.bufW)) < 1e-9);
+            assert.ok(Math.abs(p0y - (-prev.csdOffsetY / prev.bufH)) < 1e-9);
+            assert.ok(Math.abs(p1x - ((-prev.csdOffsetX + prev.frameW) / prev.bufW)) < 1e-9);
+            assert.ok(Math.abs(p1y - ((-prev.csdOffsetY + prev.frameH) / prev.bufH)) < 1e-9);
+
+            const [n0x, n0y] = sampleUv(g.nextUvX, g.nextUvY, g.nextUvW, g.nextUvH, g, 0, 0);
+            const [n1x, n1y] = sampleUv(g.nextUvX, g.nextUvY, g.nextUvW, g.nextUvH, g, curW, curH);
+            assert.ok(Math.abs(n0x - (-next.csdOffsetX / next.bufW)) < 1e-9);
+            assert.ok(Math.abs(n0y - (-next.csdOffsetY / next.bufH)) < 1e-9);
+            assert.ok(Math.abs(n1x - ((-next.csdOffsetX + next.frameW) / next.bufW)) < 1e-9);
+            assert.ok(Math.abs(n1y - ((-next.csdOffsetY + next.frameH) / next.bufH)) < 1e-9);
+        }
+    });
+
+    it('produces exact unit UVs for SSD-to-SSD windows without CSD margins', () => {
+        const prev = { frameW: 600, frameH: 400, bufW: 600, bufH: 400, csdOffsetX: 0, csdOffsetY: 0 };
+        const next = { frameW: 1000, frameH: 700, bufW: 1000, bufH: 700, csdOffsetX: 0, csdOffsetY: 0 };
+        const g = computeNiriResizeGeometry(800, 550, prev, next);
+
+        assert.equal(g.drawX, 0);
+        assert.equal(g.drawY, 0);
+        assert.equal(g.drawW, 800);
+        assert.equal(g.drawH, 550);
+        assert.equal(g.prevUvX, 0);
+        assert.equal(g.prevUvY, 0);
+        assert.equal(g.prevUvW, 1);
+        assert.equal(g.prevUvH, 1);
+        assert.equal(g.nextUvX, 0);
+        assert.equal(g.nextUvY, 0);
+        assert.equal(g.nextUvW, 1);
+        assert.equal(g.nextUvH, 1);
+    });
+
+    it('handles mixed CSD-to-maximized/SSD transitions using union draw box', () => {
+        const csd = { frameW: 900, frameH: 700, bufW: 952, bufH: 746, csdOffsetX: -26, csdOffsetY: -23 };
+        const max = { frameW: 1880, frameH: 1000, bufW: 1880, bufH: 1000, csdOffsetX: 0, csdOffsetY: 0 };
+        const g = computeNiriResizeGeometry(1200, 800, csd, max);
+
+        assert.ok(g.drawX < 0 && g.drawY < 0);
+        // Maximized texture UVs extend outside [0, 1] inside the CSD shadow margin
+        assert.ok(g.nextUvX < 0 && g.nextUvY < 0);
+        assert.ok(g.nextUvX + g.nextUvW > 1 && g.nextUvY + g.nextUvH > 1);
+        // Yet frame corners map exactly to [0, 1]
+        const [n0x, n0y] = sampleUv(g.nextUvX, g.nextUvY, g.nextUvW, g.nextUvH, g, 0, 0);
+        const [n1x, n1y] = sampleUv(g.nextUvX, g.nextUvY, g.nextUvW, g.nextUvH, g, 1200, 800);
+        assert.ok(Math.abs(n0x) < 1e-9 && Math.abs(n0y) < 1e-9);
+        assert.ok(Math.abs(n1x - 1) < 1e-9 && Math.abs(n1y - 1) < 1e-9);
+    });
+
+    it('supports single-texture fallback when nextMetrics is null', () => {
+        const prev = { frameW: 700, frameH: 500, bufW: 740, bufH: 540, csdOffsetX: -20, csdOffsetY: -20 };
+        const g = computeNiriResizeGeometry(1000, 500, prev, null);
+
+        assert.equal(g.hasNext, false);
+        assert.equal(g.nextUvX, 0);
+        assert.equal(g.nextUvY, 0);
+        assert.equal(g.nextUvW, 1);
+        assert.equal(g.nextUvH, 1);
+        const [p0x, p0y] = sampleUv(g.prevUvX, g.prevUvY, g.prevUvW, g.prevUvH, g, 0, 0);
+        const [p1x, p1y] = sampleUv(g.prevUvX, g.prevUvY, g.prevUvW, g.prevUvH, g, 1000, 500);
+        assert.ok(Math.abs(p0x - (20 / 740)) < 1e-9);
+        assert.ok(Math.abs(p0y - (20 / 540)) < 1e-9);
+        assert.ok(Math.abs(p1x - (720 / 740)) < 1e-9);
+        assert.ok(Math.abs(p1y - (520 / 540)) < 1e-9);
+    });
+
+    it('clamps non-positive dimensions safely without NaN or Infinity', () => {
+        const bad = { frameW: 0, frameH: -5, bufW: -1, bufH: 0, csdOffsetX: -10, csdOffsetY: -10 };
+        const g = computeNiriResizeGeometry(0, -20, bad, bad);
+        for (const value of Object.values(g)) {
+            if (typeof value === 'number')
+                assert.ok(Number.isFinite(value), `expected finite number, got ${value}`);
+        }
+    });
+});
+
+describe('computeEffectiveCrossfadeProgress', () => {
+    it('passes progress through unchanged when fadeStartProgress is 0', () => {
+        assert.equal(computeEffectiveCrossfadeProgress(0, 0), 0);
+        assert.equal(computeEffectiveCrossfadeProgress(0.35, 0), 0.35);
+        assert.equal(computeEffectiveCrossfadeProgress(1, 0), 1);
+    });
+
+    it('remaps late-arriving commits smoothly from 0 to 1', () => {
+        assert.equal(computeEffectiveCrossfadeProgress(0.2, 0.4), 0);
+        assert.equal(computeEffectiveCrossfadeProgress(0.4, 0.4), 0);
+        assert.ok(Math.abs(computeEffectiveCrossfadeProgress(0.7, 0.4) - 0.5) < 1e-9);
+        assert.equal(computeEffectiveCrossfadeProgress(1.0, 0.4), 1);
+    });
+
+    it('handles boundary start >= 0.999 and out-of-range clamping', () => {
+        assert.equal(computeEffectiveCrossfadeProgress(0.999, 0.999), 1.0);
+        assert.equal(computeEffectiveCrossfadeProgress(-0.5, 0), 0);
+        assert.equal(computeEffectiveCrossfadeProgress(1.5, 0.3), 1);
+        assert.equal(computeEffectiveCrossfadeProgress(0.5, -1), 0.5);
+        assert.equal(computeEffectiveCrossfadeProgress(0.5, 2), 1.0);
     });
 });

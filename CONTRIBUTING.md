@@ -13,7 +13,7 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
 - **`core/`**: Pure-JS state/signal primitives and window lifecycle helpers:
   - `core/windowState.js`, `core/signals.js`, `core/utils.js`, `core/windowStabilizer.js`.
 - **`niri/`**: Analytical spring motion engine, GPU shaders, and modular manual resize transitions:
-  - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
+  - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/resizeNiriBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
 - **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, interactive mini-minimap, and DnD:
   - `overview/dropTarget.js` (pure JS), `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`, `overview/stripState.js`, `overview/overviewDnd.js`, `overview/overviewLayout.js`.
 - **`tiling/`**: Core scrollable tiling engine, scratch layer, move/grab handling, navigator, and app launchers.
@@ -69,8 +69,9 @@ make release
 - **UUID**: `papelwm@reystefan.github.com`
 - **Slug (`shared/schema.js`)**: `papelwm` (user config dir `~/.config/papelwm/`)
 - **GSettings Schema**: `org.gnome.shell.extensions.papelwm` (`schemas/org.gnome.shell.extensions.papelwm.gschema.xml`)
-- **All 22 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit, unique, and matched 1:1 with `prefs/*.ui` templates/objects:
+- **All 23 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit, unique, and matched 1:1 with `prefs/*.ui` templates/objects:
   - `core/blurCompat.js` (3): `PapelWMXrayCacheEffect`, `PapelWMPipelineCaptureEffect`, `PapelWMXrayBackdrop`
+  - `niri/resizeNiriBackend.js` (1): `PapelWMNiriResizeActor`
   - `niri/shaders.js` (1): `PapelWMNiriOverviewEdgeFadeEffect`
   - `ui/background.js` (2): `PapelWMBackground`, `PapelWMBackgroundAnimation`
   - `ui/topbar.js` (7): `PapelWMPopupMenuEntry`, `PapelWMBaseIcon`, `PapelWMFocusIcon`, `PapelWMFocusButton`, `PapelWMOpenPositionIcon`, `PapelWMOpenPositionButton`, `PapelWMWorkspaceMenu`

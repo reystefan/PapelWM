@@ -95,6 +95,7 @@ export class StripEdgeEffects {
     }
 
     clearEdgeFadeForPreview(preview) {
+        BlurCompat.setOverviewBackdropEdgeFade(preview, null);
         const rec = this._edgeFadeEffects.get(preview);
         if (!rec)
             return;
@@ -220,7 +221,7 @@ export class StripEdgeEffects {
                     this._edgeFadeEffects.set(preview, rec);
                 }
 
-                rec.effect.setFade({
+                const fadeParams = {
                     leftStart: (cardLeft - slotLeft) / slot.w,
                     leftEnd: (cardLeft + fadePx - slotLeft) / slot.w,
                     rightStart: (cardRight - fadePx - slotLeft) / slot.w,
@@ -228,7 +229,9 @@ export class StripEdgeEffects {
                     leftActive: inLeftFade,
                     rightActive: inRightFade,
                     strength: fadeStrength,
-                });
+                };
+                rec.effect.setFade(fadeParams);
+                BlurCompat.setOverviewBackdropEdgeFade(preview, fadeParams);
                 activePreviews.add(preview);
             }
         }

@@ -529,3 +529,104 @@ export function createBlurFallbackTracker() {
         },
     };
 }
+
+/**
+ * Compute the draw sub-rectangle and corner scale for an Overview WindowPreview
+ * backdrop when attached dialogs expand the preview's bounding box beyond the
+ * main window's frame rect.
+ * @param {{ x: number, y: number, width: number, height: number } | null | undefined} frameRect
+ * @param {{ x: number, y: number, width: number, height: number } | null | undefined} boundingBox
+ * @param {number} width
+ * @param {number} height
+ * @returns {{ drawX: number, drawY: number, drawW: number, drawH: number, cornerScale: number } | null}
+ */
+export function computeOverviewBackdropBox(frameRect, boundingBox, width, height) {
+    if (!computeBlurBackdropSize(width, height))
+        return null;
+    if (!frameRect ||
+        !Number.isFinite(frameRect.x) ||
+        !Number.isFinite(frameRect.y) ||
+        !computeBlurBackdropSize(frameRect.width, frameRect.height))
+        return null;
+
+    let drawX = 0;
+    let drawY = 0;
+    let drawW = width;
+    let drawH = height;
+
+    const hasValidBbox = Boolean(
+        boundingBox &&
+        Number.isFinite(boundingBox.x) &&
+        Number.isFinite(boundingBox.y) &&
+        computeBlurBackdropSize(boundingBox.width, boundingBox.height)
+    );
+    if (hasValidBbox) {
+        drawX = ((frameRect.x - boundingBox.x) / boundingBox.width) * width;
+        drawY = ((frameRect.y - boundingBox.y) / boundingBox.height) * height;
+        drawW = (frameRect.width / boundingBox.width) * width;
+        drawH = (frameRect.height / boundingBox.height) * height;
+    }
+
+    if (!Number.isFinite(drawX) || !Number.isFinite(drawY) ||
+        !Number.isFinite(drawW) || !Number.isFinite(drawH) ||
+        drawW <= 0 || drawH <= 0)
+        return null;
+
+    const cornerScale = frameRect.width > 0 ? (drawW / frameRect.width) : 1.0;
+    if (!Number.isFinite(cornerScale) || cornerScale <= 0)
+        return null;
+
+    return { drawX, drawY, drawW, drawH, cornerScale };
+}
+
+/**
+ * Normalize optional horizontal edge-fade shader uniforms for Overview backdrops.
+ * @param {{
+ *   leftStart?: number,
+ *   leftEnd?: number,
+ *   rightStart?: number,
+ *   rightEnd?: number,
+ *   leftActive?: boolean,
+ *   rightActive?: boolean,
+ *   strength?: number,
+ * } | null | undefined} fade
+ * @returns {{
+ *   leftStart: number,
+ *   leftEnd: number,
+ *   rightStart: number,
+ *   rightEnd: number,
+ *   leftActive: boolean,
+ *   rightActive: boolean,
+ *   strength: number,
+ * }}
+ */
+export function normalizeEdgeFadeParams(fade) {
+    if (!fade || typeof fade !== 'object' ||
+        typeof fade.strength !== 'number' || !Number.isFinite(fade.strength) ||
+        !(fade.strength > 0)) {
+        return {
+            leftStart: 0,
+            leftEnd: 0,
+            rightStart: 1,
+            rightEnd: 1,
+            leftActive: false,
+            rightActive: false,
+            strength: 0,
+        };
+    }
+
+    const strength = Math.min(1, Math.max(0, fade.strength));
+    const leftStart = Number.isFinite(fade.leftStart) ? fade.leftStart : 0;
+    const leftEnd = Number.isFinite(fade.leftEnd) ? fade.leftEnd : 0;
+    const rightStart = Number.isFinite(fade.rightStart) ? fade.rightStart : 1;
+    const rightEnd = Number.isFinite(fade.rightEnd) ? fade.rightEnd : 1;
+    return {
+        leftStart,
+        leftEnd,
+        rightStart,
+        rightEnd,
+        leftActive: Boolean(fade.leftActive),
+        rightActive: Boolean(fade.rightActive),
+        strength,
+    };
+}

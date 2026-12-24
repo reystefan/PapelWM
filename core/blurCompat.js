@@ -23,6 +23,7 @@ import {
     computeBlurBackdropSize,
     computeDelegatedCacheDimensions,
     computeDualKawasePasses,
+    computeOverviewBackdropBox,
     computeXrayCacheDimensions,
     computeXrayUvRect,
     createBlurFallbackTracker,
@@ -30,6 +31,7 @@ import {
     extractBlurEffectParams,
     formatFailureReason,
     hasNonDefaultPipelineEffects,
+    normalizeEdgeFadeParams,
     resolveCornerConfig,
 } from './blurCompatParams.js';
 import {
@@ -40,6 +42,7 @@ import {
 
 const BACKDROP_NAME = 'papelwm-blur-backdrop';
 const CACHE_HOLDER_NAME = 'papelwm-xray-cache-holder';
+const OVERVIEW_CACHE_HOLDER_NAME = 'papelwm-overview-xray-cache-holder';
 const CACHE_CLONE_NAME = 'papelwm-xray-cache-clone';
 const CACHE_EFFECT_NAME = 'papelwm-xray-cache-effect';
 const PIPELINE_CAPTURE_ACTOR_NAME = 'papelwm-xray-pipeline-capture';
@@ -104,6 +107,13 @@ const XRAY_DECLARATIONS = [
     'uniform float u_uv_y;',
     'uniform float u_uv_w;',
     'uniform float u_uv_h;',
+    'uniform float u_fade_strength;',
+    'uniform int u_fade_left_active;',
+    'uniform int u_fade_right_active;',
+    'uniform float u_fade_left_start;',
+    'uniform float u_fade_left_end;',
+    'uniform float u_fade_right_start;',
+    'uniform float u_fade_right_end;',
     'float papelwm_rounded_box_sdf(vec2 p, vec2 b, float r) {',
     '    vec2 q = abs(p) - b + vec2(r);',
     '    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;',
@@ -130,11 +140,27 @@ const XRAY_CODE = [
     '    float d = papelwm_rounded_box_sdf(point, half_size, r);',
     '    alpha *= 1.0 - smoothstep(-u_aa, u_aa, d);',
     '}',
+    'if (u_fade_strength > 0.001) {',
+    '    float ef = 1.0;',
+    '    if (u_fade_left_active != 0) {',
+    '        float span = max(u_fade_left_end - u_fade_left_start, 0.0001);',
+    '        float t = clamp((local_uv.x - u_fade_left_start) / span, 0.0, 1.0);',
+    '        ef = min(ef, t * t * (3.0 - 2.0 * t));',
+    '    }',
+    '    if (u_fade_right_active != 0) {',
+    '        float span = max(u_fade_right_end - u_fade_right_start, 0.0001);',
+    '        float t = clamp((u_fade_right_end - local_uv.x) / span, 0.0, 1.0);',
+    '        ef = min(ef, t * t * (3.0 - 2.0 * t));',
+    '    }',
+    '    alpha *= mix(1.0, ef, u_fade_strength);',
+    '}',
     'cogl_color_out = vec4(color.rgb * alpha, color.a * alpha);',
 ].join('\n');
 
 let identityMatrix = null;
 let sharedBox = null;
+let sharedPoint1 = null;
+let sharedPoint2 = null;
 let downsampleSnippet = null;
 let upsampleSnippet = null;
 let xraySnippet = null;
@@ -152,6 +178,19 @@ function getSharedBox(x1, y1, x2, y2) {
         sharedBox = new Clutter.ActorBox();
     sharedBox.init(x1, y1, x2, y2);
     return sharedBox;
+}
+
+function getSharedPoint(slot, x, y) {
+    if (slot === 1) {
+        if (!sharedPoint1)
+            sharedPoint1 = new Graphene.Point3D();
+        sharedPoint1.init(x, y, 0);
+        return sharedPoint1;
+    }
+    if (!sharedPoint2)
+        sharedPoint2 = new Graphene.Point3D();
+    sharedPoint2.init(x, y, 0);
+    return sharedPoint2;
 }
 
 function getFragmentSnippet(key, declarations, code) {
@@ -616,6 +655,7 @@ const XrayBackdrop = GObject.registerClass({
         this._cornerRadius = 0;
         this._cornersTop = false;
         this._cornersBottom = false;
+        this._edgeFade = normalizeEdgeFadeParams(null);
 
         this._pipeline = null;
         this._pipelineCtx = null;
@@ -633,6 +673,13 @@ const XrayBackdrop = GObject.registerClass({
         this._uUvY = -1;
         this._uUvW = -1;
         this._uUvH = -1;
+        this._uFadeStrength = -1;
+        this._uFadeLeftActive = -1;
+        this._uFadeRightActive = -1;
+        this._uFadeLeftStart = -1;
+        this._uFadeLeftEnd = -1;
+        this._uFadeRightStart = -1;
+        this._uFadeRightEnd = -1;
     }
 
     setBrightness(brightness) {
@@ -656,6 +703,21 @@ const XrayBackdrop = GObject.registerClass({
         this.queue_redraw();
     }
 
+    setEdgeFade(fade) {
+        const next = normalizeEdgeFadeParams(fade);
+        const prev = this._edgeFade;
+        if (prev.strength === next.strength &&
+            prev.leftActive === next.leftActive &&
+            prev.rightActive === next.rightActive &&
+            prev.leftStart === next.leftStart &&
+            prev.leftEnd === next.leftEnd &&
+            prev.rightStart === next.rightStart &&
+            prev.rightEnd === next.rightEnd)
+            return;
+        this._edgeFade = next;
+        this.queue_redraw();
+    }
+
     disposeResources() {
         this._pipeline = null;
         this._pipelineCtx = null;
@@ -675,6 +737,13 @@ const XrayBackdrop = GObject.registerClass({
         this._uUvY = -1;
         this._uUvW = -1;
         this._uUvH = -1;
+        this._uFadeStrength = -1;
+        this._uFadeLeftActive = -1;
+        this._uFadeRightActive = -1;
+        this._uFadeLeftStart = -1;
+        this._uFadeLeftEnd = -1;
+        this._uFadeRightStart = -1;
+        this._uFadeRightEnd = -1;
     }
 
     _ensurePipeline(ctx) {
@@ -703,6 +772,13 @@ const XrayBackdrop = GObject.registerClass({
         this._uUvY = pipeline.get_uniform_location('u_uv_y');
         this._uUvW = pipeline.get_uniform_location('u_uv_w');
         this._uUvH = pipeline.get_uniform_location('u_uv_h');
+        this._uFadeStrength = pipeline.get_uniform_location('u_fade_strength');
+        this._uFadeLeftActive = pipeline.get_uniform_location('u_fade_left_active');
+        this._uFadeRightActive = pipeline.get_uniform_location('u_fade_right_active');
+        this._uFadeLeftStart = pipeline.get_uniform_location('u_fade_left_start');
+        this._uFadeLeftEnd = pipeline.get_uniform_location('u_fade_left_end');
+        this._uFadeRightStart = pipeline.get_uniform_location('u_fade_right_start');
+        this._uFadeRightEnd = pipeline.get_uniform_location('u_fade_right_end');
         return pipeline;
     }
 
@@ -726,11 +802,19 @@ const XrayBackdrop = GObject.registerClass({
             const tex = sample.texture;
             const isDelegated = Boolean(sample.delegated);
 
-            const rect = this._getSampleRect();
+            const rect = this._getSampleRect(this, w, h);
             if (!rect)
                 return;
 
-            const uv = computeXrayUvRect(rect.winX, rect.winY, w, h, rect.spaceW, rect.spaceH);
+            const drawX = rect.drawX ?? 0;
+            const drawY = rect.drawY ?? 0;
+            const drawW = rect.drawW ?? w;
+            const drawH = rect.drawH ?? h;
+            const sampleW = rect.winW ?? drawW;
+            const sampleH = rect.winH ?? drawH;
+            const cornerScale = rect.cornerScale ?? 1.0;
+
+            const uv = computeXrayUvRect(rect.winX, rect.winY, sampleW, sampleH, rect.spaceW, rect.spaceH);
             if (!uv)
                 return;
 
@@ -745,8 +829,9 @@ const XrayBackdrop = GObject.registerClass({
             const themeScale = stage ? St.ThemeContext.get_for_stage(stage).scale_factor : 1.0;
             const resourceScale = Math.max(1.0, this.get_resource_scale());
             const scaledRadius = (this._cornersTop || this._cornersBottom)
-                ? Math.min(this._cornerRadius * themeScale, w * 0.5, h * 0.5)
+                ? Math.min(this._cornerRadius * themeScale * cornerScale, drawW * 0.5, drawH * 0.5)
                 : 0.0;
+            const fade = this._edgeFade;
 
             pipeline.set_uniform_1f(this._uBrightness, isDelegated ? 1.0 : this._brightness);
             pipeline.set_uniform_1f(this._uDither, isDelegated ? 0.0 : 1.0);
@@ -755,17 +840,24 @@ const XrayBackdrop = GObject.registerClass({
             pipeline.set_uniform_1f(this._uAa, 0.75 / resourceScale);
             pipeline.set_uniform_1i(this._uCornersTop, this._cornersTop ? 1 : 0);
             pipeline.set_uniform_1i(this._uCornersBottom, this._cornersBottom ? 1 : 0);
-            pipeline.set_uniform_1f(this._uSizeX, w);
-            pipeline.set_uniform_1f(this._uSizeY, h);
+            pipeline.set_uniform_1f(this._uSizeX, drawW);
+            pipeline.set_uniform_1f(this._uSizeY, drawH);
             pipeline.set_uniform_1f(this._uUvX, uv.u1);
             pipeline.set_uniform_1f(this._uUvY, uv.v1);
             pipeline.set_uniform_1f(this._uUvW, uv.u2 - uv.u1);
             pipeline.set_uniform_1f(this._uUvH, uv.v2 - uv.v1);
+            pipeline.set_uniform_1f(this._uFadeStrength, fade.strength);
+            pipeline.set_uniform_1i(this._uFadeLeftActive, fade.leftActive ? 1 : 0);
+            pipeline.set_uniform_1i(this._uFadeRightActive, fade.rightActive ? 1 : 0);
+            pipeline.set_uniform_1f(this._uFadeLeftStart, fade.leftStart);
+            pipeline.set_uniform_1f(this._uFadeLeftEnd, fade.leftEnd);
+            pipeline.set_uniform_1f(this._uFadeRightStart, fade.rightStart);
+            pipeline.set_uniform_1f(this._uFadeRightEnd, fade.rightEnd);
 
             const pipelineNode = new Clutter.PipelineNode(pipeline);
             pipelineNode.set_name('PapelWMXrayBackdrop');
             pipelineNode.add_texture_rectangle(
-                getSharedBox(0, 0, w, h),
+                getSharedBox(drawX, drawY, drawX + drawW, drawY + drawH),
                 uv.u1, uv.v1, uv.u2, uv.v2
             );
             node.add_child(pipelineNode);
@@ -782,13 +874,19 @@ let gsettings = null;
 let gsettingsSignalIds = [];
 let tiledBackdrops = null;
 let floatingBackdrops = null;
+let overviewBackdrops = null;
 let spaceCaches = null;
+let overviewCaches = null;
 let suppressedBlurActors = null;
 let overviewShowingId = 0;
+let overviewHiddenId = 0;
 let extensionStateChangedId = 0;
 let pendingTripLaterId = 0;
 let pendingLevel1LaterId = 0;
 let pendingLevel1Fallbacks = null;
+let pendingOverviewSyncLaterId = 0;
+let pendingOverviewWorkspaces = null;
+let pendingOverviewScanAll = false;
 let settingCompatFromTrip = false;
 
 function sendNotification(title, body) {
@@ -815,7 +913,19 @@ function cancelDeferredWork() {
         global.compositor.get_laters().remove(pendingLevel1LaterId);
         pendingLevel1LaterId = 0;
     }
+    if (pendingOverviewSyncLaterId) {
+        global.compositor.get_laters().remove(pendingOverviewSyncLaterId);
+        pendingOverviewSyncLaterId = 0;
+    }
     pendingLevel1Fallbacks?.clear();
+    pendingOverviewWorkspaces?.clear();
+    pendingOverviewScanAll = false;
+}
+
+function getCacheMapForOwner(cacheOwner) {
+    if (!cacheOwner)
+        return null;
+    return cacheOwner.kind === 'overview' ? overviewCaches : spaceCaches;
 }
 
 function redrawBackdropsForSpace(space) {
@@ -833,6 +943,21 @@ function redrawBackdropsForSpace(space) {
     }
 }
 
+function redrawBackdropsForOwner(cacheOwner) {
+    if (!cacheOwner)
+        return;
+    if (cacheOwner.kind === 'overview') {
+        if (overviewBackdrops) {
+            for (const entry of overviewBackdrops.values()) {
+                if (entry.monitorIndex === cacheOwner.key && entry.backdrop)
+                    entry.backdrop.queue_redraw();
+            }
+        }
+        return;
+    }
+    redrawBackdropsForSpace(cacheOwner.key);
+}
+
 function flushPendingLevel1Fallbacks() {
     pendingLevel1LaterId = 0;
     if (!enabled || fallbackTracker.isTripped() || !pendingLevel1Fallbacks) {
@@ -840,29 +965,37 @@ function flushPendingLevel1Fallbacks() {
         return GLib.SOURCE_REMOVE;
     }
 
-    const entries = [...pendingLevel1Fallbacks.values()];
+    const batches = [...pendingLevel1Fallbacks.values()];
     pendingLevel1Fallbacks.clear();
-    for (const { space, cache, pipelineId, descriptor, reason } of entries) {
-        if (spaceCaches?.get(space) !== cache)
-            continue;
-        const slot = cache.delegatedSlots.get(pipelineId);
-        const fallbackRadius = slot?.fallbackRadius ?? 0;
-        cache.failedPipelineIds.set(pipelineId, descriptor ?? null);
-        destroyDelegatedSlot(cache, pipelineId);
-        ensureFallbackCache(cache, fallbackRadius);
-        redrawBackdropsForSpace(space);
-        notifyLevel1Fallback(pipelineId, reason);
+    for (const byPipeline of batches) {
+        for (const { cacheOwner, cache, pipelineId, descriptor, reason } of byPipeline.values()) {
+            const cacheMap = getCacheMapForOwner(cacheOwner);
+            if (cacheMap?.get(cacheOwner.key) !== cache)
+                continue;
+            const slot = cache.delegatedSlots.get(pipelineId);
+            const fallbackRadius = slot?.fallbackRadius ?? 0;
+            cache.failedPipelineIds.set(pipelineId, descriptor ?? null);
+            destroyDelegatedSlot(cache, pipelineId);
+            ensureFallbackCache(cache, fallbackRadius);
+            redrawBackdropsForOwner(cacheOwner);
+            notifyLevel1Fallback(pipelineId, reason);
+        }
     }
 
     return GLib.SOURCE_REMOVE;
 }
 
-function scheduleLevel1SlotFallback(space, cache, pipelineId, descriptor, reason) {
+function scheduleLevel1SlotFallback(cacheOwner, cache, pipelineId, descriptor, reason) {
     if (!enabled || fallbackTracker.isTripped() || !pendingLevel1Fallbacks)
         return;
 
-    pendingLevel1Fallbacks.set(pipelineId, {
-        space,
+    let byPipeline = pendingLevel1Fallbacks.get(cache);
+    if (!byPipeline) {
+        byPipeline = new Map();
+        pendingLevel1Fallbacks.set(cache, byPipeline);
+    }
+    byPipeline.set(pipelineId, {
+        cacheOwner,
         cache,
         pipelineId,
         descriptor,
@@ -880,14 +1013,11 @@ function executeTripTeardown(shouldNotify) {
     if (!enabled)
         return;
 
-    if (pendingLevel1LaterId) {
-        global.compositor.get_laters().remove(pendingLevel1LaterId);
-        pendingLevel1LaterId = 0;
-    }
-    pendingLevel1Fallbacks?.clear();
+    cancelDeferredWork();
 
     destroyAllBackdrops();
     destroyAllSpaceCaches();
+    destroyAllOverviewCaches();
 
     if (gsettings) {
         settingCompatFromTrip = true;
@@ -1238,13 +1368,17 @@ function destroyAllDelegatedSlots(cache) {
 }
 
 function teardownAllDelegatedSlots() {
-    if (!spaceCaches)
-        return;
-    for (const cache of spaceCaches.values())
-        destroyAllDelegatedSlots(cache);
+    if (spaceCaches) {
+        for (const cache of spaceCaches.values())
+            destroyAllDelegatedSlots(cache);
+    }
+    if (overviewCaches) {
+        for (const cache of overviewCaches.values())
+            destroyAllDelegatedSlots(cache);
+    }
 }
 
-function ensureDelegatedSlot(space, cache, pipelineId, fallbackRadius) {
+function ensureDelegatedSlot(cacheOwner, cache, pipelineId, fallbackRadius) {
     if (!cache || !cache.holder || !cache.sourceBg || !pipelineId)
         return null;
 
@@ -1303,7 +1437,7 @@ function ensureDelegatedSlot(space, cache, pipelineId, fallbackRadius) {
     });
     const captureEffect = new PipelineCaptureEffect();
     captureEffect.setOnFailure(reason => {
-        scheduleLevel1SlotFallback(space, cache, pipelineId, inspected.descriptor, reason);
+        scheduleLevel1SlotFallback(cacheOwner, cache, pipelineId, inspected.descriptor, reason);
     });
     captureActor.add_child(pipelineClone);
     captureActor.add_effect_with_name(PIPELINE_CAPTURE_EFFECT_NAME, captureEffect);
@@ -1326,7 +1460,7 @@ function ensureDelegatedSlot(space, cache, pipelineId, fallbackRadius) {
                     }
                     destroyDelegatedSlot(cache, pipelineId);
                     ensureFallbackCache(cache, radius);
-                    redrawBackdropsForSpace(space);
+                    redrawBackdropsForOwner(cacheOwner);
                     if (isFailure)
                         notifyLevel1Fallback(pipelineId, reason);
                 }
@@ -1425,7 +1559,7 @@ function ensureSpaceCache(
     }
 
     if (shouldDelegate && pipelineId) {
-        const slot = ensureDelegatedSlot(space, cache, pipelineId, radius);
+        const slot = ensureDelegatedSlot({ kind: 'space', key: space }, cache, pipelineId, radius);
         if (slot)
             return cache;
     }
@@ -1434,12 +1568,8 @@ function ensureSpaceCache(
     return cache;
 }
 
-function getSpaceCacheSample(space, entry) {
-    if (!space || !entry)
-        return null;
-
-    const cache = spaceCaches?.get(space);
-    if (!cache)
+function getCacheSample(cache, entry) {
+    if (!cache || !entry)
         return null;
 
     if (entry.shouldDelegate && entry.pipelineId) {
@@ -1452,6 +1582,545 @@ function getSpaceCacheSample(space, entry) {
 
     const tex = cache.fallback ? cache.fallback.effect.getOutputTexture() : null;
     return tex ? { texture: tex, delegated: false } : null;
+}
+
+function getSpaceCacheSample(space, entry) {
+    if (!space || !entry)
+        return null;
+    return getCacheSample(spaceCaches?.get(space), entry);
+}
+
+function invalidateCacheActors(cache) {
+    if (cache.fallback) {
+        cache.fallback.effect.invalidate();
+        cache.fallback.clone.queue_redraw();
+    }
+    for (const slot of cache.delegatedSlots.values()) {
+        slot.captureEffect.invalidate();
+        slot.captureActor.queue_redraw();
+    }
+}
+
+function ensureOverviewCache(
+    monitorIndex,
+    sourceMetaBackground,
+    radius,
+    pipelineId = null,
+    shouldDelegate = false,
+    delegationFailureReason = null
+) {
+    if (!overviewCaches || !sourceMetaBackground)
+        return null;
+
+    const monitor = Main.layoutManager.monitors[monitorIndex];
+    if (!monitor)
+        return null;
+
+    const w = Math.max(1, monitor.width);
+    const h = Math.max(1, monitor.height);
+    let cache = overviewCaches.get(monitorIndex);
+
+    if (!cache) {
+        const overviewGroup = Main.layoutManager.overviewGroup;
+        if (!overviewGroup)
+            return null;
+
+        const holder = new Clutter.Actor({
+            name: OVERVIEW_CACHE_HOLDER_NAME,
+            x: monitor.x,
+            y: monitor.y,
+            width: w,
+            height: h,
+            reactive: false,
+        });
+        Shell.util_set_hidden_from_pick(holder, true);
+
+        const sourceBg = new Meta.BackgroundActor({
+            monitor: monitorIndex,
+            meta_display: global.display,
+            opacity: 0,
+            reactive: false,
+        });
+        sourceBg.set_size(w, h);
+        sourceBg.content.set({ background: sourceMetaBackground });
+        holder.add_child(sourceBg);
+
+        const overviewActor = Main.overview._overview;
+        if (overviewActor && overviewActor.get_parent() === overviewGroup)
+            overviewGroup.insert_child_below(holder, overviewActor);
+        else
+            overviewGroup.insert_child_at_index(holder, 0);
+
+        cache = {
+            holder,
+            sourceBg,
+            fallback: null,
+            delegatedSlots: new Map(),
+            failedPipelineIds: new Map(),
+            monitorIndex,
+            destroyId: 0,
+        };
+        cache.destroyId = holder.connect('destroy', () => {
+            cache.destroyId = 0;
+            destroyAllDelegatedSlots(cache);
+            cache.fallback?.effect.disposeResources();
+            if (overviewCaches?.get(monitorIndex) === cache)
+                overviewCaches.delete(monitorIndex);
+        });
+        overviewCaches.set(monitorIndex, cache);
+    } else {
+        let changed = false;
+        if (cache.holder.x !== monitor.x || cache.holder.y !== monitor.y)
+            cache.holder.set_position(monitor.x, monitor.y);
+        if (cache.holder.width !== w || cache.holder.height !== h) {
+            cache.holder.set_size(w, h);
+            cache.sourceBg.set_size(w, h);
+            if (cache.fallback)
+                cache.fallback.clone.set_size(w, h);
+            for (const slot of cache.delegatedSlots.values()) {
+                slot.captureActor.set_size(w, h);
+                slot.pipelineClone.set_size(w, h);
+            }
+            changed = true;
+        }
+        if (cache.sourceBg.content.background !== sourceMetaBackground) {
+            cache.sourceBg.content.set({ background: sourceMetaBackground });
+            changed = true;
+        }
+        if (changed)
+            invalidateCacheActors(cache);
+    }
+
+    if (delegationFailureReason) {
+        notifyLevel1Fallback(pipelineId, delegationFailureReason);
+        ensureFallbackCache(cache, radius);
+        return cache;
+    }
+
+    if (shouldDelegate && pipelineId) {
+        const slot = ensureDelegatedSlot({ kind: 'overview', key: monitorIndex }, cache, pipelineId, radius);
+        if (slot)
+            return cache;
+    }
+
+    ensureFallbackCache(cache, radius);
+    return cache;
+}
+
+function destroyOverviewCache(monitorIndex) {
+    const cache = overviewCaches?.get(monitorIndex);
+    if (!cache)
+        return;
+    overviewCaches.delete(monitorIndex);
+    if (cache.destroyId) {
+        cache.holder.disconnect(cache.destroyId);
+        cache.destroyId = 0;
+    }
+    destroyAllDelegatedSlots(cache);
+    cache.fallback?.effect.disposeResources();
+    const parent = cache.holder.get_parent();
+    if (parent)
+        parent.remove_child(cache.holder);
+    cache.holder.destroy();
+}
+
+function destroyAllOverviewCaches() {
+    if (!overviewCaches)
+        return;
+    for (const monitorIndex of [...overviewCaches.keys()])
+        destroyOverviewCache(monitorIndex);
+    overviewCaches.clear();
+}
+
+function isBmsBlurOnOverviewDisabled() {
+    const bmsApps = global.blur_my_shell?._applications_blur;
+    return Boolean(bmsApps?.enabled && bmsApps.settings?.applications?.BLUR_ON_OVERVIEW === false);
+}
+
+function hasOtherOverviewBackdropForWindow(metaWindow, excludePreview) {
+    if (!overviewBackdrops)
+        return false;
+    for (const [preview, entry] of overviewBackdrops) {
+        if (preview !== excludePreview && entry.metaWindow === metaWindow)
+            return true;
+    }
+    return false;
+}
+
+function destroyOverviewBackdrop(preview, { restoreBms = true } = {}) {
+    const entry = overviewBackdrops?.get(preview);
+    if (!entry)
+        return;
+    overviewBackdrops.delete(preview);
+
+    if (entry.previewDestroyId && preview) {
+        preview.disconnect(entry.previewDestroyId);
+        entry.previewDestroyId = 0;
+    }
+    entry.scaleXBinding?.unbind();
+    entry.scaleXBinding = null;
+    entry.scaleYBinding?.unbind();
+    entry.scaleYBinding = null;
+
+    const backdrop = entry.backdrop;
+    entry.backdrop = null;
+    if (backdrop) {
+        backdrop.disposeResources();
+        const parent = backdrop.get_parent();
+        if (parent)
+            parent.remove_child(backdrop);
+        backdrop.destroy();
+    }
+
+    if (restoreBms && entry.metaWindow && !hasOtherOverviewBackdropForWindow(entry.metaWindow, preview))
+        restoreBmsBlurActor(entry.metaWindow);
+}
+
+function destroyAllOverviewBackdrops({ restoreBms = true } = {}) {
+    if (!overviewBackdrops)
+        return;
+    for (const preview of [...overviewBackdrops.keys()])
+        destroyOverviewBackdrop(preview, { restoreBms });
+    overviewBackdrops.clear();
+}
+
+function destroyOverviewBackdropsForWorkspace(workspace) {
+    if (!overviewBackdrops)
+        return;
+    for (const [preview, entry] of [...overviewBackdrops]) {
+        if (entry.workspace === workspace)
+            destroyOverviewBackdrop(preview);
+    }
+}
+
+function computeOverviewSampleRect(entry, backdrop, w, h) {
+    const bgActor = entry.workspace?._background?._bgManager?.backgroundActor ?? null;
+    if (!bgActor || bgActor.width <= 0 || bgActor.height <= 0)
+        return null;
+
+    const frame = entry.metaWindow.get_frame_rect();
+    const bbox = entry.preview?.boundingBox ?? null;
+    const box = computeOverviewBackdropBox(frame, bbox, w, h);
+    if (!box)
+        return null;
+
+    const stagePt1 = backdrop.apply_transform_to_point(getSharedPoint(1, box.drawX, box.drawY));
+    const stagePt2 = backdrop.apply_transform_to_point(
+        getSharedPoint(2, box.drawX + box.drawW, box.drawY + box.drawH)
+    );
+    const [ok1, bx1, by1] = bgActor.transform_stage_point(stagePt1.x, stagePt1.y);
+    const [ok2, bx2, by2] = bgActor.transform_stage_point(stagePt2.x, stagePt2.y);
+    if (!ok1 || !ok2 || bx2 <= bx1 || by2 <= by1)
+        return null;
+
+    return {
+        drawX: box.drawX,
+        drawY: box.drawY,
+        drawW: box.drawW,
+        drawH: box.drawH,
+        winX: bx1,
+        winY: by1,
+        winW: bx2 - bx1,
+        winH: by2 - by1,
+        spaceW: bgActor.width,
+        spaceH: bgActor.height,
+        cornerScale: box.cornerScale,
+    };
+}
+
+function getWorkspaceMetaBackground(workspace) {
+    return workspace?._background?._bgManager?.backgroundActor?.content?.background ??
+        host?.getActiveSpaceForMonitor(workspace?.monitorIndex)?.metaBackground ??
+        null;
+}
+
+function syncOverviewPreview(workspace, preview) {
+    if (!isEnabled() || !overviewBackdrops || !workspace || !preview)
+        return false;
+
+    const windowContainer = preview.window_container;
+    const metaWindow = preview.metaWindow;
+    if (!windowContainer || !metaWindow) {
+        destroyOverviewBackdrop(preview);
+        return false;
+    }
+
+    const blurInfo = inspectWindowBlur(metaWindow);
+    if (!blurInfo || blurInfo.isDynamic) {
+        destroyOverviewBackdrop(preview);
+        return false;
+    }
+
+    const sourceMetaBackground = getWorkspaceMetaBackground(workspace);
+    if (!sourceMetaBackground) {
+        destroyOverviewBackdrop(preview);
+        return false;
+    }
+
+    const cache = ensureOverviewCache(
+        workspace.monitorIndex,
+        sourceMetaBackground,
+        blurInfo.radius,
+        blurInfo.pipelineId,
+        blurInfo.shouldDelegate,
+        blurInfo.delegationFailureReason
+    );
+    if (!cache || !isEnabled())
+        return false;
+    if (!suppressBmsBlurActor(metaWindow, blurInfo.blurActor) || !isEnabled())
+        return false;
+
+    const cornerConfig = getEffectiveCornerConfig(blurInfo.corners);
+    let entry = overviewBackdrops.get(preview);
+
+    if (!entry) {
+        entry = {
+            preview,
+            metaWindow,
+            workspace,
+            monitorIndex: workspace.monitorIndex,
+            backdrop: null,
+            radius: blurInfo.radius,
+            pipelineId: blurInfo.pipelineId,
+            shouldDelegate: blurInfo.shouldDelegate,
+            detectedCorners: blurInfo.corners,
+            scaleXBinding: null,
+            scaleYBinding: null,
+            previewDestroyId: 0,
+        };
+        const backdrop = new XrayBackdrop({
+            name: BACKDROP_NAME,
+            opacity: 255,
+            reactive: false,
+            pivot_point: new Graphene.Point({ x: 0.5, y: 0.5 }),
+            getSampleSource: () => getCacheSample(overviewCaches?.get(entry.monitorIndex), entry),
+            getSampleRect: (bd, w, h) => computeOverviewSampleRect(entry, bd, w, h),
+        });
+        Shell.util_set_hidden_from_pick(backdrop, true);
+        backdrop.add_constraint(new Clutter.BindConstraint({
+            source: windowContainer,
+            coordinate: Clutter.BindCoordinate.ALL,
+        }));
+        entry.scaleXBinding = windowContainer.bind_property(
+            'scale-x', backdrop, 'scale-x', GObject.BindingFlags.SYNC_CREATE
+        );
+        entry.scaleYBinding = windowContainer.bind_property(
+            'scale-y', backdrop, 'scale-y', GObject.BindingFlags.SYNC_CREATE
+        );
+        backdrop.setBrightness(blurInfo.brightness);
+        backdrop.setCorners(cornerConfig);
+        preview.insert_child_below(backdrop, windowContainer);
+
+        entry.backdrop = backdrop;
+        entry.previewDestroyId = preview.connect('destroy', () => {
+            entry.previewDestroyId = 0;
+            destroyOverviewBackdrop(preview);
+        });
+        overviewBackdrops.set(preview, entry);
+    } else {
+        entry.metaWindow = metaWindow;
+        entry.workspace = workspace;
+        entry.monitorIndex = workspace.monitorIndex;
+        entry.radius = blurInfo.radius;
+        entry.pipelineId = blurInfo.pipelineId;
+        entry.shouldDelegate = blurInfo.shouldDelegate;
+        entry.detectedCorners = blurInfo.corners;
+        entry.backdrop.setBrightness(blurInfo.brightness);
+        entry.backdrop.setCorners(cornerConfig);
+        if (entry.backdrop.get_parent() !== preview) {
+            const oldParent = entry.backdrop.get_parent();
+            if (oldParent)
+                oldParent.remove_child(entry.backdrop);
+            preview.insert_child_below(entry.backdrop, windowContainer);
+        } else {
+            preview.set_child_below_sibling(entry.backdrop, windowContainer);
+        }
+        entry.backdrop.show();
+        entry.backdrop.queue_redraw();
+    }
+
+    return true;
+}
+
+function collectOverviewWorkspaces() {
+    const workspaces = [];
+    const views = Main.overview?._overview?._controls?._workspacesDisplay?._workspacesViews;
+    if (!Array.isArray(views))
+        return workspaces;
+
+    for (const view of views) {
+        if (!view)
+            continue;
+        if (Array.isArray(view._workspaces))
+            workspaces.push(...view._workspaces);
+        else if (view._workspacesView) {
+            if (Array.isArray(view._workspacesView._workspaces))
+                workspaces.push(...view._workspacesView._workspaces);
+            else if (view._workspacesView._workspace)
+                workspaces.push(view._workspacesView._workspace);
+        }
+    }
+    return workspaces;
+}
+
+function syncOverviewWorkspace(workspace, slots = null) {
+    if (!isEnabled() || !Main.overview.visible || !overviewBackdrops || isBmsBlurOnOverviewDisabled()) {
+        destroyOverviewBackdropsForWorkspace(workspace);
+        return;
+    }
+
+    const livePreviews = new Set();
+    if (Array.isArray(slots)) {
+        for (const slot of slots) {
+            const preview = slot?.[4];
+            if (preview)
+                livePreviews.add(preview);
+        }
+    }
+    if (Array.isArray(workspace._windows)) {
+        for (const preview of workspace._windows) {
+            if (preview)
+                livePreviews.add(preview);
+        }
+    }
+
+    for (const preview of livePreviews) {
+        if (!isEnabled())
+            return;
+        syncOverviewPreview(workspace, preview);
+    }
+
+    for (const [preview, entry] of [...overviewBackdrops]) {
+        if (entry.workspace === workspace && !livePreviews.has(preview) && !preview.inDrag)
+            destroyOverviewBackdrop(preview);
+    }
+}
+
+function needsOverviewSync(workspace, slots) {
+    if (!overviewBackdrops)
+        return false;
+
+    if (isBmsBlurOnOverviewDisabled()) {
+        for (const entry of overviewBackdrops.values()) {
+            if (entry.workspace === workspace)
+                return true;
+        }
+        return false;
+    }
+
+    const cache = overviewCaches?.get(workspace.monitorIndex) ?? null;
+    const expectedBg = getWorkspaceMetaBackground(workspace);
+    const cacheBgMismatch = Boolean(cache && expectedBg && cache.sourceBg.content.background !== expectedBg);
+
+    const previews = [];
+    if (Array.isArray(slots)) {
+        for (const slot of slots) {
+            if (slot?.[4])
+                previews.push(slot[4]);
+        }
+    } else if (Array.isArray(workspace._windows)) {
+        for (const preview of workspace._windows) {
+            if (preview)
+                previews.push(preview);
+        }
+    }
+
+    for (const preview of previews) {
+        const metaWindow = preview.metaWindow;
+        const existing = overviewBackdrops.get(preview) ?? null;
+        if (!metaWindow || (!metaWindow.blur_actor && !existing))
+            continue;
+
+        const blurInfo = inspectWindowBlur(metaWindow);
+        if (!blurInfo || blurInfo.isDynamic) {
+            if (existing)
+                return true;
+            continue;
+        }
+        if (!existing ||
+            existing.workspace !== workspace ||
+            existing.monitorIndex !== workspace.monitorIndex ||
+            existing.pipelineId !== blurInfo.pipelineId ||
+            existing.shouldDelegate !== blurInfo.shouldDelegate ||
+            existing.radius !== blurInfo.radius ||
+            !cache ||
+            cacheBgMismatch)
+            return true;
+    }
+
+    return false;
+}
+
+function flushPendingOverviewSync() {
+    pendingOverviewSyncLaterId = 0;
+    const scanAll = pendingOverviewScanAll;
+    const queued = pendingOverviewWorkspaces ? [...pendingOverviewWorkspaces] : [];
+    pendingOverviewScanAll = false;
+    pendingOverviewWorkspaces?.clear();
+
+    if (!isEnabled() || !Main.overview.visible || !overviewBackdrops)
+        return GLib.SOURCE_REMOVE;
+
+    if (isBmsBlurOnOverviewDisabled()) {
+        destroyAllOverviewBackdrops();
+        destroyAllOverviewCaches();
+        return GLib.SOURCE_REMOVE;
+    }
+
+    try {
+        const targets = scanAll ? collectOverviewWorkspaces() : queued;
+        for (const ws of targets) {
+            if (!isEnabled())
+                break;
+            syncOverviewWorkspace(ws);
+        }
+    } catch (error) {
+        tripBlurCompat(error);
+    }
+
+    return GLib.SOURCE_REMOVE;
+}
+
+function scheduleOverviewSync(workspace = null, scanAll = false) {
+    if (!isEnabled() || !Main.overview.visible || !pendingOverviewWorkspaces)
+        return;
+
+    if (scanAll)
+        pendingOverviewScanAll = true;
+    else if (workspace)
+        pendingOverviewWorkspaces.add(workspace);
+
+    if (!pendingOverviewSyncLaterId) {
+        pendingOverviewSyncLaterId = global.compositor.get_laters().add(
+            Meta.LaterType.BEFORE_REDRAW,
+            () => flushPendingOverviewSync()
+        );
+    }
+}
+
+/**
+ * Schedule deferred Overview Static Blur synchronization if any preview on
+ * @workspace requires creating, updating, or removing a backdrop. Safe to call
+ * from layout allocation (`_getWindowSlots`) — strictly read-only.
+ * @param {object} workspace
+ * @param {Array|null} [slots=null]
+ */
+export function scheduleOverviewSyncForWorkspace(workspace, slots = null) {
+    if (!isEnabled() || !Main.overview.visible || !workspace)
+        return;
+    if (needsOverviewSync(workspace, slots))
+        scheduleOverviewSync(workspace, false);
+}
+
+/**
+ * Update horizontal edge-fade uniforms on an Overview Static Blur backdrop.
+ * Safe to call inside `_getWindowSlots` (updates uniforms only, no tree mutation).
+ * @param {object} preview
+ * @param {object|null} fadeParams
+ */
+export function setOverviewBackdropEdgeFade(preview, fadeParams) {
+    const entry = overviewBackdrops?.get(preview);
+    entry?.backdrop?.setEdgeFade(fadeParams);
 }
 
 function ensureBackdropOrderInClone(clone, backdrop) {
@@ -1484,6 +2153,10 @@ function updateAllCornerConfigs() {
     }
     if (floatingBackdrops) {
         for (const entry of floatingBackdrops)
+            entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
+    }
+    if (overviewBackdrops) {
+        for (const entry of overviewBackdrops.values())
             entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
     }
 }
@@ -1528,6 +2201,7 @@ function destroyAllBackdrops() {
             destroyFloatingEntry(entry);
         floatingBackdrops.clear();
     }
+    destroyAllOverviewBackdrops({ restoreBms: false });
     restoreAllSuppressedBlurActors();
 }
 
@@ -1541,7 +2215,22 @@ function deactivateAllForOverview() {
             destroyFloatingEntry(entry);
         floatingBackdrops.clear();
     }
+    destroyAllOverviewBackdrops({ restoreBms: false });
     restoreAllSuppressedBlurActors();
+    if (isEnabled())
+        scheduleOverviewSync(null, true);
+}
+
+function handleOverviewHidden() {
+    if (pendingOverviewSyncLaterId) {
+        global.compositor.get_laters().remove(pendingOverviewSyncLaterId);
+        pendingOverviewSyncLaterId = 0;
+    }
+    pendingOverviewWorkspaces?.clear();
+    pendingOverviewScanAll = false;
+    destroyAllOverviewBackdrops({ restoreBms: false });
+    restoreAllSuppressedBlurActors();
+    destroyAllOverviewCaches();
 }
 
 /**
@@ -1555,11 +2244,17 @@ export function enable(extension) {
     pendingTripLaterId = 0;
     pendingLevel1LaterId = 0;
     pendingLevel1Fallbacks = new Map();
+    pendingOverviewSyncLaterId = 0;
+    pendingOverviewWorkspaces = new Set();
+    pendingOverviewScanAll = false;
     tiledBackdrops = new Map();
     floatingBackdrops = new Set();
+    overviewBackdrops = new Map();
     spaceCaches = new Map();
+    overviewCaches = new Map();
     suppressedBlurActors = new Map();
     overviewShowingId = Main.overview.connect('showing', () => deactivateAllForOverview());
+    overviewHiddenId = Main.overview.connect('hidden', () => handleOverviewHidden());
     extensionStateChangedId = Main.extensionManager.connect(
         'extension-state-changed',
         (_mgr, ext) => {
@@ -1579,10 +2274,13 @@ export function enable(extension) {
                 fallbackTracker.resetLevel1();
                 destroyAllBackdrops();
                 destroyAllSpaceCaches();
+                destroyAllOverviewCaches();
             } else {
                 fallbackTracker.resetForReenable();
                 if (gsettings.get_boolean('blur-my-shell-compat-failed'))
                     gsettings.set_boolean('blur-my-shell-compat-failed', false);
+                if (Main.overview.visible)
+                    scheduleOverviewSync(null, true);
             }
         }),
         gsettings.connect('changed::blur-my-shell-auto-corner-radius', () => {
@@ -1604,6 +2302,10 @@ export function disable() {
         Main.overview.disconnect(overviewShowingId);
         overviewShowingId = 0;
     }
+    if (overviewHiddenId) {
+        Main.overview.disconnect(overviewHiddenId);
+        overviewHiddenId = 0;
+    }
     if (extensionStateChangedId) {
         Main.extensionManager.disconnect(extensionStateChangedId);
         extensionStateChangedId = 0;
@@ -1617,14 +2319,20 @@ export function disable() {
 
     destroyAllBackdrops();
     destroyAllSpaceCaches();
+    destroyAllOverviewCaches();
     clearSnippets();
+    sharedPoint1 = null;
+    sharedPoint2 = null;
     fallbackTracker.resetAll();
     settingCompatFromTrip = false;
     pendingLevel1Fallbacks = null;
+    pendingOverviewWorkspaces = null;
     host = null;
     tiledBackdrops = null;
     floatingBackdrops = null;
+    overviewBackdrops = null;
     spaceCaches = null;
+    overviewCaches = null;
     suppressedBlurActors = null;
 }
 
@@ -1637,13 +2345,14 @@ export function isEnabled() {
 }
 
 /**
- * Return whether any tiled or floating xray blur backdrops are currently tracked.
+ * Return whether any tiled, floating, or Overview xray blur backdrops are currently tracked.
  * @returns {boolean}
  */
 export function hasAnyBackdrops() {
     return Boolean(
         (tiledBackdrops && tiledBackdrops.size > 0) ||
-        (floatingBackdrops && floatingBackdrops.size > 0)
+        (floatingBackdrops && floatingBackdrops.size > 0) ||
+        (overviewBackdrops && overviewBackdrops.size > 0)
     );
 }
 

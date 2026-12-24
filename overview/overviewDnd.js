@@ -9,6 +9,7 @@ import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js'
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
 import * as Settings from '../shared/settings.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
@@ -412,14 +413,23 @@ function registerLayoutOverrides() {
             };
             const slots = this._layoutStrategy.computeWindowSlots(this._layout, availArea);
             const state = getStateForLayout(this);
+            const ws = state?.workspace ?? this._container?.get_parent() ?? null;
             state?.syncOverviewClip(rawBox);
+            if (ws)
+                BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
             state?.syncEdgeFades(slots);
             state?.scheduleMinimapSync();
             state?.flushPendingEnsureWindow();
             return slots;
         }
 
-        return orig.call(this, containerBox);
+        const slots = orig.call(this, containerBox);
+        if (Main.overview.visible) {
+            const ws = this._container?.get_parent();
+            if (ws instanceof Workspace.Workspace)
+                BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
+        }
+        return slots;
     });
 }
 

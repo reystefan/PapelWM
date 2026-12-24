@@ -30,6 +30,8 @@ import {
     formatFailureReason,
     hasNonDefaultPipelineEffects,
     createBlurFallbackTracker,
+    computeOverviewBackdropBox,
+    normalizeEdgeFadeParams,
 } from '../../core/blurCompatParams.js';
 
 describe('core/blurCompatParams', () => {
@@ -475,5 +477,118 @@ describe('core/blurCompatParams', () => {
         assert.equal(tracker.isTripped(), false);
         assert.equal(tracker.getTripReason(), null);
         assert.equal(tracker.hasNotifiedLevel1('pipeline_a'), false);
+    });
+
+    it('computes Overview backdrop draw boxes and corner scales', () => {
+        // Normal window: frame === boundingBox
+        const normal = computeOverviewBackdropBox(
+            { x: 100, y: 50, width: 1000, height: 800 },
+            { x: 100, y: 50, width: 1000, height: 800 },
+            500,
+            400
+        );
+        assert.deepEqual(normal, {
+            drawX: 0,
+            drawY: 0,
+            drawW: 500,
+            drawH: 400,
+            cornerScale: 0.5,
+        });
+
+        // Attached dialog expands boundingBox above and to the left of frame
+        const withDialog = computeOverviewBackdropBox(
+            { x: 200, y: 100, width: 800, height: 600 },
+            { x: 100, y: 50, width: 1000, height: 700 },
+            500,
+            350
+        );
+        assert.deepEqual(withDialog, {
+            drawX: 50,
+            drawY: 25,
+            drawW: 400,
+            drawH: 300,
+            cornerScale: 0.5,
+        });
+
+        // Missing/invalid boundingBox falls back to full actor box
+        const noBbox = computeOverviewBackdropBox(
+            { x: 10, y: 20, width: 1000, height: 500 },
+            null,
+            250,
+            125
+        );
+        assert.deepEqual(noBbox, {
+            drawX: 0,
+            drawY: 0,
+            drawW: 250,
+            drawH: 125,
+            cornerScale: 0.25,
+        });
+
+        // Invalid dimensions or non-finite frame return null
+        assert.equal(computeOverviewBackdropBox(null, null, 200, 100), null);
+        assert.equal(computeOverviewBackdropBox({ x: 0, y: 0, width: 0, height: 100 }, null, 200, 100), null);
+        assert.equal(computeOverviewBackdropBox({ x: Number.NaN, y: 0, width: 100, height: 100 }, null, 200, 100), null);
+        assert.equal(computeOverviewBackdropBox({ x: 0, y: 0, width: 100, height: 100 }, null, 0, 100), null);
+        assert.equal(computeOverviewBackdropBox({ x: 0, y: 0, width: 100, height: 100 }, null, 200, -5), null);
+    });
+
+    it('normalizes Overview edge-fade uniforms safely', () => {
+        const disabled = {
+            leftStart: 0,
+            leftEnd: 0,
+            rightStart: 1,
+            rightEnd: 1,
+            leftActive: false,
+            rightActive: false,
+            strength: 0,
+        };
+        assert.deepEqual(normalizeEdgeFadeParams(null), disabled);
+        assert.deepEqual(normalizeEdgeFadeParams(undefined), disabled);
+        assert.deepEqual(normalizeEdgeFadeParams({ strength: 0, leftActive: true }), disabled);
+        assert.deepEqual(normalizeEdgeFadeParams({ strength: -0.5, rightActive: true }), disabled);
+        assert.deepEqual(normalizeEdgeFadeParams({ strength: Number.NaN, leftActive: true }), disabled);
+
+        assert.deepEqual(
+            normalizeEdgeFadeParams({
+                leftStart: -0.1,
+                leftEnd: 0.2,
+                rightStart: 0.8,
+                rightEnd: 1.1,
+                leftActive: 1,
+                rightActive: 0,
+                strength: 1.8,
+            }),
+            {
+                leftStart: -0.1,
+                leftEnd: 0.2,
+                rightStart: 0.8,
+                rightEnd: 1.1,
+                leftActive: true,
+                rightActive: false,
+                strength: 1,
+            }
+        );
+
+        assert.deepEqual(
+            normalizeEdgeFadeParams({
+                leftStart: Number.NaN,
+                leftEnd: Number.POSITIVE_INFINITY,
+                rightStart: undefined,
+                rightEnd: null,
+                leftActive: false,
+                rightActive: true,
+                strength: 0.4,
+            }),
+            {
+                leftStart: 0,
+                leftEnd: 0,
+                rightStart: 1,
+                rightEnd: 1,
+                leftActive: false,
+                rightActive: true,
+                strength: 0.4,
+            }
+        );
     });
 });

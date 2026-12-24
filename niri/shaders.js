@@ -17,66 +17,6 @@ export function setIntUniform(effect, name, val) {
 }
 
 /**
- * Progressive crop-on-grow / crossfade-on-shrink shader via Clutter.ShaderEffect + Cogl.Snippet.
- */
-export const NiriResizeCropEffect = GObject.registerClass({
-    GTypeName: 'PapelWMNiriResizeCropEffect',
-}, class NiriResizeCropEffect extends Clutter.ShaderEffect {
-    constructor() {
-        super();
-        this._clipRatioX = 1.0;
-        this._clipRatioY = 1.0;
-        this._alpha = 1.0;
-    }
-
-    setCrop(clipRatioX, clipRatioY, alpha) {
-        this._clipRatioX = Math.max(0.0, Math.min(1.0, clipRatioX));
-        this._clipRatioY = Math.max(0.0, Math.min(1.0, clipRatioY));
-        this._alpha = Math.max(0.0, Math.min(1.0, alpha));
-        const actor = this.get_actor();
-        if (actor) {
-            this.queue_repaint();
-            actor.queue_redraw();
-        }
-    }
-
-    vfunc_get_static_snippet() {
-        const declarations = `
-            uniform sampler2D tex;
-            uniform float u_clip_x;
-            uniform float u_clip_y;
-            uniform float u_alpha;
-        `;
-        const code = `
-            vec2 uv = cogl_tex_coord_in[0].xy;
-            if (uv.x > u_clip_x || uv.y > u_clip_y) {
-                cogl_color_out = vec4(0.0);
-            } else {
-                float edgeX = u_clip_x <= 0.001 ? 0.0
-                    : (u_clip_x >= 0.999 ? 1.0
-                        : 1.0 - smoothstep(max(0.0, u_clip_x - 0.002), u_clip_x, uv.x));
-                float edgeY = u_clip_y <= 0.001 ? 0.0
-                    : (u_clip_y >= 0.999 ? 1.0
-                        : 1.0 - smoothstep(max(0.0, u_clip_y - 0.002), u_clip_y, uv.y));
-                vec4 sampleColor = texture2D(tex, uv);
-                cogl_color_out = sampleColor * cogl_color_in * (u_alpha * edgeX * edgeY);
-            }
-        `;
-        const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, declarations, null);
-        snippet.set_replace(code);
-        return snippet;
-    }
-
-    vfunc_paint_target(node, paintContext) {
-        setIntUniform(this, 'tex', 0);
-        setFloatUniform(this, 'u_clip_x', this._clipRatioX);
-        setFloatUniform(this, 'u_clip_y', this._clipRatioY);
-        setFloatUniform(this, 'u_alpha', this._alpha);
-        super.vfunc_paint_target(node, paintContext);
-    }
-});
-
-/**
  * Horizontal edge-fade shader for overflowing Overview window previews via Clutter.ShaderEffect + Cogl.Snippet.
  */
 export const NiriOverviewEdgeFadeEffect = GObject.registerClass({

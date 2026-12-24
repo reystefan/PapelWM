@@ -7,6 +7,9 @@ export {
     cancelWindowResize,
     isWindowResizing,
     getResizeTarget,
+    getAvailableBackends,
+    getActiveBackendId,
+    setResizeBackend,
 } from './manualResize.js';
 
 let host = null;

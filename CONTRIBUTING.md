@@ -12,15 +12,15 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
   - `shared/settings.js`, `shared/workspace.js`, `shared/acceleratorparse.js`, `shared/lib.js`.
 - **`core/`**: Pure-JS state/signal primitives and window lifecycle helpers:
   - `core/windowState.js`, `core/signals.js`, `core/utils.js`, `core/windowStabilizer.js`.
-- **`niri/`**: Analytical spring motion engine, GPU shaders, and manual resize transitions:
-  - `niri/math.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
+- **`niri/`**: Analytical spring motion engine, GPU shaders, and modular manual resize transitions:
+  - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
 - **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, interactive mini-minimap, and DnD:
   - `overview/dropTarget.js` (pure JS), `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`, `overview/stripState.js`, `overview/overviewDnd.js`, `overview/overviewLayout.js`.
 - **`tiling/`**: Core scrollable tiling engine, scratch layer, move/grab handling, navigator, and app launchers.
 - **`ui/`**: Topbar menu/workspace pill, tiling minimap, edge stack overlays, live Alt-Tab, and workspace backgrounds.
 - **`shell/`**: Reversible Shell/Mutter monkey patches (`shell/patches.js` with scope tracking), keybindings, gestures, and local pointer watcher.
 - **`prefs/`**: GTK4/Adwaita preferences panes and `.ui` templates.
-- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`niri/math.js`, `core/windowState.js`, `core/signals.js`, `overview/dropTarget.js`, `shared/schema.js`).
+- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`niri/math.js`, `niri/resizeMath.js`, `core/windowState.js`, `core/signals.js`, `overview/dropTarget.js`, `shared/schema.js`).
 - **`scripts/`**: Static verification (`scripts/check.sh`, `scripts/check-graph.mjs`).
 
 ## Development & Verification Workflow
@@ -69,8 +69,9 @@ make release
 - **UUID**: `papelwm@reystefan.github.com`
 - **Slug (`shared/schema.js`)**: `papelwm` (user config dir `~/.config/papelwm/`)
 - **GSettings Schema**: `org.gnome.shell.extensions.papelwm` (`schemas/org.gnome.shell.extensions.papelwm.gschema.xml`)
-- **All 20 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit, unique, and matched 1:1 with `prefs/*.ui` templates/objects:
-  - `niri/shaders.js` (2): `PapelWMNiriResizeCropEffect`, `PapelWMNiriOverviewEdgeFadeEffect`
+- **All 22 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit, unique, and matched 1:1 with `prefs/*.ui` templates/objects:
+  - `core/blurCompat.js` (3): `PapelWMXrayCacheEffect`, `PapelWMPipelineCaptureEffect`, `PapelWMXrayBackdrop`
+  - `niri/shaders.js` (1): `PapelWMNiriOverviewEdgeFadeEffect`
   - `ui/background.js` (2): `PapelWMBackground`, `PapelWMBackgroundAnimation`
   - `ui/topbar.js` (7): `PapelWMPopupMenuEntry`, `PapelWMBaseIcon`, `PapelWMFocusIcon`, `PapelWMFocusButton`, `PapelWMOpenPositionIcon`, `PapelWMOpenPositionButton`, `PapelWMWorkspaceMenu`
   - `ui/liveAltTab.js` (1): `PapelWMLiveAltTab`

@@ -5,7 +5,6 @@ export {
 } from './math.js';
 
 export {
-    NiriResizeCropEffect,
     NiriOverviewEdgeFadeEffect,
 } from './shaders.js';
 

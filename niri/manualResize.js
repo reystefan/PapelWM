@@ -24,7 +24,7 @@ import { driver as NiriDriver, animationsAllowed } from './driver.js';
  * @property {(ctx: object) => void} onBufferUpdated Called on subsequent `size-changed`/`damaged` metric updates.
  * @property {(ctx: object) => void} onRetarget Called when a resize is interrupted and retargeted in-place.
  * @property {(ctx: object, curW: number, curH: number, clampedProgress: number) => void} update Per-frame visual update driven by spring tracks.
- * @property {(ctx: object) => void} destroy Synchronous unconditional cleanup (must restore/thaw actor even if `ctx.overlayDestroyed` is true).
+ * @property {(ctx: object) => void} destroy Synchronous unconditional cleanup (must release backend resources even if `ctx.overlayDestroyed` is true).
  */
 
 export const DEFAULT_RESIZE_BACKEND = 'gnome';
@@ -175,12 +175,12 @@ export function syncOverlaySelection(clone, metaWindow, w, h) {
         return;
 
     clone.set_size(w, h);
-    if (clone.shade) {
+    if (clone.shade?.visible) {
         clone.shade.set_position(-1, -1);
         clone.shade.set_size(w + 2, h + 2);
     }
 
-    if (clone.first_child?.name === 'selection') {
+    if (Settings.prefs.selection_border_size > 0 && clone.first_child?.name === 'selection') {
         const selection = clone.first_child;
         const vMax = metaWindow.maximized_vertically;
         const hMax = metaWindow.maximized_horizontally;
@@ -275,8 +275,8 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
     clearWaitTimer(state);
     disconnectStateSignals(state);
 
-    // Always tear down backend state first so balanced invariants (e.g. actor.thaw())
-    // execute unconditionally on every exit path, even when overlay is already destroyed.
+    // Always tear down backend state first so cleanup invariants run
+    // unconditionally on every exit path, even when overlay is already destroyed.
     state.backend?.destroy(state);
 
     if (!state.overlayDestroyed) {
@@ -464,7 +464,7 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
 }
 
 function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clampedH, destX, destY, cropOnGrow, fromLayout) {
-    // Reuse the live overlay in-place because the real actor is hidden/frozen during resize
+    // Reuse the live overlay in-place because the real actor is hidden during resize
     const vx0 = NiriDriver.getVelocity(existing.overlay, '_niri_resize_w');
     const vy0 = NiriDriver.getVelocity(existing.overlay, '_niri_resize_h');
     const vPosX0 = existing.isTiled ? 0.0 : NiriDriver.getVelocity(existing.overlay, '_niri_resize_x');
@@ -655,7 +655,7 @@ function createResizeOverlayState(
     }
 
     // Initialize backend AFTER state registration and signal hooks so any teardown
-    // path (including actor.thaw()) is guaranteed to run.
+    // path is guaranteed to run cleanly.
     state.backend.create(state);
 
     return state;
@@ -717,7 +717,10 @@ function startResizeSprings(state, startW, startH, clampedW, clampedH, startX, s
                     return;
                 state.curW = w;
                 state.progressW = cp;
-                syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
+                // _niri_resize_h is always registered after _niri_resize_w on state.overlay and
+                // runs later in the same _tick(), so let it flush syncFrameUi once with both axes.
+                if (!NiriDriver.isAnimating(state.overlay, '_niri_resize_h'))
+                    syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
             },
             onComplete: () => {
                 doneW = true;
@@ -798,20 +801,25 @@ function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
     if (!space || space.indexOf(metaWindow) === -1)
         return;
 
+    const hasMoveTo = Boolean(bridge?.move_to);
     const layoutOptions = {
         preset: NIRI_PRESETS.windowResize,
         ensure: false,
         centerIfOne: false,
+        skipMoveDone: hasMoveTo,
     };
     if (customAllocators)
         layoutOptions.customAllocators = customAllocators;
     space.layout(true, layoutOptions);
 
+    if (!hasMoveTo)
+        return;
+
     const workArea = space.workArea();
     const viewX = space.length === 1
         ? workArea.x + Math.round((workArea.width - clampedW) / 2)
         : (bridge ? bridge.ensuredX(metaWindow, space) : 0);
-    bridge?.move_to(space, metaWindow, {
+    bridge.move_to(space, metaWindow, {
         x: viewX,
         animate: true,
         preset: NIRI_PRESETS.windowResize,

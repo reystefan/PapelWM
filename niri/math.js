@@ -175,6 +175,16 @@ export class SpringSolver {
     }
 }
 
+export const MAX_FIRST_TICK_SEC = 1.0 / 60.0;
+
+export function computeTrackStepSec(deltaUs, firstTick, slowDown = 1.0) {
+    let dtSec = Math.max(0.0, deltaUs / 1e6);
+    if (firstTick)
+        dtSec = Math.min(dtSec, MAX_FIRST_TICK_SEC);
+    const safeSlowDown = slowDown > 0 ? slowDown : 1.0;
+    return dtSec / safeSlowDown;
+}
+
 export function clutterPropName(prop) {
     return prop.replaceAll('_', '-');
 }

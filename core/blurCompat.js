@@ -2135,12 +2135,15 @@ function ensureBackdropOrderInClone(clone, backdrop) {
         return;
 
     const first = clone.first_child;
-    if (first && first.name === 'selection')
-        clone.set_child_above_sibling(backdrop, first);
-    else if (clone.cloneActor && clone.cloneActor.get_parent() === clone)
-        clone.set_child_below_sibling(backdrop, clone.cloneActor);
-    else
+    if (first && first.name === 'selection') {
+        if (first.get_next_sibling() !== backdrop)
+            clone.set_child_above_sibling(backdrop, first);
+    } else if (clone.cloneActor && clone.cloneActor.get_parent() === clone) {
+        if (clone.cloneActor.get_previous_sibling() !== backdrop)
+            clone.set_child_below_sibling(backdrop, clone.cloneActor);
+    } else if (first !== backdrop) {
         clone.set_child_below_sibling(backdrop, null);
+    }
 }
 
 function insertBackdropInClone(clone, backdrop) {

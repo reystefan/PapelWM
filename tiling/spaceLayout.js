@@ -212,6 +212,7 @@ export function layoutSpace(space, animate = true, options = {}) {
     const ensure = options?.ensure ?? true;
     const allocators = options?.customAllocators;
     const centerIfOne = options?.centerIfOne ?? true;
+    const skipMoveDone = options?.skipMoveDone ?? false;
     const callback = options?.callback;
     const preset = options?.preset || NIRI_PRESETS.windowMovement;
     const viewPreset = options?.preset || NIRI_PRESETS.horizontalViewMovement;
@@ -325,7 +326,6 @@ export function layoutSpace(space, animate = true, options = {}) {
     x += gap;
 
     space.startAnimate();
-    space._inLayout = false;
     let oldWidth = space.cloneContainer.width;
     let min = workArea.x;
     let auto = (space.targetX + oldWidth >= min + workArea.width && space.targetX <= 0) ||
@@ -355,9 +355,12 @@ export function layoutSpace(space, animate = true, options = {}) {
             });
         }
     }
+    // Keep _inLayout true through the springTo above so a synchronous no-op
+    // onComplete cannot trigger moveDone() before move_to()/skipMoveDone decides.
+    space._inLayout = false;
     if (animate && ensure) {
         ensureViewport(space.selectedWindow, space, { preset: options?.preset });
-    } else {
+    } else if (!skipMoveDone) {
         space.moveDone();
     }
 

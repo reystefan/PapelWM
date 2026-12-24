@@ -7,6 +7,7 @@ import {
     EasingCurves,
     SpringSolver,
     clutterPropName,
+    computeTrackStepSec,
     snapValue,
 } from './math.js';
 
@@ -229,6 +230,7 @@ export class NiriMotionDriver {
             solver,
             lastUs: GLib.get_monotonic_time(),
             elapsedSec: 0.0,
+            firstTick: true,
             lastValue: currentVal,
             lastVelocity: v0,
             target,
@@ -341,13 +343,11 @@ export class NiriMotionDriver {
 
                 // Timeline already wraps at 1000 ms and scales delta internally; integrate
                 // monotonic wall-clock delta once so slow_down_factor is never squared.
-                let dtSec = Math.max(0.0, (nowUs - track.lastUs) / 1e6);
+                const stepSec = computeTrackStepSec(nowUs - track.lastUs, track.firstTick, slowDown);
                 track.lastUs = nowUs;
-                if (track.kind === 'easing' && track.firstTick) {
-                    dtSec = Math.min(dtSec, 1.0 / 60.0);
+                if (track.firstTick)
                     track.firstTick = false;
-                }
-                track.elapsedSec += dtSec / slowDown;
+                track.elapsedSec += stepSec;
 
                 let value;
                 let progress;

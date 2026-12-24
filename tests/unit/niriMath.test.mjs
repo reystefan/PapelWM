@@ -5,7 +5,9 @@ import {
     NIRI_PRESETS,
     EasingCurves,
     SpringSolver,
+    MAX_FIRST_TICK_SEC,
     clutterPropName,
+    computeTrackStepSec,
     snapValue,
 } from '../../niri/math.js';
 
@@ -297,6 +299,50 @@ describe('NIRI_PRESETS', () => {
                 assert.fail(`Unexpected preset kind for ${name}: ${preset.kind}`);
             }
         }
+    });
+});
+
+describe('computeTrackStepSec', () => {
+    it('caps firstTick stalls to 1/60s while preserving smaller high-refresh deltas', () => {
+        assert.equal(computeTrackStepSec(50_000, true, 1.0), MAX_FIRST_TICK_SEC);
+        assert.equal(computeTrackStepSec(120_000, true, 1.0), MAX_FIRST_TICK_SEC);
+        assert.equal(computeTrackStepSec(8_333, true, 1.0), 8_333 / 1e6);
+        assert.equal(computeTrackStepSec(50_000, false, 1.0), 0.05);
+    });
+
+    it('clamps non-positive deltas and applies slowDown once with safe fallback', () => {
+        assert.equal(computeTrackStepSec(0, true, 1.0), 0);
+        assert.equal(computeTrackStepSec(-10_000, true, 1.0), 0);
+        assert.equal(computeTrackStepSec(-10_000, false, 2.0), 0);
+        assert.equal(computeTrackStepSec(120_000, true, 3.0), MAX_FIRST_TICK_SEC / 3.0);
+        assert.equal(computeTrackStepSec(30_000, false, 3.0), 0.01);
+        assert.equal(computeTrackStepSec(10_000, false, 0), 0.01);
+        assert.equal(computeTrackStepSec(10_000, false, -1), 0.01);
+    });
+
+    it('prevents large first-frame spring jumps after setup/commit stalls while keeping C1 velocity', () => {
+        const preset = NIRI_PRESETS.windowResize;
+        const solver = new SpringSolver({ from: 700, to: 1000, ...preset });
+
+        const cappedStep = computeTrackStepSec(60_000, true, 1.0);
+        const uncappedStep = computeTrackStepSec(60_000, false, 1.0);
+
+        const cappedRes = solver.evaluate(cappedStep);
+        const uncappedRes = solver.evaluate(uncappedStep);
+
+        assert.ok(cappedRes.progress < 0.1, `expected capped first tick < 10%, got ${cappedRes.progress}`);
+        assert.ok(uncappedRes.progress > 0.4, `expected uncapped 60ms jump > 40%, got ${uncappedRes.progress}`);
+
+        // Retarget preserving velocity after capped first tick
+        const retargeted = new SpringSolver({
+            from: cappedRes.value,
+            to: 600,
+            initialVelocity: cappedRes.velocity,
+            ...preset,
+        });
+        const atZero = retargeted.evaluate(0);
+        assert.equal(atZero.value, cappedRes.value);
+        assert.equal(atZero.velocity, cappedRes.velocity);
     });
 });
 

@@ -2,21 +2,6 @@ import Clutter from 'gi://Clutter';
 
 import { computeScaledCsdTransform } from './resizeMath.js';
 
-function freezeActor(backendState, actor) {
-    if (!backendState.frozen && actor && !actor.is_destroyed()) {
-        actor.freeze();
-        backendState.frozen = true;
-    }
-}
-
-function thawActor(backendState, actor) {
-    if (!backendState.frozen)
-        return;
-    backendState.frozen = false;
-    if (actor && !actor.is_destroyed())
-        actor.thaw();
-}
-
 /**
  * Create the GNOME Shell 51-style resize visual backend.
  *
@@ -25,9 +10,12 @@ function thawActor(backendState, actor) {
  * matching GNOME Shell's `_prepareAnimationInfo` / `_sizeChangedWindow`
  * cross-scale technique while driven by PapelWM's `NiriMotionDriver` springs:
  * - Zero custom shaders, zero `Clutter.ShaderEffect`, zero per-frame FBOs.
- * - Keeps `nextClone` at `opacity: 1` behind `prevSnapshot` while waiting for
- *   the first Wayland commit so Mutter 51 continues delivering `wl_surface.frame`.
- * - Enforces a strict balanced `freeze()` / `thaw()` invariant across all exit paths.
+ * - Keeps `nextClone` at `opacity: 1` behind `prevSnapshot` (`opacity: 255`)
+ *   while waiting for the first Wayland commit so Mutter 51 continues issuing
+ *   `wl_surface.frame` callbacks.
+ * - Omits `actor.freeze()` / `thaw()` because the real `Meta.WindowActor` is
+ *   already hidden behind the opaque snapshot, letting `actor::damaged` signal
+ *   immediately without deferring surface flush to the spring launch frame.
  *
  * @returns {import('./manualResize.js').ResizeBackend}
  */
@@ -60,15 +48,11 @@ export function createGnomeResizeBackend() {
             ctx.overlay.add_child(nextClone);
             ctx.overlay.add_child(ctx.prevSnapshot);
 
-            const backendState = {
+            ctx.backendState = {
                 nextClone,
                 prevSnapshot: ctx.prevSnapshot,
-                frozen: false,
                 keepNextVisible: false,
             };
-            ctx.backendState = backendState;
-
-            freezeActor(backendState, ctx.actor);
         },
 
         onBufferReady(ctx) {
@@ -76,7 +60,6 @@ export function createGnomeResizeBackend() {
             if (!backendState || ctx.overlayDestroyed)
                 return;
 
-            thawActor(backendState, ctx.actor);
             backendState.nextClone.set_size(ctx.nextBufW, ctx.nextBufH);
             backendState.nextClone.opacity = 255;
             this.update(ctx, ctx.curW, ctx.curH, ctx.lastClampedProgress);
@@ -87,7 +70,6 @@ export function createGnomeResizeBackend() {
             if (!backendState || ctx.overlayDestroyed)
                 return;
 
-            thawActor(backendState, ctx.actor);
             backendState.nextClone.set_size(ctx.nextBufW, ctx.nextBufH);
             this.update(ctx, ctx.curW, ctx.curH, ctx.lastClampedProgress);
         },
@@ -99,7 +81,6 @@ export function createGnomeResizeBackend() {
 
             if (ctx.springsStarted) {
                 backendState.keepNextVisible = true;
-                thawActor(backendState, ctx.actor);
                 backendState.prevSnapshot.opacity = 0;
                 backendState.nextClone.opacity = 255;
             } else {
@@ -158,7 +139,6 @@ export function createGnomeResizeBackend() {
             if (!backendState)
                 return;
 
-            thawActor(backendState, ctx.actor);
             if (!ctx.overlayDestroyed && backendState.nextClone)
                 backendState.nextClone.source = null;
             ctx.backendState = null;

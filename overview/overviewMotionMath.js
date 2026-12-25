@@ -77,3 +77,28 @@ export function applySlotOffset(targetX, targetY, offsetX, offsetY, scale) {
         y: targetY + offsetY * safeScale,
     };
 }
+
+/**
+ * Return only slots whose WindowPreview is still registered in `liveWindows`.
+ * Preserves the original array instance when all slots are live.
+ * @param {Array<Array<unknown>>} slots
+ * @param {{ has: (key: unknown) => boolean } | null | undefined} liveWindows
+ * @returns {Array<Array<unknown>>}
+ */
+export function filterLiveWindowSlots(slots, liveWindows) {
+    if (!Array.isArray(slots) || !liveWindows)
+        return slots;
+
+    let filtered = null;
+    for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        const preview = slot ? slot[4] : null;
+        if (preview && liveWindows.has(preview)) {
+            if (filtered)
+                filtered.push(slot);
+        } else if (!filtered) {
+            filtered = slots.slice(0, i);
+        }
+    }
+    return filtered ?? slots;
+}

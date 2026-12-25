@@ -15,6 +15,7 @@ import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
+import { filterLiveWindowSlots } from './overviewMotionMath.js';
 import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
@@ -503,12 +504,14 @@ function registerLayoutOverrides() {
                 width: containerBox.get_width(),
                 height: containerBox.get_height(),
             };
-            const slots = this._layoutStrategy.computeWindowSlots(this._layout, availArea);
+            const slots = filterLiveWindowSlots(
+                this._layoutStrategy.computeWindowSlots(this._layout, availArea),
+                this._windows
+            );
             for (const slot of slots) {
-                const preview = slot?.[4];
-                if (preview &&
-                    (OverviewResize.isResizingPreview(preview) || OverviewSlotMotion.isAnimatingPreview(preview)) &&
-                    this._windows?.get(preview)?.currentTransition) {
+                const preview = slot[4];
+                if ((OverviewResize.isResizingPreview(preview) || OverviewSlotMotion.isAnimatingPreview(preview)) &&
+                    this._windows.get(preview).currentTransition) {
                     preview.remove_transition('allocation');
                 }
             }
@@ -524,7 +527,7 @@ function registerLayoutOverrides() {
             return slots;
         }
 
-        const slots = orig.call(this, containerBox);
+        const slots = filterLiveWindowSlots(orig.call(this, containerBox), this._windows);
         if (Main.overview.visible) {
             const ws = this._container?.get_parent();
             if (ws instanceof Workspace.Workspace)
@@ -538,6 +541,10 @@ function registerLayoutOverrides() {
     for (const methodName of ['syncStacking', 'removeWindow']) {
         installPrototypeOverride(Workspace.WorkspaceLayout, methodName, savedOrig => function(...args) {
             const orig = host?.getSavedPrototype(Workspace.WorkspaceLayout, methodName) ?? savedOrig;
+            if (methodName === 'removeWindow' && workspaceStates && args[0]) {
+                OverviewResize.finishForPreview(args[0], { rebuildTopology: false });
+                OverviewSlotMotion.finishForPreview(args[0]);
+            }
             const result = orig.apply(this, args);
             if (workspaceStates && Main.overview.visible && !Main.overview.closing)
                 consumeNeedsLayoutIfAnimated(this);

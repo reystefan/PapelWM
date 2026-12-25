@@ -434,6 +434,12 @@ export function isAnimatingPreview(preview) {
  */
 export function finishForPreview(preview) {
     commitHeldPreviews?.delete(preview);
+    if (pendingSnapshots && preview) {
+        for (const [ws, wsSnapshot] of pendingSnapshots) {
+            if (wsSnapshot.delete(preview) && wsSnapshot.size === 0)
+                pendingSnapshots.delete(ws);
+        }
+    }
     removeMotion(preview);
 }
 

@@ -597,8 +597,11 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             state.scrollX = scrollX;
         }
 
+        const liveWindows = this._layoutManager?._windows ?? null;
         const slots = [];
         const pushEntry = entry => {
+            if (liveWindows && !liveWindows.has(entry.preview))
+                return;
             const offset = state?.windowOffsets?.get(entry.metaWindow);
             const ox = offset?.x ?? 0;
             const oy = offset?.y ?? 0;
@@ -649,6 +652,8 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
         if (state?.workspace && !layout.isDraggingThisSpace)
             OverviewSlotMotion.clearPendingSnapshot(state.workspace);
         for (const entry of layout.floatingEntries) {
+            if (liveWindows && !liveWindows.has(entry.preview))
+                continue;
             slots.push([
                 area.x + entry.x * baseScale,
                 area.y + entry.y * baseScale,

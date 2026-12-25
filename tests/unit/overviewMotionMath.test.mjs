@@ -7,6 +7,7 @@ import {
     projectVisualOriginToStripOffset,
     shouldAnimateOffset,
     applySlotOffset,
+    filterLiveWindowSlots,
 } from '../../overview/overviewMotionMath.js';
 
 describe('overview/overviewMotionMath', () => {
@@ -77,5 +78,49 @@ describe('overview/overviewMotionMath', () => {
         assert.equal(shouldAnimateOffset(0, -2.0, 0.55), true);  // 1.1 px on screen
         assert.equal(shouldAnimateOffset(0.5, 0.5, 0.8), false);
         assert.equal(shouldAnimateOffset(1.5, 0, 0.8), true);
+    });
+
+    it('filters out slots whose previews are no longer in liveWindows', () => {
+        const a = { id: 'a' };
+        const b = { id: 'b' };
+        const c = { id: 'c' };
+        const slotA = [0, 0, 100, 100, a];
+        const slotB = [120, 0, 100, 100, b];
+        const slotC = [240, 0, 100, 100, c];
+        const allSlots = [slotA, slotB, slotC];
+
+        // All live: preserves the exact same array instance
+        const allLive = new Map([[a, {}], [b, {}], [c, {}]]);
+        assert.equal(filterLiveWindowSlots(allSlots, allLive), allSlots);
+
+        // First removed
+        assert.deepEqual(
+            filterLiveWindowSlots(allSlots, new Map([[b, {}], [c, {}]])),
+            [slotB, slotC]
+        );
+
+        // Middle removed
+        assert.deepEqual(
+            filterLiveWindowSlots(allSlots, new Map([[a, {}], [c, {}]])),
+            [slotA, slotC]
+        );
+
+        // Last removed
+        assert.deepEqual(
+            filterLiveWindowSlots(allSlots, new Map([[a, {}], [b, {}]])),
+            [slotA, slotB]
+        );
+
+        // Only slot removed
+        assert.deepEqual(
+            filterLiveWindowSlots([slotA], new Map()),
+            []
+        );
+
+        // Empty array and null/undefined liveWindows return original array safely
+        const empty = [];
+        assert.equal(filterLiveWindowSlots(empty, new Map()), empty);
+        assert.equal(filterLiveWindowSlots(allSlots, null), allSlots);
+        assert.equal(filterLiveWindowSlots(allSlots, undefined), allSlots);
     });
 });

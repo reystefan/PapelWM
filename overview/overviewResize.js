@@ -6,6 +6,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import * as BlurCompat from '../core/blurCompat.js';
 import * as WindowState from '../core/windowState.js';
 import { NIRI_PRESETS } from '../niri/math.js';
 import { isResizeCommitReady, shouldIgnoreLayoutResize } from '../niri/resizeMath.js';
@@ -229,22 +230,30 @@ function createPreviewResizeState(
     startW, startH, clampedW, clampedH
 ) {
     const windowContainer = preview.window_container;
+    const preparedBlurSnapshot = BlurCompat.prepareResizeSnapshot(metaWindow);
     const prevSnapshot = captureWindowSnapshot(actor, null, windowContainer);
-    if (!prevSnapshot)
+    if (!prevSnapshot) {
+        if (preparedBlurSnapshot)
+            BlurCompat.restoreResizeSnapshot(metaWindow);
         return null;
+    }
+    if (preparedBlurSnapshot)
+        BlurCompat.scheduleOverviewSyncForWorkspace(workspace);
 
     const stripScale = stripState.scale > 0 ? stripState.scale : 1.0;
 
     const overlayContainer = new Clutter.Actor({
         name: RESIZE_HOST_NAME,
+        x: 0,
+        y: 0,
         reactive: false,
         clip_to_allocation: false,
         pivot_point: new Graphene.Point({ x: 0.5, y: 0.5 }),
     });
     Shell.util_set_hidden_from_pick(overlayContainer, true);
     overlayContainer.add_constraint(new Clutter.BindConstraint({
-        source: windowContainer,
-        coordinate: Clutter.BindCoordinate.ALL,
+        source: preview,
+        coordinate: Clutter.BindCoordinate.SIZE,
     }));
     const scaleXBinding = windowContainer.bind_property(
         'scale-x', overlayContainer, 'scale-x', GObject.BindingFlags.SYNC_CREATE

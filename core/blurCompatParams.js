@@ -630,3 +630,33 @@ export function normalizeEdgeFadeParams(fade) {
         strength,
     };
 }
+
+/**
+ * Decide whether an Overview WindowPreview backdrop entry needs to be created
+ * or resynchronized against the current workspace, cache, and BMS blur actor.
+ * @param {{
+ *   hasExisting: boolean,
+ *   sameWorkspace: boolean,
+ *   sameMonitor: boolean,
+ *   samePipelineId: boolean,
+ *   sameShouldDelegate: boolean,
+ *   sameRadius: boolean,
+ *   blurActorSuppressed: boolean,
+ *   hasCache: boolean,
+ *   cacheBgMismatch: boolean,
+ * }} state
+ * @returns {boolean}
+ */
+export function shouldResyncOverviewEntry(state) {
+    if (!state || typeof state !== 'object')
+        return true;
+    return !state.hasExisting ||
+        !state.sameWorkspace ||
+        !state.sameMonitor ||
+        !state.samePipelineId ||
+        !state.sameShouldDelegate ||
+        !state.sameRadius ||
+        !state.blurActorSuppressed ||
+        !state.hasCache ||
+        Boolean(state.cacheBgMismatch);
+}

@@ -32,6 +32,7 @@ import {
     createBlurFallbackTracker,
     computeOverviewBackdropBox,
     normalizeEdgeFadeParams,
+    shouldResyncOverviewEntry,
 } from '../../core/blurCompatParams.js';
 
 describe('core/blurCompatParams', () => {
@@ -590,5 +591,39 @@ describe('core/blurCompatParams', () => {
                 strength: 0.4,
             }
         );
+    });
+
+    it('detects when an Overview backdrop entry requires resync', () => {
+        const synced = {
+            hasExisting: true,
+            sameWorkspace: true,
+            sameMonitor: true,
+            samePipelineId: true,
+            sameShouldDelegate: true,
+            sameRadius: true,
+            blurActorSuppressed: true,
+            hasCache: true,
+            cacheBgMismatch: false,
+        };
+        assert.equal(shouldResyncOverviewEntry(synced), false);
+
+        for (const key of [
+            'hasExisting',
+            'sameWorkspace',
+            'sameMonitor',
+            'samePipelineId',
+            'sameShouldDelegate',
+            'sameRadius',
+            'blurActorSuppressed',
+            'hasCache',
+        ]) {
+            assert.equal(
+                shouldResyncOverviewEntry({ ...synced, [key]: false }),
+                true,
+                `expected ${key}=false to trigger resync`
+            );
+        }
+        assert.equal(shouldResyncOverviewEntry({ ...synced, cacheBgMismatch: true }), true);
+        assert.equal(shouldResyncOverviewEntry(null), true);
     });
 });

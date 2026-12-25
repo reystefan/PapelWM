@@ -33,6 +33,7 @@ import {
     hasNonDefaultPipelineEffects,
     normalizeEdgeFadeParams,
     resolveCornerConfig,
+    shouldResyncOverviewEntry,
 } from './blurCompatParams.js';
 import {
     BMS_EXTENSION_UUID,
@@ -875,6 +876,7 @@ let gsettingsSignalIds = [];
 let tiledBackdrops = null;
 let floatingBackdrops = null;
 let overviewBackdrops = null;
+let overviewEdgeFades = null;
 let spaceCaches = null;
 let overviewCaches = null;
 let suppressedBlurActors = null;
@@ -1016,6 +1018,7 @@ function executeTripTeardown(shouldNotify) {
     cancelDeferredWork();
 
     destroyAllBackdrops();
+    overviewEdgeFades?.clear();
     destroyAllSpaceCaches();
     destroyAllOverviewCaches();
 
@@ -1117,7 +1120,7 @@ function inspectWindowBlur(metaWindow) {
         const children = actor.get_children();
         for (const child of children) {
             const isSuppressed = child === suppressed;
-            if (!isSuppressed && (!child.visible || child.opacity <= 0))
+            if (!isSuppressed && (!child.visible || (child.opacity <= 0 && !child.get_transition('opacity'))))
                 continue;
 
             if (child.name === BMS_BLUR_ACTOR_NAME || child === metaWindow.blur_actor) {
@@ -1799,7 +1802,8 @@ function computeOverviewSampleRect(entry, backdrop, w, h) {
         return null;
 
     const frame = entry.metaWindow.get_frame_rect();
-    const bbox = entry.preview?.boundingBox ?? null;
+    const layoutWins = entry.preview.window_container.layout_manager.get_windows();
+    const bbox = layoutWins.length > 1 ? entry.preview.boundingBox : null;
     const box = computeOverviewBackdropBox(frame, bbox, w, h);
     if (!box)
         return null;
@@ -1846,14 +1850,18 @@ function syncOverviewPreview(workspace, preview) {
     }
 
     const blurInfo = inspectWindowBlur(metaWindow);
-    if (!blurInfo || blurInfo.isDynamic) {
+    if (!blurInfo) {
         destroyOverviewBackdrop(preview);
+        if (suppressedBlurActors?.has(metaWindow) && !hasOtherOverviewBackdropForWindow(metaWindow, preview))
+            restoreBmsBlurActor(metaWindow);
         return false;
     }
 
     const sourceMetaBackground = getWorkspaceMetaBackground(workspace);
     if (!sourceMetaBackground) {
         destroyOverviewBackdrop(preview);
+        if (suppressedBlurActors?.has(metaWindow) && !hasOtherOverviewBackdropForWindow(metaWindow, preview))
+            restoreBmsBlurActor(metaWindow);
         return false;
     }
 
@@ -1890,6 +1898,8 @@ function syncOverviewPreview(workspace, preview) {
         };
         const backdrop = new XrayBackdrop({
             name: BACKDROP_NAME,
+            x: 0,
+            y: 0,
             opacity: 255,
             reactive: false,
             pivot_point: new Graphene.Point({ x: 0.5, y: 0.5 }),
@@ -1898,8 +1908,8 @@ function syncOverviewPreview(workspace, preview) {
         });
         Shell.util_set_hidden_from_pick(backdrop, true);
         backdrop.add_constraint(new Clutter.BindConstraint({
-            source: windowContainer,
-            coordinate: Clutter.BindCoordinate.ALL,
+            source: preview,
+            coordinate: Clutter.BindCoordinate.SIZE,
         }));
         entry.scaleXBinding = windowContainer.bind_property(
             'scale-x', backdrop, 'scale-x', GObject.BindingFlags.SYNC_CREATE
@@ -1909,11 +1919,15 @@ function syncOverviewPreview(workspace, preview) {
         );
         backdrop.setBrightness(blurInfo.brightness);
         backdrop.setCorners(cornerConfig);
+        const savedFade = overviewEdgeFades?.get(preview);
+        if (savedFade)
+            backdrop.setEdgeFade(savedFade);
         preview.insert_child_below(backdrop, windowContainer);
 
         entry.backdrop = backdrop;
         entry.previewDestroyId = preview.connect('destroy', () => {
             entry.previewDestroyId = 0;
+            overviewEdgeFades?.delete(preview);
             destroyOverviewBackdrop(preview);
         });
         overviewBackdrops.set(preview, entry);
@@ -1932,7 +1946,7 @@ function syncOverviewPreview(workspace, preview) {
             if (oldParent)
                 oldParent.remove_child(entry.backdrop);
             preview.insert_child_below(entry.backdrop, windowContainer);
-        } else {
+        } else if (windowContainer.get_previous_sibling() !== entry.backdrop) {
             preview.set_child_below_sibling(entry.backdrop, windowContainer);
         }
         entry.backdrop.show();
@@ -2034,19 +2048,22 @@ function needsOverviewSync(workspace, slots) {
         const blurInfo = inspectWindowBlur(metaWindow);
         if (!isEnabled())
             return false;
-        if (!blurInfo || blurInfo.isDynamic) {
+        if (!blurInfo) {
             if (existing)
                 return true;
             continue;
         }
-        if (!existing ||
-            existing.workspace !== workspace ||
-            existing.monitorIndex !== workspace.monitorIndex ||
-            existing.pipelineId !== blurInfo.pipelineId ||
-            existing.shouldDelegate !== blurInfo.shouldDelegate ||
-            existing.radius !== blurInfo.radius ||
-            !cache ||
-            cacheBgMismatch)
+        if (shouldResyncOverviewEntry({
+            hasExisting: Boolean(existing),
+            sameWorkspace: existing?.workspace === workspace,
+            sameMonitor: existing?.monitorIndex === workspace.monitorIndex,
+            samePipelineId: existing?.pipelineId === blurInfo.pipelineId,
+            sameShouldDelegate: existing?.shouldDelegate === blurInfo.shouldDelegate,
+            sameRadius: existing?.radius === blurInfo.radius,
+            blurActorSuppressed: suppressedBlurActors?.get(metaWindow)?.blurActor === blurInfo.blurActor,
+            hasCache: Boolean(cache),
+            cacheBgMismatch,
+        }))
             return true;
     }
 
@@ -2101,9 +2118,9 @@ function scheduleOverviewSync(workspace = null, scanAll = false) {
 }
 
 /**
- * Schedule deferred Overview Static Blur synchronization if any preview on
- * @workspace requires creating, updating, or removing a backdrop. Safe to call
- * from layout allocation (`_getWindowSlots`) — strictly read-only.
+ * Schedule deferred Overview blur synchronization (Static and Dynamic) if any
+ * preview on @workspace requires creating, updating, or removing a backdrop.
+ * Safe to call from layout allocation (`_getWindowSlots`) — strictly read-only.
  * @param {object} workspace
  * @param {Array|null} [slots=null]
  */
@@ -2120,14 +2137,19 @@ export function scheduleOverviewSyncForWorkspace(workspace, slots = null) {
 }
 
 /**
- * Update horizontal edge-fade uniforms on an Overview Static Blur backdrop.
+ * Update horizontal edge-fade uniforms on an Overview blur backdrop.
  * Safe to call inside `_getWindowSlots` (updates uniforms only, no tree mutation).
  * @param {object} preview
  * @param {object|null} fadeParams
  */
 export function setOverviewBackdropEdgeFade(preview, fadeParams) {
+    const normalized = normalizeEdgeFadeParams(fadeParams);
+    if (normalized.strength > 0)
+        overviewEdgeFades?.set(preview, normalized);
+    else
+        overviewEdgeFades?.delete(preview);
     const entry = overviewBackdrops?.get(preview);
-    entry?.backdrop?.setEdgeFade(fadeParams);
+    entry?.backdrop?.setEdgeFade(normalized);
 }
 
 function ensureBackdropOrderInClone(clone, backdrop) {
@@ -2226,6 +2248,7 @@ function deactivateAllForOverview() {
         floatingBackdrops.clear();
     }
     destroyAllOverviewBackdrops({ restoreBms: false });
+    overviewEdgeFades?.clear();
     restoreAllSuppressedBlurActors();
     if (isEnabled())
         scheduleOverviewSync(null, true);
@@ -2239,6 +2262,7 @@ function handleOverviewHidden() {
     pendingOverviewWorkspaces?.clear();
     pendingOverviewScanAll = false;
     destroyAllOverviewBackdrops({ restoreBms: false });
+    overviewEdgeFades?.clear();
     restoreAllSuppressedBlurActors();
     destroyAllOverviewCaches();
 }
@@ -2260,6 +2284,7 @@ export function enable(extension) {
     tiledBackdrops = new Map();
     floatingBackdrops = new Set();
     overviewBackdrops = new Map();
+    overviewEdgeFades = new Map();
     spaceCaches = new Map();
     overviewCaches = new Map();
     suppressedBlurActors = new Map();
@@ -2328,6 +2353,7 @@ export function disable() {
     gsettings = null;
 
     destroyAllBackdrops();
+    overviewEdgeFades?.clear();
     destroyAllSpaceCaches();
     destroyAllOverviewCaches();
     clearSnippets();
@@ -2341,6 +2367,7 @@ export function disable() {
     tiledBackdrops = null;
     floatingBackdrops = null;
     overviewBackdrops = null;
+    overviewEdgeFades = null;
     spaceCaches = null;
     overviewCaches = null;
     suppressedBlurActors = null;
@@ -2367,12 +2394,15 @@ export function hasAnyBackdrops() {
 }
 
 /**
- * Return whether @metaWindow currently has a live, visible dynamic blur actor.
+ * Return whether @metaWindow currently has a live, visible dynamic blur actor
+ * that is not managed by BlurCompat's Overview xray backdrops.
  * @param {Meta.Window} metaWindow
  * @returns {boolean}
  */
 export function hasLiveDynamicBlur(metaWindow) {
     if (!isEnabled() || !metaWindow)
+        return false;
+    if (Main.overview.visible && !isBmsBlurOnOverviewDisabled())
         return false;
     const info = inspectWindowBlur(metaWindow);
     return Boolean(info && info.isDynamic && info.blurActor.visible);
@@ -2486,13 +2516,17 @@ export function destroySpaceCache(space) {
 }
 
 /**
- * Suppress BMS's blur actor before capturing a manual resize snapshot so the
- * snapshot does not bake in stale Static Blur or blank Dynamic Blur content.
+ * Suppress BMS's blur actor before capturing a manual or Overview resize snapshot
+ * so the snapshot does not bake in stale Static Blur or blank Dynamic Blur content.
  * @param {Meta.Window} metaWindow
  * @returns {boolean}
  */
 export function prepareResizeSnapshot(metaWindow) {
-    if (Main.overview.visible)
+    if (!isEnabled() || !metaWindow)
+        return false;
+    if (Main.overview.visible && isBmsBlurOnOverviewDisabled())
+        return false;
+    if (suppressedBlurActors?.has(metaWindow))
         return false;
     const info = inspectWindowBlur(metaWindow);
     if (!info)

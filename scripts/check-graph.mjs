@@ -32,6 +32,11 @@ const CYCLE_BASELINE = Object.freeze({
 // Refactored/new module directories must remain strictly acyclic (0 SCC participation).
 const PROTECTED_PREFIXES = ['niri/', 'overview/', 'core/', 'shared/'];
 
+// Soft line-count warning for runtime JS modules to keep reviews manageable.
+const FILE_LINE_WARNING_THRESHOLD = 700;
+// Excluded because it is an upstream GTK keyval lookup table port.
+const FILE_SIZE_WARN_EXCLUDED = new Set(['shared/acceleratorparse.js']);
+
 const BANNED_PATTERNS = [
     { label: 'eval(', regex: /\beval\s*\(/ },
     { label: 'new Function', regex: /\bnew\s+Function\b/ },
@@ -410,6 +415,12 @@ function collectReachableExternalImports(entryFile, graph, externalImports) {
     return { visitedCount: visited.size, found };
 }
 
+function countLines(src) {
+    if (src.length === 0)
+        return 0;
+    return src.split('\n').length - (src.endsWith('\n') ? 1 : 0);
+}
+
 function getLineNumber(text, index) {
     let line = 1;
     for (let i = 0; i < index; i++) {
@@ -599,9 +610,13 @@ function main() {
     const graph = new Map();
     const externalImports = new Map();
     const seenGTypeNames = new Map();
+    const oversizedWarnings = [];
 
     for (const file of runtimeFiles) {
         const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+        const lineCount = countLines(src);
+        if (!FILE_SIZE_WARN_EXCLUDED.has(file) && lineCount > FILE_LINE_WARNING_THRESHOLD)
+            oversizedWarnings.push({ file, lineCount });
         const { noComments, codeOnly } = scanJsSource(src);
 
         // 1. Relative import resolution
@@ -711,8 +726,16 @@ function main() {
         `prefs-graph=${prefsInfo.visitedCount} files, ext-graph=${extInfo.visitedCount} files | ` +
         `gtypes=${seenGTypeNames.size} | ` +
         `legacy-imports=0 | ` +
+        `size-warnings=${oversizedWarnings.length} | ` +
         `metadata.json shell-version=[${meta['shell-version'].join(', ')}]`
     );
+
+    if (oversizedWarnings.length > 0) {
+        oversizedWarnings.sort((a, b) => b.lineCount - a.lineCount || a.file.localeCompare(b.file));
+        console.warn(`[WARN] Runtime JS files over ${FILE_LINE_WARNING_THRESHOLD} lines (consider splitting by responsibility):`);
+        for (const { file, lineCount } of oversizedWarnings)
+            console.warn(`  - ${file}: ${lineCount} lines`);
+    }
 }
 
 main();

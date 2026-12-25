@@ -105,13 +105,10 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
 
         let resizable = !mw.fullscreen && !isMaximized(mw);
         const isResizing = WindowState.isResizing(mw);
-        const targetCloneX = snapToPhysicalPixel(x, scaleFactor);
         const targetCloneY = snapToPhysicalPixel(
             mw.maximized_vertically ? y - Settings.prefs.vertical_margin : y,
             scaleFactor
         );
-        const oldCloneX = Number.isFinite(mw.clone?.targetX) ? mw.clone.targetX : targetCloneX;
-        const oldCloneY = Number.isFinite(mw.clone?.targetY) ? mw.clone.targetY : targetCloneY;
 
         if (mw.preferredWidth) {
             const availableWidth =
@@ -153,10 +150,6 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                         NiriTransitions.cancelWindowResize(mw, false);
                     const animated = OverviewDnd.animateOverviewLayoutResize(
                         mw, space, targetWidth, targetHeight, {
-                            oldCloneX,
-                            oldCloneY,
-                            targetCloneX,
-                            targetCloneY,
                             targetX: f.x,
                             targetY: space.monitor.y + targetCloneY,
                         }

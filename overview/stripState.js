@@ -14,6 +14,7 @@ import { OverviewMinimap } from './overviewMinimap.js';
 import { StripEdgeEffects } from './edgeEffects.js';
 import { StripDragFeedback } from './dragFeedback.js';
 import * as OverviewResize from './overviewResize.js';
+import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
 const OVERVIEW_SCROLL_PROP = '_niri_overview_scroll';
 const OVERVIEW_ZOOM_PROP = '_niri_overview_zoom';
@@ -805,8 +806,10 @@ export class WorkspaceStripState {
     }
 
     destroy(retriggerNativeLayout = false) {
-        if (this.workspace)
+        if (this.workspace) {
             OverviewResize.finishForWorkspace(this.workspace, { fromDisable: true });
+            OverviewSlotMotion.finishForWorkspace(this.workspace);
+        }
         this.stopScroll();
         this.stopZoom();
         this.dragFeedback.destroy();

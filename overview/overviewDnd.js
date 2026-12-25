@@ -14,6 +14,7 @@ import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
 import * as OverviewResize from './overviewResize.js';
+import * as OverviewSlotMotion from './overviewSlotMotion.js';
 import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
@@ -103,6 +104,30 @@ function findAncestorWorkspace(actor) {
         cur = cur.get_parent();
     }
     return null;
+}
+
+function captureDroppedPreviewRect(container, preview) {
+    if (!container || !preview || preview.get_parent() === container)
+        return null;
+    const [stageX, stageY] = preview.get_transformed_position();
+    const [stageW, stageH] = preview.get_transformed_size();
+    if (!Number.isFinite(stageX) || !Number.isFinite(stageY) ||
+        !Number.isFinite(stageW) || !Number.isFinite(stageH) ||
+        stageW <= 0 || stageH <= 0) {
+        return null;
+    }
+    const [ok1, x1, y1] = container.transform_stage_point(stageX, stageY);
+    const [ok2, x2, y2] = container.transform_stage_point(stageX + stageW, stageY + stageH);
+    if (!ok1 || !ok2)
+        return null;
+    const width = x2 - x1;
+    const height = y2 - y1;
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) ||
+        !Number.isFinite(width) || !Number.isFinite(height) ||
+        width <= 0 || height <= 0) {
+        return null;
+    }
+    return { x: x1, y: y1, width, height, anchorCenter: true };
 }
 
 /**
@@ -340,11 +365,19 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
             !Main.overview.animationInProgress) {
             lm.layout_frozen = false;
         }
-        if (isPaperStripLayout(lm) &&
-            lm._workarea &&
-            OverviewResize.hasResizingPreviewInWorkspace(workspace)) {
-            lm._layout = lm._createBestLayout(lm._workarea);
-            lm._needsLayout = false;
+        if (isPaperStripLayout(lm) && lm._workarea) {
+            if (!activeDrag && Main.overview.visible && !Main.overview.closing &&
+                !Main.overview.animationInProgress && shouldAnimate()) {
+                OverviewSlotMotion.captureWorkspaceSnapshot(workspace);
+            }
+            if (OverviewResize.hasResizingPreviewInWorkspace(workspace) ||
+                OverviewSlotMotion.hasActiveOrPendingForWorkspace(workspace)) {
+                lm._layout = lm._createBestLayout(lm._workarea);
+                lm._needsLayout = false;
+            } else {
+                lm._layout = null;
+                lm._needsLayout = true;
+            }
         } else {
             lm._layout = null;
             lm._needsLayout = true;
@@ -393,6 +426,7 @@ function connectSettingsSignals(_extension) {
         const onMotionSettingChanged = () => {
             if (!shouldAnimate()) {
                 OverviewResize.finishAll({ rebuildTopology: true });
+                OverviewSlotMotion.finishAll();
                 if (workspaceStates) {
                     for (const st of workspaceStates.values())
                         st.settleMotionNow();
@@ -423,6 +457,32 @@ function registerDragMonitor() {
     DND.addDragMonitor(dragMonitor);
 }
 
+function consumeNeedsLayoutIfAnimated(layoutManager) {
+    if (!workspaceStates || !layoutManager || !layoutManager._needsLayout ||
+        !layoutManager._workarea || !isPaperStripLayout(layoutManager)) {
+        return;
+    }
+    const container = layoutManager._container;
+    if (!container)
+        return;
+    // Look up without getStateForLayout() so teardown removeWindow() calls never resurrect dead workspaces.
+    let ws = null;
+    for (const [candidate] of workspaceStates) {
+        if (candidate?._container === container) {
+            ws = candidate;
+            break;
+        }
+    }
+    if (!ws || (!OverviewResize.hasResizingPreviewInWorkspace(ws) &&
+        !OverviewSlotMotion.hasActiveOrPendingForWorkspace(ws))) {
+        return;
+    }
+    layoutManager._layout = layoutManager._createBestLayout(layoutManager._workarea);
+    layoutManager._needsLayout = false;
+    layoutManager._lastBox = null;
+    layoutManager.layout_changed();
+}
+
 function registerLayoutOverrides() {
     // Intercept _getWindowSlots (GJS ignores post-registerClass vfunc_allocate overrides)
     installPrototypeOverride(Workspace.WorkspaceLayout, '_getWindowSlots', savedOrig => function(containerBox) {
@@ -446,7 +506,8 @@ function registerLayoutOverrides() {
             const slots = this._layoutStrategy.computeWindowSlots(this._layout, availArea);
             for (const slot of slots) {
                 const preview = slot?.[4];
-                if (preview && OverviewResize.isResizingPreview(preview) &&
+                if (preview &&
+                    (OverviewResize.isResizingPreview(preview) || OverviewSlotMotion.isAnimatingPreview(preview)) &&
                     this._windows?.get(preview)?.currentTransition) {
                     preview.remove_transition('allocation');
                 }
@@ -471,6 +532,18 @@ function registerLayoutOverrides() {
         }
         return slots;
     });
+
+    // syncStacking() and removeWindow() set _needsLayout = true after our rebuild, which
+    // would otherwise trigger a competing native 200 ms animateAllocation transition on Frame 0.
+    for (const methodName of ['syncStacking', 'removeWindow']) {
+        installPrototypeOverride(Workspace.WorkspaceLayout, methodName, savedOrig => function(...args) {
+            const orig = host?.getSavedPrototype(Workspace.WorkspaceLayout, methodName) ?? savedOrig;
+            const result = orig.apply(this, args);
+            if (workspaceStates && Main.overview.visible && !Main.overview.closing)
+                consumeNeedsLayoutIfAnimated(this);
+            return result;
+        });
+    }
 }
 
 function registerDragOverrides() {
@@ -485,6 +558,7 @@ function registerDragOverrides() {
 
         if (ws && isDraggablePaperWindow(metaWindow) && isPaperStripLayout(ws._container?.layout_manager)) {
             OverviewResize.finishForPreview(this, { rebuildTopology: false });
+            OverviewSlotMotion.finishForWorkspace(ws);
             activeDrag = {
                 metaWindow,
                 preview: this,
@@ -596,25 +670,36 @@ function registerDragOverrides() {
             (isScratch && this.metaWorkspace === global.workspace_manager.get_active_workspace())
         );
 
-        state.clearDragFeedback(true);
-
         if (isSameWorkspace) {
+            const preview = source instanceof Clutter.Actor ? source : actor;
+            if (shouldAnimate() && !Main.overview.closing && !Main.overview.animationInProgress) {
+                const droppedVisualRect = captureDroppedPreviewRect(this._container, preview);
+                OverviewSlotMotion.captureWorkspaceSnapshot(this, {
+                    droppedPreview: preview,
+                    droppedVisualRect,
+                });
+            }
+
+            state.clearDragFeedback(true);
             restoreWindowPreviewToContainer(this, source, actor);
+
+            activeDrag = null;
+            state._zoomFrozenValue = null;
+            state.syncMinimapInteractivity();
 
             if (isScratch)
                 host?.unmakeScratch(metaWindow);
 
             targetSpace.moveWindowInOverview(metaWindow, dropTarget);
 
-            activeDrag = null;
-            state._zoomFrozenValue = null;
-            state.syncMinimapInteractivity();
             state.requestEnsureWindow(metaWindow);
             if (!shouldAnimate())
                 state.scrollInitialized = false;
             invalidateStripSlots(this, true);
             return true;
         }
+
+        state.clearDragFeedback(true);
 
         const prevSourceWs = activeDrag?.sourceWorkspace ?? null;
         pendingInterDrop = {
@@ -695,6 +780,7 @@ function registerOverviewLifecycleSignals() {
 
     signals.connect(Main.overview, 'hiding', () => {
         OverviewResize.finishAll({ fromHiding: true });
+        OverviewSlotMotion.finishAll();
         clearAllDragStates(true);
         if (!workspaceStates)
             return;
@@ -733,6 +819,7 @@ function registerOverviewLifecycleSignals() {
 
     signals.connect(Main.overview, 'hidden', () => {
         OverviewResize.finishAll({ fromHiding: true });
+        OverviewSlotMotion.finishAll();
         clearAllDragStates(true);
         pendingInterDrop = null;
         if (!workspaceStates)
@@ -761,6 +848,8 @@ export function enable(_extension) {
     activeDrag = null;
     pendingInterDrop = null;
 
+    OverviewSlotMotion.setHost({ invalidateStripSlots });
+    OverviewSlotMotion.enable();
     OverviewResize.setHost({
         getWorkspaceStates: () => workspaceStates,
         invalidateStripSlots,
@@ -784,6 +873,7 @@ export function enable(_extension) {
  */
 export function disable() {
     OverviewResize.disable();
+    OverviewSlotMotion.disable();
     clearAllDragStates(true);
     pendingInterDrop = null;
 

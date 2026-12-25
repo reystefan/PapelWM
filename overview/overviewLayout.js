@@ -16,6 +16,8 @@ import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
 import * as OverviewDnd from './overviewDnd.js';
 import * as OverviewResize from './overviewResize.js';
+import * as OverviewSlotMotion from './overviewSlotMotion.js';
+import { applySlotOffset } from './overviewMotionMath.js';
 
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported.  Hence, we recreate this class
@@ -601,25 +603,28 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             const ox = offset?.x ?? 0;
             const oy = offset?.y ?? 0;
 
-            const animRect = OverviewResize.getAnimatedEntryRect(entry.preview);
-            if (animRect && !layout.isDraggingThisSpace) {
-                const animX = originX + (animRect.cloneTargetX + ox - scrollX) * scale;
-                const animY = originY + ((this._monitor.y - layout.workArea.y) + animRect.cloneTargetY + oy) * scale;
-                const animW = Math.max(1, animRect.width * scale);
-                const animH = Math.max(1, animRect.height * scale);
-                OverviewResize.syncPreviewOverlayScale(entry.preview, scale);
-                slots.push([animX, animY, animW, animH, entry.preview]);
-                return;
-            }
-
             const cellX = originX + (entry.x + ox - scrollX) * scale;
             const cellY = originY + (entry.y + oy) * scale;
             const bbox = entry.preview?.boundingBox ?? entry.metaWindow.get_frame_rect();
 
             if (!layout.isDraggingThisSpace) {
-                const drawnW = Math.max(1, bbox.width * scale);
-                const drawnH = Math.max(1, bbox.height * scale);
-                slots.push([cellX, cellY, drawnW, drawnH, entry.preview]);
+                const animSize = OverviewResize.getAnimatedEntrySize(entry.preview);
+                const drawnW = Math.max(1, (animSize ? animSize.width : bbox.width) * scale);
+                const drawnH = Math.max(1, (animSize ? animSize.height : bbox.height) * scale);
+                if (animSize)
+                    OverviewResize.syncPreviewOverlayScale(entry.preview, scale);
+
+                const { offsetX, offsetY } = OverviewSlotMotion.resolveAndGetOffset(
+                    state?.workspace ?? null,
+                    entry.preview,
+                    cellX,
+                    cellY,
+                    drawnW,
+                    drawnH,
+                    scale
+                );
+                const pos = applySlotOffset(cellX, cellY, offsetX, offsetY, scale);
+                slots.push([pos.x, pos.y, drawnW, drawnH, entry.preview]);
                 return;
             }
 
@@ -641,6 +646,8 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             for (const entry of col.windows)
                 pushEntry(entry);
         }
+        if (state?.workspace && !layout.isDraggingThisSpace)
+            OverviewSlotMotion.clearPendingSnapshot(state.workspace);
         for (const entry of layout.floatingEntries) {
             slots.push([
                 area.x + entry.x * baseScale,

@@ -1,0 +1,79 @@
+export const MIN_SLOT_OFFSET_PX = 1.0;
+
+function normalizeScale(scale) {
+    return Number.isFinite(scale) && scale > 0.01 ? scale : 1.0;
+}
+
+/**
+ * Compute the target top-left visual origin in Workspace-container coordinates
+ * from a captured pre-layout allocation or drag-thumbnail box.
+ * @param {{ x: number, y: number, width: number, height: number, anchorCenter?: boolean } | null | undefined} box
+ * @param {number} slotW
+ * @param {number} slotH
+ * @returns {{ visX: number, visY: number } | null}
+ */
+export function computeVisualOriginFromBox(box, slotW, slotH) {
+    if (!box ||
+        !Number.isFinite(box.x) || !Number.isFinite(box.y) ||
+        !Number.isFinite(box.width) || !Number.isFinite(box.height)) {
+        return null;
+    }
+
+    if (box.anchorCenter) {
+        const safeW = Number.isFinite(slotW) ? slotW : box.width;
+        const safeH = Number.isFinite(slotH) ? slotH : box.height;
+        return {
+            visX: box.x + (box.width - safeW) / 2,
+            visY: box.y + (box.height - safeH) / 2,
+        };
+    }
+
+    return { visX: box.x, visY: box.y };
+}
+
+/**
+ * Project a visual top-left origin into a strip-space offset relative to the
+ * new target slot position so Frame 0 stays pinned at `(visX, visY)`.
+ * @param {{ visX: number, visY: number, targetX: number, targetY: number, scale: number }} params
+ * @returns {{ offsetX: number, offsetY: number }}
+ */
+export function projectVisualOriginToStripOffset({ visX, visY, targetX, targetY, scale }) {
+    const safeScale = normalizeScale(scale);
+    const offsetX = (visX - targetX) / safeScale;
+    const offsetY = (visY - targetY) / safeScale;
+    return {
+        offsetX: Number.isFinite(offsetX) ? offsetX : 0,
+        offsetY: Number.isFinite(offsetY) ? offsetY : 0,
+    };
+}
+
+/**
+ * Decide whether a strip-space offset is large enough in screen pixels to animate.
+ * @param {number} offsetX
+ * @param {number} offsetY
+ * @param {number} scale
+ * @param {number} [thresholdPx]
+ * @returns {boolean}
+ */
+export function shouldAnimateOffset(offsetX, offsetY, scale, thresholdPx = MIN_SLOT_OFFSET_PX) {
+    const safeScale = normalizeScale(scale);
+    return Math.abs(offsetX * safeScale) > thresholdPx ||
+        Math.abs(offsetY * safeScale) > thresholdPx;
+}
+
+/**
+ * Apply a strip-space offset to a target slot origin in container coordinates.
+ * @param {number} targetX
+ * @param {number} targetY
+ * @param {number} offsetX
+ * @param {number} offsetY
+ * @param {number} scale
+ * @returns {{ x: number, y: number }}
+ */
+export function applySlotOffset(targetX, targetY, offsetX, offsetY, scale) {
+    const safeScale = normalizeScale(scale);
+    return {
+        x: targetX + offsetX * safeScale,
+        y: targetY + offsetY * safeScale,
+    };
+}

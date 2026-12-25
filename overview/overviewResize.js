@@ -12,6 +12,7 @@ import { isResizeCommitReady, shouldIgnoreLayoutResize } from '../niri/resizeMat
 import { createGnomeResizeBackend } from '../niri/resizeGnomeBackend.js';
 import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
 import { captureWindowSnapshot } from '../niri/manualResize.js';
+import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
 const MIN_ANIMATED_RESIZE_PX = 10;
 const RESIZE_BUFFER_WAIT_MS = 120;
@@ -19,8 +20,6 @@ const RESIZE_HOST_NAME = 'papelwm-overview-resize-host';
 const RESIZE_PROPS = [
     '_niri_overview_resize_w',
     '_niri_overview_resize_h',
-    '_niri_overview_resize_x',
-    '_niri_overview_resize_y',
 ];
 
 /** @type {Map<object, object>|null} */
@@ -174,6 +173,7 @@ function finishPreviewResize(preview, {
         return;
 
     activePreviewResizes.delete(preview);
+    OverviewSlotMotion.releaseCommitHold(preview);
     clearWaitTimer(state);
     disconnectStateSignals(state);
 
@@ -226,8 +226,7 @@ function finishPreviewResize(preview, {
 
 function createPreviewResizeState(
     workspace, stripState, preview, metaWindow, actor, space, oldFrame,
-    startW, startH, clampedW, clampedH,
-    startCloneX, startCloneY, targetCloneX, targetCloneY
+    startW, startH, clampedW, clampedH
 ) {
     const windowContainer = preview.window_container;
     const prevSnapshot = captureWindowSnapshot(actor, null, windowContainer);
@@ -315,12 +314,6 @@ function createPreviewResizeState(
         targetH: clampedH,
         curW: startW,
         curH: startH,
-        startCloneX,
-        startCloneY,
-        targetCloneX,
-        targetCloneY,
-        curCloneX: startCloneX,
-        curCloneY: startCloneY,
         preRequestW: oldFrame.width,
         preRequestH: oldFrame.height,
         newBufferReady: false,
@@ -376,11 +369,9 @@ function createPreviewResizeState(
     return state;
 }
 
-function reusePreviewResizeState(existing, space, clampedW, clampedH, targetCloneX, targetCloneY) {
+function reusePreviewResizeState(existing, space, clampedW, clampedH) {
     const vx0 = NiriDriver.getVelocity(existing.overlay, '_niri_overview_resize_w');
     const vy0 = NiriDriver.getVelocity(existing.overlay, '_niri_overview_resize_h');
-    const vPosX0 = NiriDriver.getVelocity(existing.overlay, '_niri_overview_resize_x');
-    const vPosY0 = NiriDriver.getVelocity(existing.overlay, '_niri_overview_resize_y');
     NiriDriver.cancelActor(existing.overlay);
 
     existing.space = space;
@@ -388,26 +379,20 @@ function reusePreviewResizeState(existing, space, clampedW, clampedH, targetClon
     existing.startH = existing.curH;
     existing.targetW = clampedW;
     existing.targetH = clampedH;
-    existing.startCloneX = existing.curCloneX;
-    existing.startCloneY = existing.curCloneY;
-    existing.targetCloneX = targetCloneX;
-    existing.targetCloneY = targetCloneY;
     existing.lastClampedProgress = 0.0;
     existing.progressW = 0.0;
     existing.progressH = 0.0;
     existing.backend.onRetarget(existing);
 
-    return { vx0, vy0, vPosX0, vPosY0 };
+    return { vx0, vy0 };
 }
 
-function startPreviewSprings(state, vx0 = 0, vy0 = 0, vPosX0 = 0, vPosY0 = 0) {
+function startPreviewSprings(state, vx0 = 0, vy0 = 0) {
     const monitorIndex = state.space?.monitor?.index ?? state.metaWindow.get_monitor();
     const scaleFactor = Main.layoutManager.monitors[monitorIndex]?.geometry_scale || 1.0;
 
     let doneW = Math.abs(state.targetW - state.startW) < 1;
     let doneH = Math.abs(state.targetH - state.startH) < 1;
-    let doneX = Math.abs(state.targetCloneX - state.startCloneX) < 1;
-    let doneY = Math.abs(state.targetCloneY - state.startCloneY) < 1;
 
     state.progressW = doneW ? 1.0 : 0.0;
     state.progressH = doneH ? 1.0 : 0.0;
@@ -415,10 +400,6 @@ function startPreviewSprings(state, vx0 = 0, vy0 = 0, vPosX0 = 0, vPosY0 = 0) {
         state.curW = state.targetW;
     if (doneH)
         state.curH = state.targetH;
-    if (doneX)
-        state.curCloneX = state.targetCloneX;
-    if (doneY)
-        state.curCloneY = state.targetCloneY;
 
     const generation = ++state.generation;
     const isAlive = () =>
@@ -427,7 +408,7 @@ function startPreviewSprings(state, vx0 = 0, vy0 = 0, vPosX0 = 0, vPosY0 = 0) {
     const checkAllDone = () => {
         if (!isAlive())
             return;
-        if (doneW && doneH && doneX && doneY)
+        if (doneW && doneH)
             finishPreviewResize(state.preview, { completedNormally: true, rebuildTopology: true });
     };
 
@@ -463,19 +444,7 @@ function startPreviewSprings(state, vx0 = 0, vy0 = 0, vPosX0 = 0, vPosY0 = 0) {
             () => { doneH = true; state.progressH = 1.0; });
     }
 
-    if (!doneX) {
-        animateAxis('_niri_overview_resize_x', state.startCloneX, state.targetCloneX, vPosX0,
-            x => { state.curCloneX = x; },
-            () => { doneX = true; });
-    }
-
-    if (!doneY) {
-        animateAxis('_niri_overview_resize_y', state.startCloneY, state.targetCloneY, vPosY0,
-            y => { state.curCloneY = y; },
-            () => { doneY = true; });
-    }
-
-    if (doneW && doneH && doneX && doneY)
+    if (doneW && doneH)
         checkAllDone();
 }
 
@@ -492,13 +461,8 @@ function launchPendingTransition(state, velocities = null) {
     syncNextBufferMetrics(state);
     state.backend.onBufferReady(state);
 
-    startPreviewSprings(
-        state,
-        velocities?.vx0 ?? 0,
-        velocities?.vy0 ?? 0,
-        velocities?.vPosX0 ?? 0,
-        velocities?.vPosY0 ?? 0
-    );
+    startPreviewSprings(state, velocities?.vx0 ?? 0, velocities?.vy0 ?? 0);
+    OverviewSlotMotion.releaseCommitHold(state.preview);
 }
 
 function armPendingCommit(state, destX, destY, clampedW, clampedH, sendMoveResize, velocities = null) {
@@ -589,10 +553,6 @@ export function disable() {
  * @param {number} targetW
  * @param {number} targetH
  * @param {{
- *   oldCloneX?: number,
- *   oldCloneY?: number,
- *   targetCloneX?: number,
- *   targetCloneY?: number,
  *   targetX?: number,
  *   targetY?: number,
  * }} [options]
@@ -625,8 +585,6 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
         : [Math.round(targetW), Math.round(targetH)];
     const destX = options.targetX !== undefined ? Math.round(options.targetX) : oldFrame.x;
     const destY = options.targetY !== undefined ? Math.round(options.targetY) : oldFrame.y;
-    const targetCloneX = options.targetCloneX ?? (metaWindow.clone?.targetX ?? 0);
-    const targetCloneY = options.targetCloneY ?? (metaWindow.clone?.targetY ?? 0);
     const activeDrag = host?.getActiveDrag();
 
     const eligible = [];
@@ -646,17 +604,13 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
     for (const { workspace, stripState, preview } of eligible) {
         const existing = activePreviewResizes.get(preview) ?? null;
         if (existing && !existing.overlayDestroyed &&
-            shouldIgnoreLayoutResize(existing.targetW, existing.targetH, clampedW, clampedH, MIN_ANIMATED_RESIZE_PX) &&
-            Math.abs(targetCloneX - existing.targetCloneX) <= 1 &&
-            Math.abs(targetCloneY - existing.targetCloneY) <= 1) {
+            shouldIgnoreLayoutResize(existing.targetW, existing.targetH, clampedW, clampedH, MIN_ANIMATED_RESIZE_PX)) {
             handledAny = true;
             continue;
         }
 
         const startW = existing ? existing.curW : oldFrame.width;
         const startH = existing ? existing.curH : oldFrame.height;
-        const startCloneX = existing ? existing.curCloneX : (options.oldCloneX ?? targetCloneX);
-        const startCloneY = existing ? existing.curCloneY : (options.oldCloneY ?? targetCloneY);
         const dw = Math.abs(clampedW - startW);
         const dh = Math.abs(clampedH - startH);
 
@@ -668,9 +622,9 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
 
         const shouldSendMoveResize = !moveResizeSent;
         if (existing && !existing.overlayDestroyed) {
-            const velocities = reusePreviewResizeState(
-                existing, space, clampedW, clampedH, targetCloneX, targetCloneY
-            );
+            OverviewSlotMotion.capturePreviewIfNeeded(workspace, preview);
+            const velocities = reusePreviewResizeState(existing, space, clampedW, clampedH);
+            OverviewSlotMotion.holdForResizeCommit(preview);
             armPendingCommit(existing, destX, destY, clampedW, clampedH, shouldSendMoveResize, velocities);
             if (shouldSendMoveResize)
                 moveResizeSent = true;
@@ -678,14 +632,16 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
             continue;
         }
 
+        // Capture pre-layout allocation before createPreviewResizeState mutates preview children.
+        OverviewSlotMotion.capturePreviewIfNeeded(workspace, preview);
         const state = createPreviewResizeState(
             workspace, stripState, preview, metaWindow, actor, space, oldFrame,
-            startW, startH, clampedW, clampedH,
-            startCloneX, startCloneY, targetCloneX, targetCloneY
+            startW, startH, clampedW, clampedH
         );
         if (!state)
             continue;
 
+        OverviewSlotMotion.holdForResizeCommit(preview);
         armPendingCommit(state, destX, destY, clampedW, clampedH, shouldSendMoveResize);
         if (shouldSendMoveResize)
             moveResizeSent = true;
@@ -696,17 +652,15 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
 }
 
 /**
- * Return the live animated slot rectangle in Space clone coordinates for a resizing preview.
+ * Return the live animated logical size for a resizing preview.
  * @param {object} preview
- * @returns {{ cloneTargetX: number, cloneTargetY: number, width: number, height: number } | null}
+ * @returns {{ width: number, height: number } | null}
  */
-export function getAnimatedEntryRect(preview) {
+export function getAnimatedEntrySize(preview) {
     const state = activePreviewResizes?.get(preview);
     if (!state || state.overlayDestroyed)
         return null;
     return {
-        cloneTargetX: state.curCloneX,
-        cloneTargetY: state.curCloneY,
         width: state.curW,
         height: state.curH,
     };
@@ -743,8 +697,10 @@ export function syncPreviewOverlayScale(preview, scale) {
 }
 
 function consumeNeedsLayoutIfResizing(workspace) {
-    if (!workspace || !hasResizingPreviewInWorkspace(workspace))
+    if (!workspace || (!hasResizingPreviewInWorkspace(workspace) &&
+        !OverviewSlotMotion.hasActiveOrPendingForWorkspace(workspace))) {
         return;
+    }
     const lm = workspace._container?.layout_manager;
     if (!lm || !lm._needsLayout || !lm._workarea || !host?.isPaperStripLayout(lm))
         return;

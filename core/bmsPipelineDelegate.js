@@ -124,13 +124,13 @@ function safeRemoveEffect(effectsManager, effect) {
             // Fall back to direct actor detachment if BMS throws internally.
         }
     }
-    const actor = effect.get_actor?.();
+    const actor = effect.get_actor();
     if (actor)
         actor.remove_effect(effect);
 }
 
 function safeDisconnectSignals(pipelinesManager, signalIds) {
-    if (!pipelinesManager || typeof pipelinesManager.disconnect !== 'function')
+    if (!pipelinesManager)
         return;
     for (const id of signalIds) {
         try {
@@ -203,7 +203,7 @@ export class BmsPipelineDelegate {
         this._pipelinesManager = null;
         this._pipelineId = null;
         this._actor = targetActor ?? null;
-        this._onInvalidated = typeof onInvalidated === 'function' ? onInvalidated : null;
+        this._onInvalidated = onInvalidated;
         this._effectEntries = [];
         this._effectSignalIds = [];
         this._pipelineSignalIds = [];
@@ -443,10 +443,11 @@ export class BmsPipelineDelegate {
                 continue;
             const prefix = `${this._pipelineId}::effect-${spec.id}-key-`;
             const notifyUpdate = () => {
-                if (effect.queue_repaint)
-                    effect.queue_repaint();
-                effect.fusedInto?.queue_repaint?.();
-                this._actor?.queue_redraw();
+                effect.queue_repaint();
+                if (effect.fusedInto)
+                    effect.fusedInto.queue_repaint();
+                if (this._actor)
+                    this._actor.queue_redraw();
                 this._onInvalidated?.({
                     fallbackToDualKawase: false,
                     isFailure: false,

@@ -284,3 +284,25 @@ export function computeNeighborShifts(
 
     return shifts;
 }
+
+/**
+ * Determine whether a drop on a PaperWM Overview Workspace card targets the
+ * window's current workspace/monitor. Tiled and floating windows in `targetSpace`
+ * trust Space ownership instead of Mutter's geometric `metaWindow.get_monitor()`,
+ * which may report an adjacent monitor for off-edge strip windows.
+ */
+export function isSameWorkspaceDrop({
+    isScratch,
+    sameWorkspace,
+    inTargetSpace,
+    targetSpaceMonitorMatches,
+    windowMonitorMatches,
+    sameSourceWorkspace,
+    isActiveWorkspace,
+}) {
+    if (!targetSpaceMonitorMatches)
+        return false;
+    if (isScratch)
+        return Boolean(sameSourceWorkspace || (windowMonitorMatches && isActiveWorkspace));
+    return Boolean(sameWorkspace && inTargetSpace);
+}

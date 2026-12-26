@@ -631,7 +631,9 @@ export class Space extends Array {
          * always positioned correctly (synced with clone position).
          */
         this.signals.connect(metaWindow, 'position-changed', w => {
-            if (host.getInGrab() || WindowState.isBusy(w))
+            // Skip frame snap-back during Overview so Main.moveWindowToMonitorAndWorkspace
+            // can complete move_to_monitor() before changing workspace.
+            if (host.getInGrab() || WindowState.isBusy(w) || Main.overview.visible || !this.monitor)
                 return;
 
             let f = w.get_frame_rect();

@@ -8,6 +8,7 @@ import {
     shouldAnimateOffset,
     applySlotOffset,
     filterLiveWindowSlots,
+    unlinkRemovedPreviewFromStack,
 } from '../../overview/overviewMotionMath.js';
 
 describe('overview/overviewMotionMath', () => {
@@ -122,5 +123,38 @@ describe('overview/overviewMotionMath', () => {
         assert.equal(filterLiveWindowSlots(empty, new Map()), empty);
         assert.equal(filterLiveWindowSlots(allSlots, null), allSlots);
         assert.equal(filterLiveWindowSlots(allSlots, undefined), allSlots);
+    });
+
+    it('relinks surviving previews when removing a preview from _stackAbove chain', () => {
+        const a = { id: 'a', _stackAbove: null };
+        const b = { id: 'b', _stackAbove: a };
+        const c = { id: 'c', _stackAbove: b };
+        const map = new Map([[a, {}], [b, {}], [c, {}]]);
+
+        // Remove middle: c now points to a
+        unlinkRemovedPreviewFromStack(map, b);
+        assert.equal(c._stackAbove, a);
+        assert.equal(a._stackAbove, null);
+
+        // Remove base: c now points to null
+        unlinkRemovedPreviewFromStack(map, a);
+        assert.equal(c._stackAbove, null);
+
+        // Remove top: no side effects
+        const d = { id: 'd', _stackAbove: null };
+        const e = { id: 'e', _stackAbove: d };
+        unlinkRemovedPreviewFromStack(new Map([[d, {}], [e, {}]]), e);
+        assert.equal(d._stackAbove, null);
+
+        // Prevent self-reference cycle
+        const x = { id: 'x', _stackAbove: null };
+        const y = { id: 'y', _stackAbove: x };
+        x._stackAbove = y;
+        unlinkRemovedPreviewFromStack(new Map([[x, {}], [y, {}]]), x);
+        assert.equal(y._stackAbove, null);
+
+        // Null/empty safety
+        unlinkRemovedPreviewFromStack(null, a);
+        unlinkRemovedPreviewFromStack(map, null);
     });
 });

@@ -16,10 +16,14 @@ import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
-import { filterLiveWindowSlots } from './overviewMotionMath.js';
+import {
+    filterLiveWindowSlots,
+    unlinkRemovedPreviewFromStack,
+} from './overviewMotionMath.js';
 import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
+    isSameWorkspaceDrop,
     resolveDropTarget as resolveDropTargetPure,
 } from './dropTarget.js';
 import { WorkspaceStripState } from './stripState.js';
@@ -575,6 +579,7 @@ function registerLayoutOverrides() {
             if (methodName === 'removeWindow' && workspaceStates && args[0]) {
                 OverviewResize.finishForPreview(args[0], { rebuildTopology: false });
                 OverviewSlotMotion.finishForPreview(args[0]);
+                unlinkRemovedPreviewFromStack(this._windows, args[0]);
             }
             const result = orig.apply(this, args);
             if (workspaceStates && Main.overview.visible && !Main.overview.closing)
@@ -713,12 +718,15 @@ function registerDragOverrides() {
 
         const dropTarget = { ...resolvedTarget };
         const isScratch = Boolean(host?.isScratchWindow(metaWindow));
-        const sameMonitor = metaWindow.get_monitor() === this.monitorIndex;
-        const sameWs = metaWindow.get_workspace() === this.metaWorkspace;
-        const isSameWorkspace = sameMonitor && (
-            (!isScratch && sameWs && (targetSpace.indexOf(metaWindow) >= 0 || targetSpace.isFloating(metaWindow))) ||
-            (isScratch && this.metaWorkspace === global.workspace_manager.get_active_workspace())
-        );
+        const isSameWorkspace = isSameWorkspaceDrop({
+            isScratch,
+            sameWorkspace: metaWindow.get_workspace() === this.metaWorkspace,
+            inTargetSpace: targetSpace.indexOf(metaWindow) >= 0 || targetSpace.isFloating(metaWindow),
+            targetSpaceMonitorMatches: targetSpace.monitor?.index === this.monitorIndex,
+            windowMonitorMatches: metaWindow.get_monitor() === this.monitorIndex,
+            sameSourceWorkspace: activeDrag?.sourceWorkspace === this,
+            isActiveWorkspace: this.metaWorkspace === global.workspace_manager.get_active_workspace(),
+        });
 
         if (isSameWorkspace) {
             const preview = source instanceof Clutter.Actor ? source : actor;

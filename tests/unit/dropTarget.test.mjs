@@ -14,6 +14,7 @@ import {
     stripToWorkspaceRect,
     resolveDropTarget,
     computeNeighborShifts,
+    isSameWorkspaceDrop,
 } from '../../overview/dropTarget.js';
 import { computeEmptyStripGeometry } from '../../overview/overviewScrollMath.js';
 
@@ -310,5 +311,88 @@ describe('empty card geometry integration', () => {
         assert.ok(rect.y >= geom.area.y && rect.y < geom.area.y + geom.area.height);
         assert.ok(rect.width > 100 && rect.width <= geom.area.width);
         assert.ok(rect.height > 100 && rect.height <= geom.area.height);
+    });
+});
+
+describe('isSameWorkspaceDrop', () => {
+    it('trusts Space ownership for off-edge tiled windows across Meta-0 and Meta-1', () => {
+        // Off-edge window owned by Meta-0 Space 0 whose frame overlaps Meta-1
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: false,
+            sameWorkspace: true,
+            inTargetSpace: true,
+            targetSpaceMonitorMatches: true,
+            windowMonitorMatches: false,
+            sameSourceWorkspace: true,
+            isActiveWorkspace: true,
+        }), true);
+
+        // Off-edge window owned by Meta-1 Space 1 whose frame overlaps Meta-0
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: false,
+            sameWorkspace: true,
+            inTargetSpace: true,
+            targetSpaceMonitorMatches: true,
+            windowMonitorMatches: false,
+            sameSourceWorkspace: false,
+            isActiveWorkspace: false,
+        }), true);
+    });
+
+    it('rejects inter-workspace, inter-monitor, and mismatched card drops', () => {
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: false,
+            sameWorkspace: false,
+            inTargetSpace: false,
+            targetSpaceMonitorMatches: true,
+            windowMonitorMatches: false,
+            sameSourceWorkspace: false,
+            isActiveWorkspace: true,
+        }), false);
+
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: false,
+            sameWorkspace: true,
+            inTargetSpace: true,
+            targetSpaceMonitorMatches: false,
+            windowMonitorMatches: true,
+            sameSourceWorkspace: true,
+            isActiveWorkspace: true,
+        }), false);
+    });
+
+    it('handles Scratch window drops accurately', () => {
+        // Scratch dropped back on its source Overview card
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: true,
+            sameWorkspace: false,
+            inTargetSpace: false,
+            targetSpaceMonitorMatches: true,
+            windowMonitorMatches: false,
+            sameSourceWorkspace: true,
+            isActiveWorkspace: false,
+        }), true);
+
+        // Scratch fallback when on matching monitor and active workspace
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: true,
+            sameWorkspace: false,
+            inTargetSpace: false,
+            targetSpaceMonitorMatches: true,
+            windowMonitorMatches: true,
+            sameSourceWorkspace: false,
+            isActiveWorkspace: true,
+        }), true);
+
+        // Scratch dragged to another workspace/monitor
+        assert.equal(isSameWorkspaceDrop({
+            isScratch: true,
+            sameWorkspace: false,
+            inTargetSpace: false,
+            targetSpaceMonitorMatches: true,
+            windowMonitorMatches: false,
+            sameSourceWorkspace: false,
+            isActiveWorkspace: true,
+        }), false);
     });
 });

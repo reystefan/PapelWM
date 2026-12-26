@@ -398,6 +398,37 @@ export function setupOverrides() {
         return onSpace && onMonitor;
     });
 
+    const origWorkspaceWindowLeftMonitor = Workspace.Workspace.prototype._windowLeftMonitor;
+    registerOverridePrototype(Workspace.Workspace, '_windowLeftMonitor',
+        function(metaDisplay, monitorIndex, metaWin) {
+            const saved = getSavedPrototype(Workspace.Workspace, '_windowLeftMonitor') ??
+                origWorkspaceWindowLeftMonitor;
+            // Off-edge strip windows can overlap an adjacent monitor while still owned
+            // by this Space; keep their preview unless _isMyWindow no longer holds.
+            if (savedProps && monitorIndex === this.monitorIndex &&
+                metaWin && !Scratch.isScratchWindow(metaWin) &&
+                this._isMyWindow(metaWin)) {
+                return;
+            }
+            saved.call(this, metaDisplay, monitorIndex, metaWin);
+        });
+
+    const origThumbnailWindowLeftMonitor =
+        WorkspaceThumbnail.WorkspaceThumbnail.prototype._windowLeftMonitor;
+    registerOverridePrototype(WorkspaceThumbnail.WorkspaceThumbnail, '_windowLeftMonitor',
+        function(metaDisplay, monitorIndex, metaWin) {
+            const saved = getSavedPrototype(
+                WorkspaceThumbnail.WorkspaceThumbnail, '_windowLeftMonitor'
+            ) ?? origThumbnailWindowLeftMonitor;
+            if (savedProps && monitorIndex === this.monitorIndex &&
+                metaWin && !Scratch.isScratchWindow(metaWin)) {
+                const winActor = metaWin.get_compositor_private();
+                if (winActor && this._isMyWindow(winActor))
+                    return;
+            }
+            saved.call(this, metaDisplay, monitorIndex, metaWin);
+        });
+
     /**
      * Resolve issue where window that is set to minimise-on-close should be removed
      * from tiling (stick) before closing.  See https://github.com/paperwm/PaperWM/issues/608.

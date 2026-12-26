@@ -102,3 +102,17 @@ export function filterLiveWindowSlots(slots, liveWindows) {
     }
     return filtered ?? slots;
 }
+
+/**
+ * Relink surviving WindowPreviews whose `_stackAbove` points to a preview being
+ * removed so subsequent `_restack()` calls never dereference a disposed actor.
+ */
+export function unlinkRemovedPreviewFromStack(windowsMap, removedPreview) {
+    if (!windowsMap || !removedPreview)
+        return;
+    const replacement = removedPreview._stackAbove ?? null;
+    for (const preview of windowsMap.keys()) {
+        if (preview !== removedPreview && preview._stackAbove === removedPreview)
+            preview._stackAbove = replacement === preview ? null : replacement;
+    }
+}

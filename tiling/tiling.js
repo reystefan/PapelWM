@@ -358,7 +358,11 @@ export function enable(extension) {
 
     workspaceSettings = new WorkspaceSettings(extension);
     spaces = new Spaces();
+    const currentSpaces = spaces;
     let initWorkspaces = () => {
+        if (spaces !== currentSpaces)
+            return;
+
         try {
             spaces.init();
         } catch (e) {
@@ -376,11 +380,14 @@ export function enable(extension) {
         });
         Topbar.fixTopBar();
 
+        if (Main.overview.visible && !Main.overview.closing)
+            spaces.syncExistingWindowsToOverview();
+
         // on idle update space topbar elements and name
         Utils.later_remove(initIdleLaterId);
         initIdleLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
             initIdleLaterId = 0;
-            if (!spaces)
+            if (spaces !== currentSpaces)
                 return GLib.SOURCE_REMOVE;
             spaces.forEach(s => {
                 s.setSpaceTopbarElementsVisible();
@@ -389,9 +396,11 @@ export function enable(extension) {
                 /**
                  * The below resolves https://github.com/paperwm/PaperWM/issues/758.
                  */
-                const x = s.cloneContainer.x;
-                s.viewportMoveToX(0);
-                s.viewportMoveToX(x);
+                if (!Main.overview.visible) {
+                    const x = s.targetX;
+                    s.viewportMoveToX(0);
+                    s.viewportMoveToX(x);
+                }
             });
             return GLib.SOURCE_REMOVE;
         });

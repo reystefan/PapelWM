@@ -373,7 +373,7 @@ export function setupOverrides() {
             return true;
         }
 
-        const space = Tiling.spaces.spaceOf(this.metaWorkspace);
+        const space = Tiling.spaces?.spaceOf(this.metaWorkspace);
         if (!space)
             return false;
         const onSpace = space.indexOf(window) >= 0;
@@ -386,7 +386,7 @@ export function setupOverrides() {
             return true;
         }
 
-        const space = Tiling.spaces.spaceOf(this.metaWorkspace);
+        const space = Tiling.spaces?.spaceOf(this.metaWorkspace);
         if (!space)
             return false;
         const onSpace = space.indexOf(window) >= 0;

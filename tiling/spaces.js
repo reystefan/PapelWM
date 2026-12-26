@@ -164,6 +164,7 @@ export const Spaces = class Spaces extends Map {
         super();
         const workspaceManager = global.workspace_manager;
         this._initDone = false;
+        this.monitors = new Map();
         this.clickOverlays = [];
         this._pendingCreatedWindows = new Map();
         this.signals = new Utils.Signals();
@@ -189,6 +190,10 @@ export const Spaces = class Spaces extends Map {
 
         const OVERRIDE_SCHEMA = 'org.gnome.mutter';
         this.overrideSettings = new Gio.Settings({ schema_id: OVERRIDE_SCHEMA });
+    }
+
+    get isInitialized() {
+        return this._initDone;
     }
 
     init() {
@@ -247,7 +252,8 @@ export const Spaces = class Spaces extends Map {
                 // remove flags
                 removePaperWMFlags(w);
 
-                registerWindow(w);
+                if (!registerWindow(w))
+                    return;
                 // Fixup allocations on reload
                 allocateClone(w);
                 addResizeHandler(w);
@@ -266,6 +272,30 @@ export const Spaces = class Spaces extends Map {
         );
 
         this.stack = this.mru();
+    }
+
+    syncExistingWindowsToOverview() {
+        if (!Main.overview.visible || Main.overview.closing)
+            return;
+
+        this.forEach(space => {
+            space.syncWindowFrames();
+            const synced = new Set();
+            for (const w of space.getWindows()) {
+                synced.add(w);
+                OverviewDnd.syncWindowAddedToOverview(space, w);
+            }
+            for (const w of space._floating) {
+                synced.add(w);
+                OverviewDnd.syncWindowAddedToOverview(space, w);
+            }
+            // Also catch Scratch windows on this workspace that were rejected by
+            // _isMyWindow before spaces.init() populated Scratch state.
+            for (const w of space.workspace.list_windows()) {
+                if (!synced.has(w) && w.get_compositor_private())
+                    OverviewDnd.syncWindowAddedToOverview(space, w);
+            }
+        });
     }
 
     /**
@@ -465,6 +495,7 @@ export const Spaces = class Spaces extends Map {
     }
 
     destroy() {
+        this._initDone = false;
         const display = global.display;
         const workspaceManager = global.workspace_manager;
         Utils.later_remove(this._monitorsRestoreLaterId);
@@ -484,7 +515,8 @@ export const Spaces = class Spaces extends Map {
         display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
             .forEach(metaWindow => {
                 let actor = metaWindow.get_compositor_private();
-                actor.remove_clip();
+                if (actor)
+                    actor.remove_clip();
 
                 if (metaWindow.clone) {
                     metaWindow.clone.destroy();
@@ -494,14 +526,16 @@ export const Spaces = class Spaces extends Map {
                 metaWindow._targetHeight = null;
                 metaWindow._targetWidth = null;
 
-                if (
-                    metaWindow.get_workspace() === workspaceManager.get_active_workspace() &&
-                    !metaWindow.minimized
-                ) {
-                    actor.show();
-                }
-                else {
-                    actor.hide();
+                if (actor) {
+                    if (
+                        metaWindow.get_workspace() === workspaceManager.get_active_workspace() &&
+                        !metaWindow.minimized
+                    ) {
+                        actor.show();
+                    }
+                    else {
+                        actor.hide();
+                    }
                 }
             });
 

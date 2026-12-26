@@ -122,7 +122,7 @@ export default class PapelWM extends Extension {
         BlurCompat.setHost({
             getSpaceForWindow: metaWindow => Tiling.spaces?.spaceOfWindow(metaWindow) ?? null,
             getActiveSpaceForMonitor: monitorIndex => {
-                if (!Tiling.spaces)
+                if (!Tiling.spaces?.monitors)
                     return null;
                 for (const [monitor, space] of Tiling.spaces.monitors) {
                     if (monitor.index === monitorIndex)

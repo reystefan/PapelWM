@@ -80,6 +80,8 @@ export function registerWindow(metaWindow) {
 
     const signals = host.getSignals();
     const actor = metaWindow.get_compositor_private();
+    if (!actor)
+        return false;
     const cloneActor = new Clutter.Clone({ source: actor });
     const clone = new Clutter.Actor();
     clone.add_child(cloneActor);
@@ -614,7 +616,10 @@ export function add_handler(ws, metaWindow) {
    created to ensure that the WindowActor exists.
 */
 export function insertWindow(metaWindow, options = {}) {
-    const spaces = host.getSpaces();
+    const spaces = host?.getSpaces();
+    if (!spaces || !spaces.isInitialized)
+        return;
+
     const display = global.display;
     const existing = options?.existing ?? false;
     const dropping = options?.dropping ?? false;
@@ -641,6 +646,8 @@ export function insertWindow(metaWindow, options = {}) {
     };
 
     const actor = metaWindow.get_compositor_private();
+    if (!actor)
+        return;
 
     let overwriteSpace;
     if (!existing) {
@@ -737,6 +744,8 @@ export function insertWindow(metaWindow, options = {}) {
     }
 
     const space = spaces.spaceOfWindow(metaWindow);
+    if (!space || !space._populated)
+        return;
 
     if (overwriteSpace !== undefined) {
         const newspace = spaces.spaceOfIndex(overwriteSpace);
@@ -769,6 +778,12 @@ Opening "${metaWindow?.title}" on current space.`);
         }
     }
     const active = space.selectedWindow;
+
+    if (!metaWindow.clone) {
+        if (!registerWindow(metaWindow))
+            return;
+        allocateClone(metaWindow);
+    }
 
     if (!add_filter(metaWindow)) {
         connectSizeChanged();
@@ -1251,5 +1266,5 @@ export function animateWindow(metaWindow) {
 
 export function isWindowAnimating(metaWindow) {
     let clone = metaWindow.clone;
-    return clone.get_parent() && clone.cloneActor.visible;
+    return Boolean(clone && clone.get_parent() && clone.cloneActor.visible);
 }

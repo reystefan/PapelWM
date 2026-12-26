@@ -17,7 +17,12 @@ import { NIRI_PRESETS } from '../niri/animator.js';
 import * as NiriTransitions from '../niri/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import * as Background from '../ui/background.js';
-import { stack_margin, FocusModes } from './constants.js';
+import {
+    stack_margin,
+    FocusModes,
+    getMonitorScaleFactor,
+    snapToPhysicalPixel,
+} from './constants.js';
 import { isMaximized, sortWindows } from './windowPredicates.js';
 import {
     ensureViewport,
@@ -855,19 +860,23 @@ export class Space extends Array {
      * @param {Number} x
      */
     viewportMoveToX(x, animate = true) {
-        this.targetX = x;
-        this.cloneContainer.x = x;
+        const scaleFactor = getMonitorScaleFactor(this.monitor, Main.layoutManager.monitors);
+        const snappedX = snapToPhysicalPixel(x, scaleFactor);
+        this.targetX = snappedX;
+        this.cloneContainer.x = snappedX;
         this.startAnimate();
         if (animate) {
             Easer.addEase(this.cloneContainer,
                 {
-                    x,
+                    x: snappedX,
                     time: Settings.prefs.animation_time,
+                    scaleFactor,
                     onComplete: this.moveDone.bind(this),
                 });
         }
         else {
-            this.moveDone.bind(this);
+            Easer.removeEase(this.cloneContainer);
+            this.moveDone();
         }
     }
 

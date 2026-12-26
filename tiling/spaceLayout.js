@@ -27,7 +27,11 @@ import {
 import { focusMonitor, ensureViewport } from './viewport.js';
 import { centerWindow } from './windowCommands.js';
 import {
+    registerWindow,
     allocateClone,
+    removePaperWMFlags,
+    addPositionHandler,
+    addResizeHandler,
     add_filter,
     showWindow,
     animateWindow,
@@ -778,6 +782,20 @@ export function fixOverlays(space, metaWindow) {
     }
 }
 
+function ensureExistingWindowRegistered(metaWindow) {
+    if (metaWindow.clone)
+        return true;
+    if (!metaWindow.get_compositor_private())
+        return false;
+    removePaperWMFlags(metaWindow);
+    if (!registerWindow(metaWindow))
+        return false;
+    allocateClone(metaWindow);
+    addResizeHandler(metaWindow);
+    addPositionHandler(metaWindow);
+    return Boolean(metaWindow.clone);
+}
+
 /**
    Add existing windows on workspace to the space. Restore the
    layout of prevSpace if present.
@@ -830,7 +848,7 @@ export function addAllWindows(space, prevSpace) {
             for (let j = 0; j < column.length; j++) {
                 let metaWindow = column[j];
                 // Prune removed windows
-                if (metaWindow.get_compositor_private()) {
+                if (ensureExistingWindowRegistered(metaWindow)) {
                     space.addWindow(metaWindow, i, j);
                 } else {
                     // eslint-disable-next-line max-statements-per-line
@@ -849,12 +867,17 @@ export function addAllWindows(space, prevSpace) {
         .sort(xz_comparator(workspace.list_windows()));
 
     windows.forEach((meta_window, _i) => {
+        if (!meta_window.get_compositor_private())
+            return;
         if (meta_window.above || meta_window.minimized) {
             // Rough heuristic to figure out if a window should float
+            ensureExistingWindowRegistered(meta_window);
             host.makeScratch(meta_window);
             return;
         }
-        if (space.indexOf(meta_window) < 0 && add_filter(meta_window)) {
+        if (space.indexOf(meta_window) < 0 &&
+            add_filter(meta_window) &&
+            ensureExistingWindowRegistered(meta_window)) {
             space.addWindow(meta_window, space.length);
         }
     });

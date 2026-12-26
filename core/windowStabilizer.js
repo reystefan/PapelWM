@@ -8,6 +8,14 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from './utils.js';
 import * as WindowState from './windowState.js';
+import {
+    canStartStabilizing,
+    canHandOffToTiling,
+    isSpaceReadyForWindow,
+    readSizeHint,
+    clampDimensions,
+    isGeometryConverged,
+} from './windowStabilizerGuards.js';
 import { animationsAllowed } from '../niri/animator.js';
 import * as Navigator from '../tiling/navigator.js';
 import * as Scratch from '../tiling/scratch.js';
@@ -71,40 +79,17 @@ export function isWindowStabilizing(metaWindow) {
     return pendingWindows?.has(metaWindow) ?? false;
 }
 
-function readSizeHint(hintResult) {
-    if (Array.isArray(hintResult)) {
-        if (hintResult.length === 2)
-            return hintResult;
-        if (hintResult.length === 3)
-            return hintResult[0] ? [hintResult[1], hintResult[2]] : [0, 0];
-    } else if (hintResult && typeof hintResult === 'object') {
-        return [hintResult.width || 0, hintResult.height || 0];
-    }
-    return [0, 0];
-}
-
 export function clampTargetRect(metaWindow, targetW, targetH) {
     const frame = metaWindow.get_frame_rect();
-    if (!metaWindow.allows_resize())
-        return [frame.width, frame.height];
-
-    let w = targetW;
-    let h = targetH;
-
-    // Mutter 51 returns [ok, width, height] from get_min_size/get_max_size
-    const [minW, minH] = readSizeHint(metaWindow.get_min_size());
-    const [maxW, maxH] = readSizeHint(metaWindow.get_max_size());
-
-    if (minW > 0)
-        w = Math.max(w, minW);
-    if (minH > 0)
-        h = Math.max(h, minH);
-    if (maxW > 0 && maxW < 100000)
-        w = Math.min(w, maxW);
-    if (maxH > 0 && maxH < 100000)
-        h = Math.min(h, maxH);
-
-    return [Math.round(w), Math.round(h)];
+    return clampDimensions(
+        frame.width,
+        frame.height,
+        targetW,
+        targetH,
+        metaWindow.allows_resize(),
+        readSizeHint(metaWindow.get_min_size()),
+        readSizeHint(metaWindow.get_max_size())
+    );
 }
 
 function isSlowClient(metaWindow) {
@@ -172,6 +157,14 @@ function isOverviewOpen() {
     return Main.overview.visible && !Main.overview.closing;
 }
 
+function isRuntimeReadyForStabilization() {
+    return canStartStabilizing({
+        startingUp: Boolean(Main.layoutManager._startingUp),
+        spacesReady: Boolean(Tiling.spaces?.isInitialized),
+        overviewOpen: isOverviewOpen(),
+    });
+}
+
 function startStabilizingWindow(metaWindow, actor) {
     if (!pendingWindows || pendingWindows.has(metaWindow))
         return null;
@@ -237,7 +230,7 @@ function startStabilizingWindow(metaWindow, actor) {
 }
 
 function onWindowCreated(_display, metaWindow) {
-    if (!signals || isOverviewOpen())
+    if (!signals || !isRuntimeReadyForStabilization())
         return;
     if (!shouldStabilizeWindow(metaWindow))
         return;
@@ -250,7 +243,7 @@ function onWindowCreated(_display, metaWindow) {
 }
 
 function adoptPendingOverviewWindows() {
-    if (!signals || isOverviewOpen())
+    if (!signals || !isRuntimeReadyForStabilization())
         return;
 
     const pending = Tiling.spaces?.consumeUninsertedOverviewWindows();
@@ -289,11 +282,15 @@ function adoptPendingOverviewWindows() {
 }
 
 function resolveSpaceForWindow(metaWindow) {
-    const direct = Tiling.spaces?.spaceOfWindow(metaWindow);
-    if (direct)
+    const spaces = Tiling.spaces;
+    if (!spaces?.isInitialized)
+        return null;
+    const direct = spaces.spaceOfWindow(metaWindow);
+    if (isSpaceReadyForWindow(spaces, direct))
         return direct;
     const ws = metaWindow.get_workspace();
-    return ws ? Tiling.spaces?.spaceOf(ws) : null;
+    const space = ws ? spaces.spaceOf(ws) : null;
+    return isSpaceReadyForWindow(spaces, space) ? space : null;
 }
 
 function computeTargetColumnSize(space, metaWindow) {
@@ -377,32 +374,60 @@ function onFirstFrame(rec) {
 
     clearStabilizeTimeout(rec);
 
-    const { metaWindow } = rec;
+    const { metaWindow, actor } = rec;
+
+    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow)) {
+        cleanupPending(metaWindow, false);
+        return;
+    }
+
+    const startingUp = Boolean(Main.layoutManager._startingUp);
+    const spacesReady = Boolean(Tiling.spaces?.isInitialized);
 
     // Revalidate after first-frame when Wayland wm_class / transient hints are populated
     if (!shouldStabilizeWindow(metaWindow)) {
         cleanupPending(metaWindow, true);
+        const space = resolveSpaceForWindow(metaWindow);
+        const ready = canHandOffToTiling({
+            startingUp,
+            spacesReady,
+            spacePopulated: Boolean(space?._populated),
+            hasClone: Boolean(metaWindow.clone),
+            isOnAllWorkspaces: metaWindow.is_on_all_workspaces(),
+        });
+        if (!ready)
+            return;
+        Tiling.spaces.cancelPendingCreation(metaWindow);
         Tiling.allocateClone(metaWindow);
         Tiling.insertWindow(metaWindow, { existing: false });
         return;
     }
 
-    Tiling.allocateClone(metaWindow);
-    if (metaWindow.clone)
-        metaWindow.clone.opacity = 0;
-
     let space = resolveSpaceForWindow(metaWindow);
-    if (!space) {
+    const ready = canHandOffToTiling({
+        startingUp,
+        spacesReady,
+        spacePopulated: Boolean(space?._populated),
+        hasClone: Boolean(metaWindow.clone),
+    });
+    if (!ready) {
         cleanupPending(metaWindow, true);
         return;
     }
+
+    Tiling.allocateClone(metaWindow);
+    if (!metaWindow.clone) {
+        cleanupPending(metaWindow, true);
+        return;
+    }
+    metaWindow.clone.opacity = 0;
 
     if (space.indexOf(metaWindow) === -1)
         Tiling.insertWindow(metaWindow, { existing: false });
 
     // Re-resolve after insertWindow (handles workspace redirection / overwriteSpace / Scratch)
     space = resolveSpaceForWindow(metaWindow);
-    if (!space || space.indexOf(metaWindow) === -1) {
+    if (!space || !metaWindow.clone || space.indexOf(metaWindow) === -1) {
         cleanupPending(metaWindow, true);
         return;
     }
@@ -452,9 +477,13 @@ function checkConvergence(rec) {
         return;
 
     const frame = rec.metaWindow.get_frame_rect();
-    const converged =
-        Math.abs(frame.width - rec.targetW) <= GEOMETRY_TOLERANCE_PX &&
-        Math.abs(frame.height - rec.targetH) <= GEOMETRY_TOLERANCE_PX;
+    const converged = isGeometryConverged(
+        frame.width,
+        frame.height,
+        rec.targetW,
+        rec.targetH,
+        GEOMETRY_TOLERANCE_PX
+    );
 
     if (converged)
         scheduleTwoStageReveal(rec);

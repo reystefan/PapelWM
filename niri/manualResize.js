@@ -474,6 +474,12 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
     const vPosY0 = existing.isTiled ? 0.0 : NiriDriver.getVelocity(existing.overlay, '_niri_resize_y');
     NiriDriver.cancelActor(existing.overlay);
 
+    const prevTargetW = existing.targetW;
+    const prevTargetH = existing.targetH;
+    existing.supersededW = prevTargetW;
+    existing.supersededH = prevTargetH;
+    clearWaitTimer(existing);
+
     existing.space = space;
     existing.startW = startW;
     existing.startH = startH;
@@ -487,6 +493,31 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
     existing.lastClampedProgress = 0.0;
     existing.progressW = 0.0;
     existing.progressH = 0.0;
+
+    if (existing.springsStarted && !existing.retargetCommitPending) {
+        const preparedBlurSnapshot = BlurCompat.prepareResizeSnapshot(existing.metaWindow);
+        const freshSnapshot = captureWindowSnapshot(
+            existing.actor,
+            existing.clone,
+            existing.backendState?.nextClone ?? null
+        );
+        if (freshSnapshot) {
+            const curFrame = existing.metaWindow.get_frame_rect();
+            const curBuf = existing.metaWindow.get_buffer_rect();
+            existing.prevSnapshot = freshSnapshot;
+            existing.prevFrameW = Math.max(1, curFrame.width);
+            existing.prevFrameH = Math.max(1, curFrame.height);
+            existing.prevBufW = Math.max(1, curBuf.width);
+            existing.prevBufH = Math.max(1, curBuf.height);
+            existing.prevCsdOffsetX = curBuf.x - curFrame.x;
+            existing.prevCsdOffsetY = curBuf.y - curFrame.y;
+            existing.preRequestW = curFrame.width;
+            existing.preRequestH = curFrame.height;
+            existing.retargetCommitPending = true;
+        } else if (preparedBlurSnapshot) {
+            BlurCompat.restoreResizeSnapshot(existing.metaWindow);
+        }
+    }
 
     if (existing.isTiled) {
         BlurCompat.activateBackdrop(existing.metaWindow);
@@ -597,6 +628,9 @@ function createResizeOverlayState(
         preRequestH: oldFrame.height,
         newBufferReady: false,
         springsStarted: false,
+        retargetCommitPending: false,
+        supersededW: null,
+        supersededH: null,
         pendingSyncNeighbors: false,
         pendingCustomAllocators: null,
         progressW: 1.0,
@@ -844,9 +878,30 @@ function ensureBufferEventListener(state) {
                 curFrame.width,
                 curFrame.height,
                 state.targetW,
-                state.targetH
+                state.targetH,
+                4,
+                state.supersededW,
+                state.supersededH
             )) {
                 launchPendingTransition(state);
+            }
+            return;
+        }
+
+        if (state.retargetCommitPending) {
+            const curFrame = metaWindow.get_frame_rect();
+            if (isResizeCommitReady(
+                state.preRequestW,
+                state.preRequestH,
+                curFrame.width,
+                curFrame.height,
+                state.targetW,
+                state.targetH,
+                4,
+                state.supersededW,
+                state.supersededH
+            )) {
+                launchRetargetCommit(state);
             }
             return;
         }
@@ -857,6 +912,20 @@ function ensureBufferEventListener(state) {
     };
 }
 
+function launchRetargetCommit(state) {
+    const { metaWindow } = state;
+    if (activeResizes?.get(metaWindow) !== state || state.overlayDestroyed || !state.retargetCommitPending)
+        return;
+
+    clearWaitTimer(state);
+    state.retargetCommitPending = false;
+    state.supersededW = null;
+    state.supersededH = null;
+
+    syncNextBufferMetrics(state);
+    state.backend.onBufferReady(state);
+}
+
 function launchPendingTransition(state) {
     const { metaWindow } = state;
     if (activeResizes?.get(metaWindow) !== state || state.overlayDestroyed || state.springsStarted)
@@ -865,6 +934,8 @@ function launchPendingTransition(state) {
     clearWaitTimer(state);
     state.newBufferReady = true;
     state.springsStarted = true;
+    state.supersededW = null;
+    state.supersededH = null;
 
     syncNextBufferMetrics(state);
     state.backend.onBufferReady(state);
@@ -972,6 +1043,29 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
     const started = startResizeSprings(
         state, startW, startH, clampedW, clampedH, startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0
     );
+    if (started && activeResizes?.get(metaWindow) === state && state.retargetCommitPending) {
+        const afterFrame = metaWindow.get_frame_rect();
+        if (isResizeCommitReady(
+            state.preRequestW,
+            state.preRequestH,
+            afterFrame.width,
+            afterFrame.height,
+            clampedW,
+            clampedH,
+            4,
+            state.supersededW,
+            state.supersededH
+        )) {
+            launchRetargetCommit(state);
+        } else {
+            clearWaitTimer(state);
+            state.waitTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESIZE_BUFFER_WAIT_MS, () => {
+                state.waitTimerId = 0;
+                launchRetargetCommit(state);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
     if (started && !fromLayout && isTiled)
         syncNeighborsForResize(metaWindow, space, clampedW, customAllocators);
 

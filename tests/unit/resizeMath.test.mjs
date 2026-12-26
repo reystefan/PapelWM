@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    computePrevSnapshotOpacity,
     computeScaledCsdTransform,
     isResizeCommitReady,
     shouldIgnoreLayoutResize,
@@ -94,6 +95,17 @@ describe('isResizeCommitReady', () => {
     it('returns false when neither axis changed more than 1 px and target is outside tolerance', () => {
         assert.equal(isResizeCommitReady(600, 500, 600, 500, 601, 501, 0), false);
     });
+
+    it('rejects stale commits matching a superseded target while active target differs', () => {
+        // Rapid taps: 700 -> 930 -> 1149, late commit for 930 arrives
+        assert.equal(isResizeCommitReady(700, 500, 930, 500, 1149, 500, 4, 930, 500), false);
+        assert.equal(isResizeCommitReady(700, 500, 928, 502, 1149, 500, 4, 930, 500), false);
+        // Actual new target (exact or quantized) is accepted
+        assert.equal(isResizeCommitReady(700, 500, 1149, 500, 1149, 500, 4, 930, 500), true);
+        assert.equal(isResizeCommitReady(700, 500, 1140, 500, 1149, 500, 4, 930, 500), true);
+        // When new target equals superseded target, exact check wins first
+        assert.equal(isResizeCommitReady(700, 500, 930, 500, 930, 500, 4, 930, 500), true);
+    });
 });
 
 describe('shouldIgnoreLayoutResize', () => {
@@ -107,5 +119,41 @@ describe('shouldIgnoreLayoutResize', () => {
         assert.equal(shouldIgnoreLayoutResize(900, 500, 911, 500), false);
         assert.equal(shouldIgnoreLayoutResize(900, 500, 900, 489), false);
         assert.equal(shouldIgnoreLayoutResize(900, 500, 900, 520, 10), false);
+    });
+});
+
+describe('computePrevSnapshotOpacity', () => {
+    it('fades from 255 to 0 across standard progress', () => {
+        assert.equal(computePrevSnapshotOpacity(0, 255), 255);
+        assert.equal(computePrevSnapshotOpacity(0.25, 255), 191);
+        assert.equal(computePrevSnapshotOpacity(0.5, 255), 128);
+        assert.equal(computePrevSnapshotOpacity(1.0, 255), 0);
+    });
+
+    it('normalizes deferred post-commit crossfades over [fadeStartProgress, 1]', () => {
+        // Commit arrived at p0 = 0.4
+        assert.equal(computePrevSnapshotOpacity(0.2, 255, 255, 0.4), 255);
+        assert.equal(computePrevSnapshotOpacity(0.4, 255, 255, 0.4), 255);
+        assert.equal(computePrevSnapshotOpacity(0.7, 255, 255, 0.4), 128);
+        assert.equal(computePrevSnapshotOpacity(1.0, 255, 128, 0.4), 0);
+
+        // Late commit at p0 = 1.0 finishes cleanly at 0
+        assert.equal(computePrevSnapshotOpacity(1.0, 255, 255, 1.0), 0);
+    });
+
+    it('preserves remaining opacity for fallback retargets without recapture', () => {
+        assert.equal(computePrevSnapshotOpacity(0, 191, 191, 0.0), 191);
+        assert.equal(computePrevSnapshotOpacity(0.5, 191, 191, 0.0), 96);
+        assert.equal(computePrevSnapshotOpacity(1.0, 191, 96, 0.0), 0);
+    });
+
+    it('keeps already-hidden snapshots at 0 and clamps monotonically', () => {
+        assert.equal(computePrevSnapshotOpacity(0, 0, 0, 0.0), 0);
+        assert.equal(computePrevSnapshotOpacity(0, 0, 128, 0.0), 0);
+        assert.equal(computePrevSnapshotOpacity(0.5, 255, 0, 0.4), 0);
+        // Never increases above currentOpacity if progress regresses
+        assert.equal(computePrevSnapshotOpacity(0.1, 255, 120, 0.0), 120);
+        assert.equal(computePrevSnapshotOpacity(-0.5, 191, 191, 0.0), 191);
+        assert.equal(computePrevSnapshotOpacity(1.5, 191, 191, 0.0), 0);
     });
 });

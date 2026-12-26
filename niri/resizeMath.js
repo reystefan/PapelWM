@@ -55,6 +55,8 @@ export function computeScaledCsdTransform(
  * @param {number} targetW Requested target frame width.
  * @param {number} targetH Requested target frame height.
  * @param {number} [tolerance=4] Pixel tolerance for exact target match.
+ * @param {number|null} [supersededW=null] Previously requested width superseded by a rapid retarget.
+ * @param {number|null} [supersededH=null] Previously requested height superseded by a rapid retarget.
  * @returns {boolean}
  */
 export function isResizeCommitReady(
@@ -64,10 +66,18 @@ export function isResizeCommitReady(
     curH,
     targetW,
     targetH,
-    tolerance = 4
+    tolerance = 4,
+    supersededW = null,
+    supersededH = null
 ) {
     if (Math.abs(curW - targetW) <= tolerance && Math.abs(curH - targetH) <= tolerance)
         return true;
+
+    if (supersededW !== null && supersededH !== null &&
+        Math.abs(curW - supersededW) <= tolerance &&
+        Math.abs(curH - supersededH) <= tolerance) {
+        return false;
+    }
 
     const wantW = Math.abs(targetW - preW) > 1;
     const wantH = Math.abs(targetH - preH) > 1;
@@ -101,4 +111,35 @@ export function shouldIgnoreLayoutResize(
         Math.abs(requestedW - existingTargetW) <= thresholdPx &&
         Math.abs(requestedH - existingTargetH) <= thresholdPx
     );
+}
+
+/**
+ * Compute the monotonically decaying opacity (`0..255`) for `prevSnapshot`
+ * during a resize crossfade, normalizing progress over `[fadeStartProgress, 1]`
+ * so deferred post-commit retarget crossfades decay smoothly without jumps.
+ *
+ * @param {number} clampedProgress Spring progress in `[0, 1]`.
+ * @param {number} fadeStartOpacity Opacity captured when the current fade segment started (`0..255`).
+ * @param {number} [currentOpacity=255] Current opacity of `prevSnapshot` (`0..255`) for monotonic clamping.
+ * @param {number} [fadeStartProgress=0.0] Spring progress at which the fade started (`0..1`).
+ * @returns {number} Integer opacity in `[0, 255]`.
+ */
+export function computePrevSnapshotOpacity(
+    clampedProgress,
+    fadeStartOpacity,
+    currentOpacity = 255,
+    fadeStartProgress = 0.0
+) {
+    const start = Math.max(0, Math.min(255, Math.round(fadeStartOpacity)));
+    const ceiling = Math.max(0, Math.min(start, Math.round(currentOpacity)));
+    if (ceiling <= 0)
+        return 0;
+
+    const p0 = Math.max(0.0, Math.min(1.0, fadeStartProgress));
+    const span = 1.0 - p0;
+    const normalizedP = span > 1e-4
+        ? Math.max(0.0, Math.min(1.0, (clampedProgress - p0) / span))
+        : 1.0;
+
+    return Math.min(ceiling, Math.round((1.0 - normalizedP) * start));
 }

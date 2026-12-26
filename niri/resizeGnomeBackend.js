@@ -1,6 +1,6 @@
 import Clutter from 'gi://Clutter';
 
-import { computeScaledCsdTransform } from './resizeMath.js';
+import { computePrevSnapshotOpacity, computeScaledCsdTransform } from './resizeMath.js';
 
 /**
  * Create the GNOME Shell 51-style resize visual backend.
@@ -51,7 +51,8 @@ export function createGnomeResizeBackend() {
             ctx.backendState = {
                 nextClone,
                 prevSnapshot: ctx.prevSnapshot,
-                keepNextVisible: false,
+                prevFadeStartOpacity: 255,
+                fadeStartProgress: 0.0,
             };
         },
 
@@ -62,6 +63,7 @@ export function createGnomeResizeBackend() {
 
             backendState.nextClone.set_size(ctx.nextBufW, ctx.nextBufH);
             backendState.nextClone.opacity = 255;
+            backendState.fadeStartProgress = Math.max(0.0, Math.min(1.0, ctx.lastClampedProgress));
             this.update(ctx, ctx.curW, ctx.curH, ctx.lastClampedProgress);
         },
 
@@ -79,11 +81,38 @@ export function createGnomeResizeBackend() {
             if (!backendState || ctx.overlayDestroyed)
                 return;
 
-            if (ctx.springsStarted) {
-                backendState.keepNextVisible = true;
-                backendState.prevSnapshot.opacity = 0;
+            if (ctx.prevSnapshot && ctx.prevSnapshot !== backendState.prevSnapshot) {
+                const oldSnapshot = backendState.prevSnapshot;
+                const newSnapshot = ctx.prevSnapshot;
+                newSnapshot.set_pivot_point(0, 0);
+                newSnapshot.set_position(ctx.prevCsdOffsetX, ctx.prevCsdOffsetY);
+                newSnapshot.set_size(ctx.prevBufW, ctx.prevBufH);
+                newSnapshot.opacity = 255;
+                ctx.overlay.insert_child_above(newSnapshot, backendState.nextClone);
+                if (oldSnapshot && oldSnapshot.get_parent() === ctx.overlay)
+                    ctx.overlay.remove_child(oldSnapshot);
+                if (oldSnapshot)
+                    oldSnapshot.destroy();
+                backendState.prevSnapshot = newSnapshot;
+            }
+
+            if (ctx.retargetCommitPending) {
+                backendState.prevFadeStartOpacity = 255;
+                backendState.fadeStartProgress = 0.0;
+                // Immediately scale the fresh snapshot to (curW, curH) on Frame 0
+                this.update(ctx, ctx.curW, ctx.curH, 0.0);
+            } else if (ctx.springsStarted || ctx.newBufferReady) {
+                const remainingOpacity = Math.min(
+                    backendState.prevFadeStartOpacity,
+                    backendState.prevSnapshot.opacity
+                );
+                backendState.prevFadeStartOpacity = remainingOpacity;
+                backendState.prevSnapshot.opacity = remainingOpacity;
+                backendState.fadeStartProgress = 0.0;
                 backendState.nextClone.opacity = 255;
             } else {
+                backendState.prevFadeStartOpacity = 255;
+                backendState.fadeStartProgress = 0.0;
                 backendState.prevSnapshot.opacity = 255;
                 backendState.nextClone.opacity = 1;
             }
@@ -103,6 +132,24 @@ export function createGnomeResizeBackend() {
                 return;
             }
 
+            if (ctx.retargetCommitPending) {
+                // Keep scaling the recaptured snapshot smoothly at full opacity while
+                // the spring runs at C1 velocity and nextClone waits for the new commit.
+                const prevT = computeScaledCsdTransform(
+                    curW,
+                    curH,
+                    ctx.prevFrameW,
+                    ctx.prevFrameH,
+                    ctx.prevCsdOffsetX,
+                    ctx.prevCsdOffsetY
+                );
+                prevSnapshot.set_scale(prevT.scaleX, prevT.scaleY);
+                prevSnapshot.set_position(prevT.x, prevT.y);
+                prevSnapshot.opacity = 255;
+                nextClone.opacity = 1;
+                return;
+            }
+
             const nextT = computeScaledCsdTransform(
                 curW,
                 curH,
@@ -115,7 +162,7 @@ export function createGnomeResizeBackend() {
             nextClone.set_position(nextT.x, nextT.y);
             nextClone.opacity = 255;
 
-            if (backendState.keepNextVisible) {
+            if (backendState.prevFadeStartOpacity <= 0) {
                 prevSnapshot.opacity = 0;
                 return;
             }
@@ -130,8 +177,15 @@ export function createGnomeResizeBackend() {
             );
             prevSnapshot.set_scale(prevT.scaleX, prevT.scaleY);
             prevSnapshot.set_position(prevT.x, prevT.y);
-            const p = Math.max(0.0, Math.min(1.0, clampedProgress));
-            prevSnapshot.opacity = Math.round((1.0 - p) * 255);
+            const nextOpacity = computePrevSnapshotOpacity(
+                clampedProgress,
+                backendState.prevFadeStartOpacity,
+                prevSnapshot.opacity,
+                backendState.fadeStartProgress
+            );
+            prevSnapshot.opacity = nextOpacity;
+            if (nextOpacity <= 0)
+                backendState.prevFadeStartOpacity = 0;
         },
 
         destroy(ctx) {

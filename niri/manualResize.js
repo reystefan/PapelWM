@@ -332,6 +332,15 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
             // a sibling resize do not re-trigger an infinite layout animation loop.
             metaWindow._targetWidth = state.targetW;
             metaWindow._targetHeight = state.targetH;
+            if (state.space?.monitor &&
+                state.startMonitorIndex === state.space.monitor.index &&
+                metaWindow.get_monitor() === state.space.monitor.index) {
+                metaWindow._clampedLayoutSize = {
+                    monitorIndex: state.space.monitor.index,
+                    width: state.targetW,
+                    height: state.targetH,
+                };
+            }
             if (!metaWindow.fullscreen && !wasFullscreenLocked)
                 bridge?.saveFullscreenFrame(metaWindow, true);
 
@@ -344,6 +353,8 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
             }
             return;
         }
+
+        delete metaWindow._clampedLayoutSize;
 
         const isTiled = Boolean(state.space && state.space.indexOf(metaWindow) !== -1);
         metaWindow._targetWidth = actual.width;
@@ -361,6 +372,13 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
     }
 }
 
+function ensureWindowOnSpaceMonitor(metaWindow, space) {
+    // Mutter 51 constrains move_resize_frame() against the window's pre-move
+    // monitor before updating it for the target (x, y).
+    if (space?.monitor && metaWindow.get_monitor() !== space.monitor.index)
+        metaWindow.move_to_monitor(space.monitor.index);
+}
+
 function runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout) {
     if (activeResizes?.has(metaWindow))
         finishResizeState(metaWindow, true);
@@ -369,6 +387,8 @@ function runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clam
     } else if (!WindowState.isStabilizing(metaWindow) &&
         !WindowState.isEndingGrab(metaWindow) &&
         !WindowState.isUnmanaging(metaWindow)) {
+        if (space && space.indexOf(metaWindow) !== -1)
+            ensureWindowOnSpaceMonitor(metaWindow, space);
         metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
     }
 }
@@ -439,6 +459,8 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
         if (!fromLayout && customAllocators && isTiled) {
             space.layout(true, { preset: NIRI_PRESETS.windowResize, customAllocators });
         } else if (!fromLayout || oldFrame.width !== clampedW || oldFrame.height !== clampedH || existing) {
+            if (isTiled)
+                ensureWindowOnSpaceMonitor(metaWindow, space);
             metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
         }
         return { eligible: false, alreadyActive: false };
@@ -481,6 +503,7 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
     clearWaitTimer(existing);
 
     existing.space = space;
+    existing.startMonitorIndex = existing.metaWindow.get_monitor();
     existing.startW = startW;
     existing.startH = startH;
     existing.targetW = clampedW;
@@ -592,6 +615,7 @@ function createResizeOverlayState(
         actorDestroyed: false,
         clone,
         space,
+        startMonitorIndex: metaWindow.get_monitor(),
         isTiled,
         overlay,
         overlayDestroyed: false,
@@ -976,6 +1000,9 @@ function armPendingResizeCommit(state, destX, destY, clampedW, clampedH, customA
     metaWindow._targetHeight = clampedH;
 
     ensureBufferEventListener(state);
+    if (state.isTiled)
+        ensureWindowOnSpaceMonitor(metaWindow, state.space);
+    state.startMonitorIndex = metaWindow.get_monitor();
     metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
 
     clearWaitTimer(state);
@@ -1038,6 +1065,9 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
     metaWindow._targetWidth = clampedW;
     metaWindow._targetHeight = clampedH;
     ensureBufferEventListener(state);
+    if (isTiled)
+        ensureWindowOnSpaceMonitor(metaWindow, space);
+    state.startMonitorIndex = metaWindow.get_monitor();
     metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
 
     const started = startResizeSprings(

@@ -334,7 +334,8 @@ const BaseIcon = GObject.registerClass({
         _updateTooltipPosition(xpoint = 0) {
             let point = this.apply_transform_to_point(
                 new Graphene.Point3D({ x: xpoint, y: 0 }));
-            this.tooltip.set_position(Math.max(0, point.x - 62), point.y + 34);
+            if (Number.isFinite(point.x) && Number.isFinite(point.y))
+                this.tooltip.set_position(Math.max(0, point.x - 62), point.y + 34);
         }
 
         /**

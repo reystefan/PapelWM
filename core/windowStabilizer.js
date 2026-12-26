@@ -210,7 +210,18 @@ function startStabilizingWindow(metaWindow, actor) {
     ]);
     rec.signalIds.push([
         actor,
-        actor.connect('first-frame', () => onFirstFrame(rec)),
+        actor.connect('first-frame', () => {
+            if (rec.firstFrameSeen || rec.revealing || rec.laterId)
+                return;
+            // Defer out of Mutter's paint cycle (priv->frame_in_progress is true
+            // during first-frame, where change_workspace/stacking asserts in Mutter 51).
+            rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+                rec.laterId = 0;
+                if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)
+                    onFirstFrame(rec);
+                return GLib.SOURCE_REMOVE;
+            });
+        }),
     ]);
     rec.signalIds.push([
         metaWindow,
@@ -456,8 +467,11 @@ function onFirstFrame(rec) {
         Math.abs(frame.x - targetX) > GEOMETRY_TOLERANCE_PX ||
         Math.abs(frame.y - targetY) > GEOMETRY_TOLERANCE_PX;
 
-    if (needsResize || needsMove)
+    if (needsResize || needsMove) {
+        if (space.monitor && metaWindow.get_monitor() !== space.monitor.index)
+            metaWindow.move_to_monitor(space.monitor.index);
         metaWindow.move_resize_frame(false, targetX, targetY, clampedW, clampedH);
+    }
 
     if (!needsResize) {
         scheduleTwoStageReveal(rec);

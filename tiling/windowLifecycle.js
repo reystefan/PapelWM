@@ -12,7 +12,7 @@ import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { driver as NiriDriver } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
-import { SlurpInsertPosition } from './constants.js';
+import { SlurpInsertPosition, computeMonitorSafeResizeOrigin } from './constants.js';
 import {
     isTiled,
     isTransient,
@@ -64,6 +64,16 @@ let host = null;
  */
 export function setHost(newHost) {
     host = newHost;
+}
+
+function isClampedLayoutTarget(metaWindow, monitorIndex, targetW, targetH) {
+    const clamped = metaWindow._clampedLayoutSize;
+    return Boolean(
+        clamped &&
+        clamped.monitorIndex === monitorIndex &&
+        clamped.width === targetW &&
+        clamped.height === targetH
+    );
 }
 
 export function registerWindow(metaWindow) {
@@ -184,16 +194,32 @@ export function registerWindow(metaWindow) {
      */
     signals.connect(actor, 'stage-views-changed', _actor => {
         if (host.getInGrab() || WindowState.isBusy(metaWindow) ||
+            !metaWindow.allows_resize() ||
             metaWindow.fullscreen || isMaximized(metaWindow)) {
             return;
         }
+        const space = host.getSpaces()?.spaceOfWindow(metaWindow);
+        if (!space?.monitor)
+            return;
         const f = metaWindow.get_frame_rect();
         const targetH = metaWindow._targetHeight;
         if (typeof targetH === 'number' && targetH > 0 && targetH !== f.height) {
             const targetW = (typeof metaWindow._targetWidth === 'number' && metaWindow._targetWidth > 0)
                 ? metaWindow._targetWidth
                 : f.width;
-            metaWindow.move_resize_frame(true, f.x, f.y, targetW, targetH);
+            if (isClampedLayoutTarget(metaWindow, space.monitor.index, targetW, targetH))
+                return;
+            const resizePos = computeMonitorSafeResizeOrigin({
+                frameX: f.x,
+                frameY: f.y,
+                targetW,
+                targetH,
+                monitor: space.monitor,
+                targetCloneY: metaWindow.clone?.targetY,
+            });
+            if (metaWindow.get_monitor() !== space.monitor.index)
+                metaWindow.move_to_monitor(space.monitor.index);
+            metaWindow.move_resize_frame(true, resizePos.x, resizePos.y, targetW, targetH);
         }
     });
 
@@ -206,6 +232,7 @@ export function registerWindow(metaWindow) {
      * checking the height and resizing.
      */
     signals.connect(metaWindow, 'workspace-changed', mw => {
+        delete mw._clampedLayoutSize;
         if (!isTiled(mw)) {
             return;
         }
@@ -223,20 +250,44 @@ export function registerWindow(metaWindow) {
                     }
 
                     const f = metaWindow.get_frame_rect();
-                    if (metaWindow._targetHeight !== f.height) {
-                        if (typeof metaWindow._targetHeight === 'number' &&
-                            metaWindow._targetHeight > 0 &&
-                            !WindowState.isTransitioning(metaWindow) &&
-                            !metaWindow.fullscreen &&
-                            !isMaximized(metaWindow)) {
-                            metaWindow.move_resize_frame(
-                                true,
-                                f.x,
-                                f.y,
-                                f.width,
-                                metaWindow._targetHeight
-                            );
-                        }
+                    const targetH = metaWindow._targetHeight;
+                    if (targetH === f.height)
+                        return false;
+
+                    if (typeof targetH === 'number' &&
+                        targetH > 0 &&
+                        !host.getInGrab() &&
+                        !WindowState.isBusy(metaWindow) &&
+                        !OverviewDnd.isWindowResizingInOverview(metaWindow) &&
+                        metaWindow.allows_resize() &&
+                        !metaWindow.fullscreen &&
+                        !isMaximized(metaWindow)) {
+                        const space = host.getSpaces()?.spaceOfWindow(metaWindow);
+                        if (!space?.monitor)
+                            return;
+                        const targetW = (typeof metaWindow._targetWidth === 'number' &&
+                            metaWindow._targetWidth > 0)
+                            ? metaWindow._targetWidth
+                            : f.width;
+                        if (isClampedLayoutTarget(metaWindow, space.monitor.index, targetW, targetH))
+                            return false;
+                        const resizePos = computeMonitorSafeResizeOrigin({
+                            frameX: f.x,
+                            frameY: f.y,
+                            targetW,
+                            targetH,
+                            monitor: space.monitor,
+                            targetCloneY: metaWindow.clone?.targetY,
+                        });
+                        if (metaWindow.get_monitor() !== space.monitor.index)
+                            metaWindow.move_to_monitor(space.monitor.index);
+                        metaWindow.move_resize_frame(
+                            true,
+                            resizePos.x,
+                            resizePos.y,
+                            targetW,
+                            targetH
+                        );
                     }
                 },
                 onComplete: () => {
@@ -317,6 +368,7 @@ export function destroyHandler(actor) {
 export function removePaperWMFlags(w) {
     delete w._targetWidth;
     delete w._targetHeight;
+    delete w._clampedLayoutSize;
     delete w._resizeHandlerAdded;
     delete w._positionHandlerAdded;
     delete w._pos_mismatch_count;
@@ -326,6 +378,7 @@ export function removePaperWMFlags(w) {
     delete w._fullscreen_above;
     delete w._last_layout_frame;
     delete w.preferredWidth;
+    delete w.redirected;
     WindowState.clearTransientFlags(w);
 }
 
@@ -390,8 +443,22 @@ export function resizeHandler(metaWindow) {
     const f = metaWindow.get_frame_rect();
     const targetWidth = metaWindow._targetWidth;
     const targetHeight = metaWindow._targetHeight;
-    metaWindow._targetWidth = null;
-    metaWindow._targetHeight = null;
+    const lastLayoutFrame = metaWindow._last_layout_frame;
+    const matchesClampedLayout = Boolean(
+        space.monitor &&
+        isClampedLayoutTarget(metaWindow, space.monitor.index, targetWidth, targetHeight)
+    );
+    const keepClampedTarget = matchesClampedLayout &&
+        f.width === lastLayoutFrame?.width &&
+        f.height === lastLayoutFrame?.height;
+    if (keepClampedTarget) {
+        metaWindow._targetWidth = targetWidth;
+        metaWindow._targetHeight = targetHeight;
+    } else {
+        delete metaWindow._clampedLayoutSize;
+        metaWindow._targetWidth = null;
+        metaWindow._targetHeight = null;
+    }
 
     if (space.indexOf(metaWindow) === -1) {
         nonTiledSizeHandler(metaWindow);
@@ -406,8 +473,8 @@ export function resizeHandler(metaWindow) {
     let x;
 
     let needLayout = false;
-    // if target width differs ==> layout
-    if (targetWidth !== f.width || targetHeight !== f.height) {
+    // if target width differs ==> layout (skip when already known clamped on this monitor)
+    if (!keepClampedTarget && (targetWidth !== f.width || targetHeight !== f.height)) {
         needLayout = true;
     }
 
@@ -631,10 +698,17 @@ export function insertWindow(metaWindow, options = {}) {
     if (!existing &&
         !Main.overview.visible &&
         !metaWindow.is_on_all_workspaces() &&
+        spaces.selectedSpace?.workspace &&
         metaWindow.get_workspace() !== spaces.selectedSpace.workspace) {
-        metaWindow.redirected = true;
-        metaWindow.change_workspace(spaces.selectedSpace.workspace);
-        return;
+        if (WindowState.isStabilizing(metaWindow)) {
+            // add_handler() skips stabilizing windows, so redirect and continue
+            // inserting directly into spaces.selectedSpace.
+            metaWindow.change_workspace(spaces.selectedSpace.workspace);
+        } else {
+            metaWindow.redirected = true;
+            metaWindow.change_workspace(spaces.selectedSpace.workspace);
+            return;
+        }
     }
 
     const connectSizeChanged = tiled => {

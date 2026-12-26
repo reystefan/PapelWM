@@ -21,6 +21,7 @@ import {
     snapToPhysicalPixel,
     fitProportionally,
     applyPreferredWidth,
+    computeMonitorSafeResizeOrigin,
 } from './constants.js';
 import {
     isMaximized,
@@ -140,11 +141,21 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                 !(inGrab && inGrab.window === mw);
 
             if (canResize && (isResizing || (!targetReached && hasNewTarget))) {
+                // Keep the frame inside space.monitor while resizing so Mutter 51
+                // does not clamp height to a shorter adjacent monitor.
+                const resizePos = computeMonitorSafeResizeOrigin({
+                    frameX: f.x,
+                    frameY: f.y,
+                    targetW: targetWidth,
+                    targetH: targetHeight,
+                    monitor: space.monitor,
+                    targetCloneY,
+                });
                 if (animateResizes && time > 0 && !Main.overview.visible) {
                     const animated = NiriTransitions.animateLayoutResize(
                         mw, space, targetWidth, targetHeight, {
-                            targetX: f.x,
-                            targetY: f.y,
+                            targetX: resizePos.x,
+                            targetY: resizePos.y,
                             cropOnGrow: true,
                         }
                     );
@@ -158,23 +169,33 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                         NiriTransitions.cancelWindowResize(mw, false);
                     const animated = OverviewDnd.animateOverviewLayoutResize(
                         mw, space, targetWidth, targetHeight, {
-                            targetX: f.x,
-                            targetY: space.monitor.y + targetCloneY,
+                            targetX: resizePos.x,
+                            targetY: resizePos.y,
                         }
                     );
                     if (!animated) {
                         mw._targetWidth = targetWidth;
                         mw._targetHeight = targetHeight;
-                        if (!targetReached || isResizing)
-                            mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
+                        if (!targetReached || isResizing) {
+                            if (space.monitor && mw.get_monitor() !== space.monitor.index)
+                                mw.move_to_monitor(space.monitor.index);
+                            mw.move_resize_frame(
+                                true, resizePos.x, resizePos.y, targetWidth, targetHeight
+                            );
+                        }
                     }
                 } else {
                     if (isResizing)
                         NiriTransitions.cancelWindowResize(mw, !Main.overview.visible);
                     mw._targetWidth = targetWidth;
                     mw._targetHeight = targetHeight;
-                    if (!targetReached || isResizing)
-                        mw.move_resize_frame(true, f.x, f.y, targetWidth, targetHeight);
+                    if (!targetReached || isResizing) {
+                        if (space.monitor && mw.get_monitor() !== space.monitor.index)
+                            mw.move_to_monitor(space.monitor.index);
+                        mw.move_resize_frame(
+                            true, resizePos.x, resizePos.y, targetWidth, targetHeight
+                        );
+                    }
                 }
             } else if (!isResizing) {
                 mw._targetWidth = targetWidth;
@@ -593,8 +614,21 @@ export function syncWindowFrames(space) {
             (f.width !== w._targetWidth || f.height !== w._targetHeight);
 
         if (hasPendingResize) {
-            if (f.x !== x || f.y !== y)
-                w.move_resize_frame(true, x, y, w._targetWidth, w._targetHeight);
+            const resizePos = computeMonitorSafeResizeOrigin({
+                frameX: x,
+                frameY: y,
+                targetW: w._targetWidth,
+                targetH: w._targetHeight,
+                monitor,
+                targetCloneY: w.clone.targetY,
+            });
+            if (f.x !== resizePos.x || f.y !== resizePos.y) {
+                if (w.get_monitor() !== monitor.index)
+                    w.move_to_monitor(monitor.index);
+                w.move_resize_frame(
+                    true, resizePos.x, resizePos.y, w._targetWidth, w._targetHeight
+                );
+            }
         } else if (f.x !== x || f.y !== y) {
             w.move_frame(true, x, y);
         }

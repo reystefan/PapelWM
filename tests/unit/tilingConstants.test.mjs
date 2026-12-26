@@ -14,6 +14,7 @@ import {
     fitProportionally,
     rotated,
     applyPreferredWidth,
+    computeMonitorSafeResizeOrigin,
 } from '../../tiling/constants.js';
 
 describe('tiling/constants enums and constants', () => {
@@ -181,5 +182,97 @@ describe('applyPreferredWidth', () => {
         assert.equal(warnings.length, 2);
 
         assert.equal(applyPreferredWidth(null, 750, { availableWidth: 1000, onWarn }), 750);
+    });
+});
+
+describe('computeMonitorSafeResizeOrigin', () => {
+    const mon0 = { x: 0, y: 0, width: 1920, height: 1080 };
+
+    it('keeps in-monitor frameX and uses monitor.y + targetCloneY when provided', () => {
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 560,
+            frameY: 256,
+            targetW: 800,
+            targetH: 1008,
+            monitor: mon0,
+            targetCloneY: 52,
+        }), { x: 560, y: 52 });
+
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 120.4,
+            frameY: 60.6,
+            targetW: 800,
+            targetH: 600,
+            monitor: mon0,
+        }), { x: 120, y: 61 });
+    });
+
+    it('clamps windows on an adjacent right monitor or off-edge inside target monitor', () => {
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 2380,
+            frameY: 52,
+            targetW: 800,
+            targetH: 1008,
+            monitor: mon0,
+            targetCloneY: 52,
+        }), { x: 1120, y: 52 });
+
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 1845,
+            frameY: 52,
+            targetW: 800,
+            targetH: 1008,
+            monitor: mon0,
+            targetCloneY: 52,
+        }), { x: 1120, y: 52 });
+
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: -700,
+            frameY: -40,
+            targetW: 800,
+            targetH: 1008,
+            monitor: mon0,
+            targetCloneY: 52,
+        }), { x: 0, y: 52 });
+    });
+
+    it('anchors oversized windows at monitor origin without NaN', () => {
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 300,
+            frameY: 120,
+            targetW: 2400,
+            targetH: 1400,
+            monitor: mon0,
+            targetCloneY: 52,
+        }), { x: 0, y: 0 });
+    });
+
+    it('supports non-zero monitor origin offsets and null monitor fallback', () => {
+        const mon1 = { x: 1280, y: 200, width: 1920, height: 1080 };
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 400,
+            frameY: 20,
+            targetW: 800,
+            targetH: 900,
+            monitor: mon1,
+            targetCloneY: 52,
+        }), { x: 1280, y: 252 });
+
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 2900,
+            frameY: 400,
+            targetW: 800,
+            targetH: 900,
+            monitor: mon1,
+            targetCloneY: 52,
+        }), { x: 2400, y: 252 });
+
+        assert.deepEqual(computeMonitorSafeResizeOrigin({
+            frameX: 123.6,
+            frameY: 45.4,
+            targetW: 800,
+            targetH: 600,
+            monitor: null,
+        }), { x: 124, y: 45 });
     });
 });

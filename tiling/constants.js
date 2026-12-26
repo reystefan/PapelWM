@@ -129,3 +129,43 @@ export function applyPreferredWidth(mw, fallbackWidth, {
 
     return targetWidth;
 }
+
+/**
+ * Clamp a window resize origin so the target frame lies within `monitor`.
+ * Prevents Mutter 51 from clamping height to a shorter adjacent monitor when
+ * a window is off-edge or still positioned on its previous monitor.
+ * @param {{
+ *   frameX: number,
+ *   frameY: number,
+ *   targetW: number,
+ *   targetH: number,
+ *   monitor: { x: number, y: number, width: number, height: number } | null | undefined,
+ *   targetCloneY?: number | null,
+ * }} params
+ * @returns {{ x: number, y: number }}
+ */
+export function computeMonitorSafeResizeOrigin({
+    frameX,
+    frameY,
+    targetW,
+    targetH,
+    monitor,
+    targetCloneY = null,
+}) {
+    if (!monitor) {
+        return {
+            x: Math.round(frameX),
+            y: Math.round(frameY),
+        };
+    }
+
+    const maxX = monitor.x + Math.max(0, monitor.width - targetW);
+    const x = Math.round(Math.max(monitor.x, Math.min(frameX, maxX)));
+
+    const preferredY = Number.isFinite(targetCloneY)
+        ? monitor.y + targetCloneY
+        : frameY;
+    const maxY = monitor.y + Math.max(0, monitor.height - targetH);
+    const y = Math.round(Math.max(monitor.y, Math.min(preferredY, maxY)));
+    return { x, y };
+}

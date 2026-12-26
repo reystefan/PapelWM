@@ -1309,11 +1309,13 @@ border-radius: ${BORDER_WIDTH}px;
         // get positions of topbar elements to replicate positions in spaces
         const vertex = new Graphene.Point3D({ x: 0, y: 0 });
         const labelPosition = host.getTopbarMenuLabel().apply_relative_transform_to_point(Main.panel, vertex);
-        this.workspaceLabel.set_position(labelPosition.x, labelPosition.y);
+        if (Number.isFinite(labelPosition.x) && Number.isFinite(labelPosition.y))
+            this.workspaceLabel.set_position(labelPosition.x, labelPosition.y);
 
         if (Settings.prefs.show_workspace_indicator) {
             const focusPosition = host.getTopbarFocusButton().apply_relative_transform_to_point(Main.panel, vertex);
-            this.focusModeIcon.set_position(focusPosition.x, focusPosition.y);
+            if (Number.isFinite(focusPosition.x) && Number.isFinite(focusPosition.y))
+                this.focusModeIcon.set_position(focusPosition.x, focusPosition.y);
         } else {
             // using gnome pill, set focus icon at first position
             this.focusModeIcon.set_position(0, 0);
@@ -1479,6 +1481,10 @@ border-radius: ${BORDER_WIDTH}px;
         // Remake the background when we move monitors or after clearMonitor().
         // The size/scale will be incorrect when using fractional scaling.
         if (monitor !== this.monitor || !this.background) {
+            if (monitor !== this.monitor) {
+                for (const w of this.getWindows())
+                    delete w._clampedLayoutSize;
+            }
             if (commit) {
                 this.monitor = monitor;
             }

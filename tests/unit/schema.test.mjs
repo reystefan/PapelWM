@@ -13,6 +13,7 @@ import {
     WORKSPACES_BASE_PATH,
     CONFIG_DIR_NAME,
     PREFS_SELECTED_WORKSPACE_KEY,
+    RESTORE_SESSION_LAYOUT_KEY,
     workspaceSettingsPath,
 } from '../../shared/schema.js';
 
@@ -30,6 +31,7 @@ describe('shared/schema', () => {
         assert.equal(WORKSPACES_BASE_PATH, `${SCHEMA_BASE_PATH}workspaces/`);
         assert.equal(CONFIG_DIR_NAME, EXTENSION_SLUG);
         assert.equal(PREFS_SELECTED_WORKSPACE_KEY, 'prefs-selected-workspace');
+        assert.equal(RESTORE_SESSION_LAYOUT_KEY, 'restore-session-layout');
     });
 
     it('builds valid workspaceSettingsPath values and rejects invalid UUIDs', () => {
@@ -54,5 +56,6 @@ describe('shared/schema', () => {
         assert.match(xml, new RegExp(`<schema[^>]*id="${WORKSPACE_LIST_SCHEMA_ID}"[^>]*path="${WORKSPACES_BASE_PATH}"`));
         assert.match(xml, new RegExp(`<schema[^>]*id="${WORKSPACE_SCHEMA_ID}"`));
         assert.match(xml, new RegExp(`<key[^>]*type="i"[^>]*name="${PREFS_SELECTED_WORKSPACE_KEY}"`));
+        assert.match(xml, new RegExp(`<key[^>]*type="s"[^>]*name="${RESTORE_SESSION_LAYOUT_KEY}"`));
     });
 });

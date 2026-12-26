@@ -8,6 +8,10 @@ import * as Utils from '../core/utils.js';
 import { Easer } from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
+import {
+    normalizeWindowId,
+    reconcileSpaceColumns,
+} from '../core/sessionSnapshot.js';
 import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 import * as NiriTransitions from '../niri/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
@@ -227,10 +231,10 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
 }
 
 export function layoutSpace(space, animate = true, options = {}) {
-    // Guard against recursively calling layout
-    if (!space._populated)
+    // Guard against recursively calling layout or running without an attached monitor
+    if (!space._populated || space._inLayout)
         return;
-    if (space._inLayout)
+    if (!space.monitor || !Main.layoutManager.monitors.includes(space.monitor))
         return;
 
     // option properties
@@ -613,6 +617,8 @@ export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => {
     const display = global.display;
     space.visible = [];
     const monitor = space.monitor;
+    if (!monitor || !Main.layoutManager.monitors.includes(monitor))
+        return;
     space.getWindows().forEach(w => {
         let actor = w.get_compositor_private();
         if (!actor)
@@ -694,7 +700,7 @@ export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => {
  * @param {Meta.Window} metaWindow
  */
 export function applyClipToClone(space, metaWindow) {
-    if (!metaWindow) {
+    if (!metaWindow || !space.monitor) {
         return;
     }
 
@@ -713,6 +719,8 @@ export function applyClipToClone(space, metaWindow) {
 }
 
 export function startAnimateSpace(space) {
+    if (!space.monitor || !space.background)
+        return;
     const inGrab = host.getInGrab();
     if (!space._isAnimating) {
         // Tracking the background fixes issue #80
@@ -755,11 +763,14 @@ export function startAnimateSpace(space) {
 }
 
 export function fixOverlays(space, metaWindow) {
+    const clickOverlay = space.monitor?.clickOverlay;
+    if (!clickOverlay)
+        return;
     metaWindow = metaWindow || space.selectedWindow;
     let index = space.indexOf(metaWindow);
     let target = space.targetX;
-    space.monitor.clickOverlay.reset();
-    for (let overlay = space.monitor.clickOverlay.right,
+    clickOverlay.reset();
+    for (let overlay = clickOverlay.right,
         n = index + 1; n < space.length; n++) {
         let mw = space[n][0];
         let clone = mw.clone;
@@ -770,7 +781,7 @@ export function fixOverlays(space, metaWindow) {
         }
     }
 
-    for (let overlay = space.monitor.clickOverlay.left,
+    for (let overlay = clickOverlay.left,
         n = index - 1; n >= 0; n--) {
         let mw = space[n][0];
         let clone = mw.clone;
@@ -842,50 +853,71 @@ export function addAllWindows(space, prevSpace) {
         };
     };
 
-    if (prevSpace) {
-        for (let i = 0; i < prevSpace.length; i++) {
-            let column = prevSpace[i];
-            for (let j = 0; j < column.length; j++) {
-                let metaWindow = column[j];
-                // Prune removed windows
-                if (ensureExistingWindowRegistered(metaWindow)) {
-                    space.addWindow(metaWindow, i, j);
-                } else {
-                    // eslint-disable-next-line max-statements-per-line
-                    column.splice(j, 1); j--;
-                }
-            }
-            if (column.length === 0) {
-                // eslint-disable-next-line max-statements-per-line
-                prevSpace.splice(i, 1); i--;
+    const workspace = space.workspace;
+    const rawWindows = workspace.list_windows();
+    const windows = rawWindows.sort(xz_comparator(rawWindows));
+    const eligibleLive = [];
+    const scratchCandidates = [];
+
+    for (const metaWindow of windows) {
+        if (!metaWindow.get_compositor_private())
+            continue;
+        if (metaWindow.above || metaWindow.minimized) {
+            scratchCandidates.push(metaWindow);
+            continue;
+        }
+        if (add_filter(metaWindow)) {
+            eligibleLive.push({
+                id: metaWindow.get_id(),
+                window: metaWindow,
+            });
+        }
+    }
+
+    let restoredIds = new Set();
+    if (Array.isArray(prevSpace?.columns)) {
+        const reconciled = reconcileSpaceColumns(prevSpace.columns, eligibleLive);
+        restoredIds = reconciled.restoredIds;
+        for (const col of reconciled.columns) {
+            const targetColIndex = space.length;
+            let rowIdx = 0;
+            for (const metaWindow of col) {
+                if (!ensureExistingWindowRegistered(metaWindow))
+                    continue;
+                if (rowIdx === 0)
+                    space.addWindow(metaWindow, targetColIndex);
+                else
+                    space.addWindow(metaWindow, targetColIndex, rowIdx);
+                rowIdx += 1;
             }
         }
     }
 
-    let workspace = space.workspace;
-    let windows = workspace.list_windows()
-        .sort(xz_comparator(workspace.list_windows()));
+    for (const metaWindow of scratchCandidates) {
+        // Rough heuristic to figure out if a window should float
+        ensureExistingWindowRegistered(metaWindow);
+        host.makeScratch(metaWindow);
+    }
 
-    windows.forEach((meta_window, _i) => {
-        if (!meta_window.get_compositor_private())
-            return;
-        if (meta_window.above || meta_window.minimized) {
-            // Rough heuristic to figure out if a window should float
-            ensureExistingWindowRegistered(meta_window);
-            host.makeScratch(meta_window);
-            return;
-        }
-        if (space.indexOf(meta_window) < 0 &&
-            add_filter(meta_window) &&
-            ensureExistingWindowRegistered(meta_window)) {
-            space.addWindow(meta_window, space.length);
-        }
-    });
+    for (const { id, window: metaWindow } of eligibleLive) {
+        const normalizedId = normalizeWindowId(id);
+        if (normalizedId !== null && restoredIds.has(normalizedId))
+            continue;
+        if (space.indexOf(metaWindow) < 0 && ensureExistingWindowRegistered(metaWindow))
+            space.addWindow(metaWindow, space.length);
+    }
 
-    let tabList = display.get_tab_list(Meta.TabList.NORMAL, workspace)
-        .filter(metaWindow => { return space.indexOf(metaWindow) !== -1; });
-    if (tabList[0]) {
-        space.selectedWindow = tabList[0];
+    const savedSelectedId = normalizeWindowId(prevSpace?.selectedWindowId);
+    const restoredSelected = savedSelectedId !== null
+        ? space.getWindows().find(w => normalizeWindowId(w.get_id()) === savedSelectedId)
+        : null;
+    if (restoredSelected) {
+        space.selectedWindow = restoredSelected;
+    } else {
+        let tabList = display.get_tab_list(Meta.TabList.NORMAL, workspace)
+            .filter(metaWindow => space.indexOf(metaWindow) !== -1);
+        if (tabList[0])
+            space.selectedWindow = tabList[0];
     }
 }
 

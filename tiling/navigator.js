@@ -340,7 +340,7 @@ class NavigatorClass {
         this._startWindow = this.space.selectedWindow;
         this.from = this.space;
         this.monitor = this.space.monitor;
-        this.monitor.clickOverlay.hide();
+        this.monitor?.clickOverlay?.hide();
         this.minimaps = new Map();
 
         Topbar.fixTopBar();
@@ -444,7 +444,7 @@ class NavigatorClass {
         navigating = false;
 
         if (force) {
-            this?.space?.monitor?.clickOverlay.hide();
+            this?.space?.monitor?.clickOverlay?.hide();
         }
 
         let space = Tiling.spaces.selectedSpace;

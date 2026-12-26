@@ -527,6 +527,11 @@
         <summary>Original setting value (used for restore)</summary>
     </key>
 
+    <key type="s" name="restore-session-layout">
+        <default>''</default>
+        <summary>Primitive layout snapshot persisted across disable/enable cycles</summary>
+    </key>
+
     <!-- Settings -->
     <key type="i" name="horizontal-margin">
       <default>20</default>

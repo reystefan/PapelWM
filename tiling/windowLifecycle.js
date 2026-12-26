@@ -434,6 +434,8 @@ export function resizeHandler(metaWindow) {
     }
 
     space.showSelection();
+    if (!space.monitor)
+        return;
     x = metaWindow?._fullscreen_frame?.x ?? f.x;
     x -= space.monitor.x;
 
@@ -789,7 +791,8 @@ Opening "${metaWindow?.title}" on current space.`);
         connectSizeChanged();
         space.addFloating(metaWindow);
         // Make sure the window is on the correct monitor
-        metaWindow.move_to_monitor(space.monitor.index);
+        if (space.monitor)
+            metaWindow.move_to_monitor(space.monitor.index);
         showWindow(metaWindow);
         // Make sure the window isn't hidden behind the space (eg. dialogs)
         !existing && metaWindow.make_above();
@@ -1066,6 +1069,8 @@ export function focus_handler(metaWindow) {
     }
 
     let space = host.getSpaces().spaceOfWindow(metaWindow);
+    if (!space?.monitor)
+        return;
 
     // if window is on another monitor then warp pointer there
     if (!Main.overview.visible &&
@@ -1122,7 +1127,7 @@ export function focus_handler(metaWindow) {
         space.enableWindowPositionBar(true);
         space.showSelection();
     }
-    space.monitor.clickOverlay.show();
+    space.monitor.clickOverlay?.show();
 
     /**
        Find the closest neighbours. Remove any dead windows in the process to

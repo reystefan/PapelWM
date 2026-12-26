@@ -11,6 +11,10 @@ import * as Ripples from 'resource:///org/gnome/shell/ui/ripples.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 
 import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
+import {
+    DEFAULT_DISPLAY_CONFIG_DEBOUNCE_MS,
+    createDisplayConfigController,
+} from './displayConfigController.js';
 
 export let version = Config.PACKAGE_VERSION.split('.').map(Number);
 
@@ -199,6 +203,9 @@ export function monitorAtCurrentPoint() {
  * Warps pointer to the center of a monitor.
  */
 export function warpPointerToMonitor(monitor, params = { center: false, ripple: true }) {
+    if (!monitor)
+        return;
+
     const center = params?.center ?? false;
     const ripple = params?.ripple ?? true;
 
@@ -209,9 +216,7 @@ export function warpPointerToMonitor(monitor, params = { center: false, ripple: 
     }
 
     let [x, y] = global.get_pointer();
-    if (center) {
-        x -= monitor.x;
-        y -= monitor.y;
+    if (center || !currMonitor) {
         warpPointer(
             monitor.x + Math.floor(monitor.width / 2),
             monitor.y + Math.floor(monitor.height / 2),
@@ -663,48 +668,129 @@ export class DisplayConfig {
     </node>');
     }
 
-    constructor() {
+    constructor({ debounceMs = DEFAULT_DISPLAY_CONFIG_DEBOUNCE_MS } = {}) {
+        this._proxyCancellable = new Gio.Cancellable();
+        this._requestCancellable = null;
+        this._debounceTimeoutId = 0;
+        this._controller = createDisplayConfigController({
+            debounceMs,
+            scheduleTimer: (delayMs, callback) => {
+                if (this._debounceTimeoutId) {
+                    GLib.Source.remove(this._debounceTimeoutId);
+                    this._debounceTimeoutId = 0;
+                }
+                this._debounceTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+                    this._debounceTimeoutId = 0;
+                    callback();
+                    return GLib.SOURCE_REMOVE;
+                });
+                return this._debounceTimeoutId;
+            },
+            clearTimer: id => {
+                if (id)
+                    GLib.Source.remove(id);
+                if (this._debounceTimeoutId === id)
+                    this._debounceTimeoutId = 0;
+            },
+            dispatchRequest: (_token, done) => this._dispatchGetCurrentState(done),
+            onError: error => console.error(error),
+        });
+
         this.proxy = new DisplayConfig.proxyWrapper(
             Gio.DBus.session,
             'org.gnome.Mutter.DisplayConfig',
             '/org/gnome/Mutter/DisplayConfig',
-            (proxy, error) => {
-                if (error) {
+            (_proxy, error) => {
+                if (error && !this._isCancelledError(error))
                     console.error(error);
-                    return;
-                }
-                this.upgradeGnomeMonitors();
-            }
+            },
+            this._proxyCancellable
         );
+    }
+
+    _isCancelledError(error) {
+        return error instanceof GLib.Error &&
+            error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
+    }
+
+    _applyMonitorsState(state) {
+        const gnomeMonitors = this.gnomeMonitors;
+        if (!Array.isArray(state) || !gnomeMonitors || gnomeMonitors.length === 0)
+            return;
+
+        const [, monitors] = state;
+        if (!Array.isArray(monitors))
+            return;
+
+        for (const monitor of monitors) {
+            const [specs] = monitor;
+            const [connector] = specs;
+            const gnomeIndex = this.monitorManager.get_monitor_for_connector(connector);
+            const gnomeMonitor = gnomeMonitors.find(m => m.index === gnomeIndex);
+            if (gnomeMonitor)
+                gnomeMonitor.connector = connector;
+        }
+    }
+
+    _dispatchGetCurrentState(done) {
+        if (!this.proxy) {
+            done({ ok: false, cancelled: true, error: null });
+            return null;
+        }
+
+        const cancellable = new Gio.Cancellable();
+        this._requestCancellable = cancellable;
+
+        this.proxy.GetCurrentStateRemote((state, error) => {
+            if (this._requestCancellable === cancellable)
+                this._requestCancellable = null;
+
+            if (cancellable.is_cancelled() || !this.proxy) {
+                done({ ok: false, cancelled: true, error: null });
+                return;
+            }
+
+            if (error) {
+                done({
+                    ok: false,
+                    cancelled: this._isCancelledError(error),
+                    error,
+                });
+                return;
+            }
+
+            this._applyMonitorsState(state);
+            done({ ok: true, cancelled: false, error: null });
+        }, cancellable);
+
+        return () => {
+            cancellable.cancel();
+            if (this._requestCancellable === cancellable)
+                this._requestCancellable = null;
+        };
     }
 
     /**
      * Upgrades Main.layoutManager.monitors by adding a dbus monitor connector
-     * (e.g. "eDP-1" or "DP-1", etc.).  Used for stable restoring for monitor
-     * layouts.
+     * (e.g. "eDP-1" or "DP-1", etc.). Used for stable restoring of monitor
+     * layouts with debouncing, generation tracking, and cancellation.
      */
-    upgradeGnomeMonitors(callback = () => {}) {
-        this.proxy.GetCurrentStateRemote((state, error) => {
-            if (error) {
-                console.error(error);
-                return;
-            }
+    upgradeGnomeMonitors(callback = () => {}, options = {}) {
+        if (!this.proxy || !this._controller)
+            return;
+        this._controller.request(callback, options);
+    }
 
-            const [, monitors] = state;
-            for (const monitor of monitors) {
-                const [specs] = monitor;
-                const [connector] = specs;
-
-                // upgrade gnome monitor object to add connector
-                let gnomeIndex = this.monitorManager.get_monitor_for_connector(connector);
-                let gnomeMonitor = this.gnomeMonitors.find(m => m.index === gnomeIndex);
-                if (gnomeMonitor) {
-                    gnomeMonitor.connector = connector;
-                }
-            }
-
-            callback();
-        });
+    /**
+     * Cancels any pending debounced or in-flight DisplayConfig D-Bus call.
+     */
+    cancelPending() {
+        this._controller?.cancelAll();
+        if (this._debounceTimeoutId) {
+            GLib.Source.remove(this._debounceTimeoutId);
+            this._debounceTimeoutId = 0;
+        }
+        this._requestCancellable = null;
     }
 
     /**
@@ -715,6 +801,17 @@ export class DisplayConfig {
         this.gnomeMonitors.forEach(m => {
             delete m.connector;
         });
+    }
+
+    destroy() {
+        this.cancelPending();
+        this._controller = null;
+        if (this._proxyCancellable) {
+            this._proxyCancellable.cancel();
+            this._proxyCancellable = null;
+        }
+        this.downgradeGnomeMonitors();
+        this.proxy = null;
     }
 
     get monitorManager() {

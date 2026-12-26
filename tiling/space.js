@@ -242,14 +242,12 @@ export class Space extends Array {
         this.actor.add_child(this.border);
         this.border.hide();
 
-        let monitor = Main.layoutManager.primaryMonitor;
-        const prevSpace = host.getSaveState().prevSpaces.get(workspace);
+        this.monitor = null;
+        this.width = 0;
+        this.height = 0;
+        this.background = null;
         this.targetX = 0;
-        if (prevSpace && prevSpace.monitor) {
-            let prevMonitor = Main.layoutManager.monitors[prevSpace.monitor.index];
-            if (prevMonitor)
-                monitor = prevMonitor;
-        }
+        let monitor = Main.layoutManager.primaryMonitor;
 
         // init workspace settings from preferences
         this.setSettings(host.getWorkspaceSettings().getWorkspaceSettings(this.index));
@@ -276,12 +274,23 @@ export class Space extends Array {
         this.showPositionBar && this.enableWindowPositionBar();
         this.showFocusModeIcon();
 
-        // now set monitor for this space
-        this.setMonitor(monitor);
+        // now set monitor for this space if one is currently available
+        if (monitor)
+            this.setMonitor(monitor);
 
         if (doInit) {
             this.init();
         }
+    }
+
+    clearMonitor() {
+        Utils.later_remove(this._layoutLaterId);
+        this._layoutLaterId = 0;
+        this._layoutQueued = false;
+        this.hide();
+        this.monitor = null;
+        this.width = 0;
+        this.height = 0;
     }
 
     init() {
@@ -298,8 +307,9 @@ export class Space extends Array {
 
         // get previous focus mode (if exists)
         const focusMode = prevSpace?.focusMode;
+        const savedTargetX = saveState.prevTargetX.get(this.uuid) ?? prevSpace?.targetX;
         this.addAll(prevSpace);
-        saveState.prevSpaces.delete(workspace);
+        saveState.prevSpaces.delete(this.uuid);
         this._populated = true;
 
         // init window position bar and space topbar elements
@@ -314,6 +324,13 @@ export class Space extends Array {
         });
 
         this.layout(false);
+        if (this.length > 0 && this.monitor && Number.isFinite(savedTargetX)) {
+            const scaleFactor = getMonitorScaleFactor(this.monitor, Main.layoutManager.monitors);
+            const snappedX = snapToPhysicalPixel(savedTargetX, scaleFactor);
+            this.targetX = snappedX;
+            this.cloneContainer.x = snappedX;
+            this._restoredTargetX = true;
+        }
 
         this.signals.connect(workspace, "window-added", (ws, metawindow) => add_handler(ws, metawindow));
         this.signals.connect(workspace, "window-removed", (ws, metawindow) => remove_handler(ws, metawindow));
@@ -327,21 +344,21 @@ export class Space extends Array {
 
             // check if after hiding the mouse is on another monitor
             const monitor = Utils.monitorAtCurrentPoint();
-            const space = spaces.monitors.get(monitor);
+            const space = monitor ? spaces.monitors.get(monitor) : null;
 
             // if space is different, activate that one
-            if (this !== space) {
-                space?.activateWithFocus(space?.selectedWindow, false, false);
+            if (space && this !== space) {
+                space.activateWithFocus(space.selectedWindow, false, false);
             }
 
-            const focusOverride = WindowState.consumeOverviewFocusOverride(space);
+            const focusOverride = space ? WindowState.consumeOverviewFocusOverride(space) : null;
             WindowState.clearOverviewFocusOverride(this);
 
             Utils.later_remove(this._overviewHiddenLaterId);
             this._overviewHiddenLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
                 this._overviewHiddenLaterId = 0;
                 const currentSpaces = host?.getSpaces();
-                if (!currentSpaces || !this.signals)
+                if (!currentSpaces || !this.signals || !space || !space.monitor)
                     return GLib.SOURCE_REMOVE;
                 if (focusOverride && !WindowState.isUnmanaging(focusOverride) &&
                     space && space.indexOf(focusOverride) >= 0 &&
@@ -456,6 +473,8 @@ export class Space extends Array {
      * @returns object with x, y, width, and height values for this WorkArea.
      */
     workArea() {
+        if (!this.monitor || !Main.layoutManager.monitors.includes(this.monitor))
+            return { x: 0, y: 0, width: 0, height: 0 };
         let workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitor.index);
         return {
             x: workArea.x - this.monitor.x,
@@ -538,6 +557,8 @@ export class Space extends Array {
     }
 
     isPlaceable(metaWindow) {
+        if (!this.monitor || !Main.layoutManager.monitors.includes(this.monitor))
+            return false;
         let clone = metaWindow.clone;
         let x = this.visibleX(metaWindow);
         let workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitor.index);
@@ -811,7 +832,7 @@ export class Space extends Array {
      * Return the y position of the visible element of this window.
      */
     visibleY(metaWindow) {
-        return metaWindow.clone.targetY + this.monitor.y;
+        return metaWindow.clone.targetY + (this.monitor ? this.monitor.y : 0);
     }
 
     positionOf(metaWindow) {
@@ -1102,7 +1123,7 @@ border-radius: ${BORDER_WIDTH}px;
             if (this._pendingBackground !== newMetaBackground) return;
             this._pendingBackground = null;
 
-            if (!this.background) return; // space was destroyed while loading
+            if (!this.background || !this.monitor) return; // space was destroyed or monitor detached while loading
 
             const oldMetaBackground = this.metaBackground;
 
@@ -1192,8 +1213,8 @@ border-radius: ${BORDER_WIDTH}px;
     }
 
     updateWindowPositionBar() {
-        // if pref show-window-position-bar, exit
-        if (!this.showPositionBar) {
+        // if pref show-window-position-bar or no monitor attached, exit
+        if (!this.showPositionBar || !this.monitor) {
             return;
         }
 
@@ -1453,9 +1474,9 @@ border-radius: ${BORDER_WIDTH}px;
             return;
         }
 
-        // Remake the background when we move monitors. The size/scale will be
-        // incorrect when using fractional scaling.
-        if (monitor !== this.monitor) {
+        // Remake the background when we move monitors or after clearMonitor().
+        // The size/scale will be incorrect when using fractional scaling.
+        if (monitor !== this.monitor || !this.background) {
             if (commit) {
                 this.monitor = monitor;
             }
@@ -1500,7 +1521,7 @@ border-radius: ${BORDER_WIDTH}px;
         this.cloneClip.set_size(monitor.width, monitor.height);
         this.cloneClip.set_clip(0, 0, this.width, this.height);
         // transforms break if there's no height
-        this.cloneContainer.height = this.monitor.height;
+        this.cloneContainer.height = monitor.height;
 
         this.layout(true, { centerIfOne: false });
         this.emit('monitor-changed');
@@ -1550,8 +1571,11 @@ border-radius: ${BORDER_WIDTH}px;
         this._bgTransitionOldBackground = null;
         this.metaBackground?.destroy();
         this.metaBackground = null;
-        this.background.destroy();
-        this.background = null;
+        if (this.background) {
+            this.background.destroy();
+            this.background = null;
+        }
+        this.monitor = null;
         if (this.selection) {
             this.selection.get_parent()?.remove_child(this.selection);
             this.selection.destroy();

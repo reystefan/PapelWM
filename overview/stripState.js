@@ -539,9 +539,11 @@ export class WorkspaceStripState {
 
         const areaWidth = box.get_width();
         const areaHeight = box.get_height();
-        const workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
         const monitor = Main.layoutManager.monitors[this.monitorIndex] ?? space?.monitor;
-        if (!workArea || !monitor)
+        if (!monitor || !Main.layoutManager.monitors.includes(monitor))
+            return;
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+        if (!workArea)
             return;
 
         const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;

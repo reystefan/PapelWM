@@ -330,6 +330,21 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
         const draggedWindow = OverviewDnd.getActiveDraggedWindow();
         const draggedPreview = OverviewDnd.getActiveDraggedPreview();
         const gap = Settings.prefs?.window_gap ?? this._columnSpacing;
+        if (!this._monitor || !Main.layoutManager.monitors.includes(this._monitor)) {
+            return {
+                columns: [],
+                floatingEntries: [],
+                totalStripWidth: 0,
+                workArea: { x: 0, y: 0, width: 1, height: 1 },
+                workAreaOffsetX: 0,
+                workAreaOffsetY: 0,
+                stripTopY: 0,
+                workAreaHeight: 1,
+                isDraggingThisSpace: false,
+                numRows: 1,
+                rows: [],
+            };
+        }
         const workArea = Main.layoutManager.getWorkAreaForMonitor(this._monitor.index);
         const workAreaOffsetX = workArea.x - this._monitor.x;
         const workAreaOffsetY = workArea.y - this._monitor.y;

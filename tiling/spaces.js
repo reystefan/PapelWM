@@ -9,6 +9,13 @@ import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer } from '../core/utils.js';
 import { addSignalMethods } from '../core/signals.js';
+import {
+    captureSessionSnapshot,
+    serializeSessionSnapshot,
+    parseSessionSnapshot,
+    resolveMonitorAssignments,
+    resolveWindowWorkspaceTargets,
+} from '../core/sessionSnapshot.js';
 import * as WindowState from '../core/windowState.js';
 import { NIRI_PRESETS } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
@@ -18,6 +25,7 @@ import {
     getMonitorScaleFactor,
     snapToPhysicalPixel,
 } from './constants.js';
+import { isTransient, isScratch } from './windowPredicates.js';
 import { focusMonitor, ensureViewport } from './viewport.js';
 import { takeWindow } from './windowCommands.js';
 import {
@@ -39,6 +47,7 @@ let host = null;
  * Inject runtime host callbacks from `tiling/tiling.js`.
  * @param {{
  *   getSpaces: () => Spaces | null,
+ *   getGsettings: () => Gio.Settings | null,
  *   getInPreview: () => number,
  *   setInPreview: (mode: number) => void,
  *   getInGrab: () => object | boolean | null,
@@ -46,8 +55,6 @@ let host = null;
  *   getDisplayConfig: () => Utils.DisplayConfig | null,
  *   getSaveState: () => SaveState | null,
  *   getSignals: () => Utils.Signals | null,
- *   setMonitorChangeTimeout: (timeout: number | null) => void,
- *   clearMonitorChangeTimeout: () => void,
  *   createClickOverlay: (monitor: object, onlyOnPrimary: boolean) => object,
  *   multimonitorSupport: () => void,
  *   refreshWorkspaceIndicator: () => void,
@@ -67,7 +74,8 @@ export function setHost(newHost) {
 }
 
 /**
- * Saves current state for controlled restarts of PaperWM.
+ * Saves strictly primitive session state (connectors, UUIDs, targetX, numeric
+ * window IDs, and column order) across disable()/enable() cycles.
  */
 export class SaveState {
     constructor() {
@@ -89,39 +97,95 @@ export class SaveState {
     }
 
     getPrevSpaceByUUID(uuid) {
-        return [...this.prevSpaces.values()].find(s => uuid === s.uuid);
+        return this.prevSpaces.get(uuid) ?? null;
     }
 
     /**
-     * Updates save state based on current monitors, spaces, and layouts.
+     * Hydrate primitive maps from a serialized GSettings snapshot string.
+     */
+    loadFromSerialized(rawJson, options = {}) {
+        const parsed = parseSessionSnapshot(rawJson, options);
+        if (!parsed)
+            return false;
+
+        this.clear();
+        for (const [connector, mapping] of Object.entries(parsed.monitors))
+            this.prevMonitors.set(connector, mapping);
+        for (const spaceSnap of parsed.spaces) {
+            this.prevSpaces.set(spaceSnap.uuid, spaceSnap);
+            if (spaceSnap.columns.length > 0 && Number.isFinite(spaceSnap.targetX))
+                this.prevTargetX.set(spaceSnap.uuid, spaceSnap.targetX);
+        }
+        return true;
+    }
+
+    /**
+     * Updates save state based on current monitors, spaces, and layouts using
+     * primitive data only (no GObjects retained).
      */
     update(save = true) {
         const spaces = host?.getSpaces();
-        if (!save || !spaces) {
+        // Never overwrite a loaded snapshot before spaces.init() has consumed it.
+        if (!save || !spaces || !spaces.isInitialized)
             return;
-        }
 
-        /**
-         * For monitors, since these are upgraded with "connector" field,
-         * which we delete on disable. Beefore we delete this field, we want
-         * a copy on connector (and index) to restore space to monitor.
-         */
-        if (spaces?.monitors) {
-            for (let [monitor, space] of spaces.monitors) {
-                this.prevMonitors.set(monitor.connector, space.index);
+        const monitorEntries = [];
+        if (spaces.monitors) {
+            for (const [monitor, space] of spaces.monitors) {
+                if (monitor?.connector && space) {
+                    monitorEntries.push({
+                        connector: monitor.connector,
+                        spaceUuid: space.uuid,
+                        spaceIndex: space.index,
+                    });
+                }
             }
         }
 
-        // store space targetx values
-        this.prevTargetX = new Map();
-        spaces.forEach(s => {
-            if (s.getWindows().length > 0 && s.targetX !== 0) {
-                this.prevTargetX.set(s.uuid, s.targetX);
-            }
+        const spaceInputs = [...spaces.values()].map(s => ({
+            uuid: s.uuid,
+            index: s.index,
+            targetX: s.targetX,
+            focusMode: s.focusMode,
+            selectedWindow: s.selectedWindow,
+            columns: [...s],
+        }));
+
+        const snapshot = captureSessionSnapshot({
+            spaces: spaceInputs,
+            monitorEntries,
+            prevMonitors: this.prevMonitors,
+            nowMs: Date.now(),
+            monotonicUs: GLib.get_monotonic_time(),
         });
 
-        // save spaces (for window restore)
-        this.prevSpaces = new Map(spaces);
+        this.prevMonitors.clear();
+        for (const [connector, mapping] of Object.entries(snapshot.monitors))
+            this.prevMonitors.set(connector, mapping);
+
+        this.prevSpaces.clear();
+        this.prevTargetX.clear();
+        for (const spaceSnap of snapshot.spaces) {
+            this.prevSpaces.set(spaceSnap.uuid, spaceSnap);
+            if (spaceSnap.columns.length > 0 && Number.isFinite(spaceSnap.targetX))
+                this.prevTargetX.set(spaceSnap.uuid, spaceSnap.targetX);
+        }
+    }
+
+    /**
+     * Serialize the current primitive snapshot maps for GSettings persistence.
+     */
+    serialize({ nowMs = Date.now(), monotonicUs = GLib.get_monotonic_time() } = {}) {
+        const monitors = {};
+        for (const [connector, mapping] of this.prevMonitors)
+            monitors[connector] = mapping;
+        return serializeSessionSnapshot({
+            version: 1,
+            savedAtMs: nowMs,
+            monotonicUs,
+            monitors,
+            spaces: [...this.prevSpaces.values()],
+        });
     }
 
     /**
@@ -203,6 +267,7 @@ export const Spaces = class Spaces extends Map {
 
         // Monitors aren't set up properly on `enable`, so we need it enable here.
         this.monitorsChanged();
+        this._restoreWindowWorkspaces(host.getSaveState());
         this.signals.connect(Main.layoutManager, 'monitors-changed', () => {
             host.getDisplayConfig().upgradeGnomeMonitors(() => this.monitorsChanged());
         });
@@ -308,7 +373,13 @@ export const Spaces = class Spaces extends Map {
      */
     monitorsChanged() {
         const workspaceManager = global.workspace_manager;
+        const saveState = host?.getSaveState();
         this.onlyOnPrimary = this.overrideSettings.get_boolean('workspaces-only-on-primary');
+
+        // Snapshot latest connector/targetX state before clearing monitor mappings.
+        if (this._initDone && this.monitors?.size > 0)
+            saveState?.update(true);
+
         this.monitors = new Map();
 
         // can be called async (after delay) on disable - use activeSpace as check
@@ -323,30 +394,20 @@ export const Spaces = class Spaces extends Map {
         this.spaceContainer.set_size(global.screen_width, global.screen_height);
 
         for (let overlay of this.clickOverlays) {
+            if (overlay.monitor?.clickOverlay === overlay)
+                delete overlay.monitor.clickOverlay;
             overlay.destroy();
         }
         this.clickOverlays = [];
         let mru = this.mru();
 
         let primary = Main.layoutManager.primaryMonitor;
-        if (!primary) {
-            // setup periodic timout to call layout on all spaces 5 times (1 second apart)
-            const timeout = Utils.periodic_timeout({
-                count: 5,
-                init: () => {
-                    host?.clearMonitorChangeTimeout();
-                },
-                callback: () => {
-                    this?.forEach(s => s.layout());
-                },
-                onContinue: called => {
-                    console.warn(`MONITORS_CHANGED: no primary monitor - 'layout' on spaces call ${called}`);
-                },
-                onComplete: () => {
-                    host?.setMonitorChangeTimeout(null);
-                },
-            });
-            host.setMonitorChangeTimeout(timeout);
+        if (!primary || Main.layoutManager.monitors.length === 0) {
+            Utils.later_remove(this._monitorsRestoreLaterId);
+            this._monitorsRestoreLaterId = 0;
+            this.forEach(s => s.clearMonitor());
+            this.spaceContainer.hide();
+            host.multimonitorSupport();
             return;
         }
 
@@ -367,7 +428,9 @@ export const Spaces = class Spaces extends Map {
              * monitor, and select that.
              */
             let recent = this.mru().filter(s => !goneSpaces.includes(s));
-            let activeSpace = recent?.[0] ?? this.monitors.get(primary);
+            let activeSpace = recent[0] ?? this.monitors.get(primary) ?? this.activeSpace;
+            if (!activeSpace || !activeSpace.monitor)
+                return;
             activeSpace.activate(false, false);
 
             this.selectedSpace = activeSpace;
@@ -393,78 +456,58 @@ export const Spaces = class Spaces extends Map {
         }
 
         /**
-         * Schedule to restore space targetX after this.  Needs to be
+         * Schedule to restore space targetX after this. Needs to be
          * scheduled before other loops since prevTargetX will be
          * updated after this.
          */
         Utils.later_remove(this._monitorsRestoreLaterId);
         this._monitorsRestoreLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
             this._monitorsRestoreLaterId = 0;
-            const saveState = host?.getSaveState();
-            if (!this.signals || !saveState)
+            const currentSaveState = host?.getSaveState();
+            if (!this.signals || !currentSaveState || !Main.layoutManager.primaryMonitor)
                 return GLib.SOURCE_REMOVE;
-            if (saveState.hasPrevTargetX()) {
-                for (let [uuid, targetX] of saveState.prevTargetX) {
+            if (currentSaveState.hasPrevTargetX()) {
+                for (let [uuid, targetX] of currentSaveState.prevTargetX) {
                     let space = this.spaceOfUuid(uuid);
-                    if (space && Number.isFinite(targetX)) {
+                    if (space && space.monitor && space.length > 0 && Number.isFinite(targetX)) {
                         space.viewportMoveToX(targetX, false);
                     }
                 }
             }
 
             // save restore state after restored previous targetX's
-            saveState.update();
+            currentSaveState.update();
 
             // run layout on spaces after monitor to ensure windows layout is correct
             this.forEach(space => space.layout(false));
             return GLib.SOURCE_REMOVE;
         });
 
-        const saveState = host.getSaveState();
-
         // add any new / need workspaces that were present from prev state
-        let prevNSpaces = saveState?.prevSpaces?.size ?? 0;
-        let addSpaces = Math.max(0, prevNSpaces - workspaceManager.n_workspaces);
+        let maxSavedIndex = -1;
+        if (saveState?.prevSpaces) {
+            for (const s of saveState.prevSpaces.values()) {
+                if (Number.isInteger(s?.index) && s.index > maxSavedIndex)
+                    maxSavedIndex = s.index;
+            }
+        }
+        const requiredSpaces = Math.max(saveState?.prevSpaces?.size ?? 0, maxSavedIndex + 1);
+        const addSpaces = Math.max(0, requiredSpaces - workspaceManager.n_workspaces);
         for (let i = 0; i < addSpaces; i++) {
             workspaceManager.append_new_workspace(false, global.get_current_time());
         }
+        if (addSpaces > 0)
+            mru = this.mru();
 
-        // Persist as many monitors as possible
-        let indexTracker = [];
-        if (saveState.hasPrevMonitors()) {
-            for (let monitor of monitors) {
-                // if processed spaceIndex, skip
-                let spaceIndex = saveState.prevMonitors.get(monitor.connector);
-                if (indexTracker.includes(spaceIndex)) {
-                    continue;
-                }
-                indexTracker.push(spaceIndex);
-
-                let space = this.spaceOfIndex(spaceIndex);
-                if (space) {
-                    this.setMonitors(monitor, space);
-                    space.setMonitor(monitor);
-                    mru = mru.filter(s => s !== space);
-                }
-            }
-        }
-
-        // Populate any remaining monitors
-        for (let monitor of monitors) {
-            if (this.monitors.get(monitor) === undefined) {
-                let space = mru[0];
-                if (space === undefined) {
-                    continue;
-                }
-                this.setMonitors(monitor, space);
-                space.setMonitor(monitor);
-                mru = mru.slice(1);
-            }
+        const assignments = resolveMonitorAssignments(monitors, saveState?.prevMonitors, mru);
+        for (const { monitor, space } of assignments) {
+            this.setMonitors(monitor, space);
+            space.setMonitor(monitor);
         }
 
         /**
          * Reset spaces where their monitors no longer exist.
-         * These spaces should be be restored.  We'll track
+         * These spaces should be restored. We'll track
          * which spaces have their monitor gone.
          */
         let monitorGoneSpaces = [];
@@ -478,6 +521,80 @@ export const Spaces = class Spaces extends Map {
         finish(monitorGoneSpaces);
     }
 
+    _restoreWindowWorkspaces(saveState) {
+        if (!Main.layoutManager.primaryMonitor || Main.layoutManager.monitors.length === 0)
+            return;
+
+        const liveWindows = [];
+        for (const metaWindow of global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)) {
+            if (!metaWindow.get_compositor_private())
+                continue;
+            if (metaWindow.above || metaWindow.minimized ||
+                metaWindow.window_type !== Meta.WindowType.NORMAL ||
+                isTransient(metaWindow) || isScratch(metaWindow)) {
+                continue;
+            }
+            const ws = metaWindow.get_workspace();
+            const currentSpace = ws ? this.spaceOf(ws) : null;
+            liveWindows.push({
+                id: metaWindow.get_id(),
+                window: metaWindow,
+                workspaceUuid: currentSpace?.uuid ?? null,
+                monitorIndex: metaWindow.get_monitor(),
+                onAllWorkspaces: metaWindow.is_on_all_workspaces(),
+            });
+        }
+
+        const liveSpaces = [...this.values()].map(s => ({
+            uuid: s.uuid,
+            index: s.index,
+            monitorIndex: s.monitor?.index ?? null,
+        }));
+        const monitorSpaceUuids = new Map();
+        for (const [monitor, space] of this.monitors) {
+            if (monitor && space?.uuid)
+                monitorSpaceUuids.set(monitor.index, space.uuid);
+        }
+
+        const moves = resolveWindowWorkspaceTargets({
+            liveWindows,
+            savedSpaces: saveState?.prevSpaces ?? null,
+            liveSpaces,
+            monitorSpaceUuids,
+            activeSpaceUuid: this.activeSpace?.uuid ?? null,
+            onlyOnPrimary: Boolean(this.onlyOnPrimary),
+            primaryMonitorIndex: Main.layoutManager.primaryMonitor.index,
+            wasWorkspacesOnlyOnPrimary:
+                host.getGsettings()?.get_string('restore-workspaces-only-on-primary') === 'true',
+        });
+
+        for (const { window: metaWindow, targetSpaceUuid, unstick } of moves) {
+            const targetSpace = this.spaceOfUuid(targetSpaceUuid);
+            if (!targetSpace)
+                continue;
+            if (unstick && metaWindow.is_on_all_workspaces()) {
+                // Mutter 51 leaves window->on_all_workspaces stale after
+                // workspaces-only-on-primary turns false, and unstick() is a no-op
+                // when on_all_workspaces_requested is false; stick()+unstick()
+                // forces meta_window_update_on_all_workspaces().
+                metaWindow.stick();
+                metaWindow.unstick();
+            }
+            if (metaWindow.get_workspace() !== targetSpace.workspace)
+                metaWindow.change_workspace(targetSpace.workspace);
+            if (targetSpace.monitor && metaWindow.get_monitor() !== targetSpace.monitor.index)
+                metaWindow.move_to_monitor(targetSpace.monitor.index);
+            metaWindow.foreach_transient(t => {
+                if (t.is_on_all_workspaces())
+                    return;
+                if (t.get_workspace() !== targetSpace.workspace)
+                    t.change_workspace(targetSpace.workspace);
+                if (targetSpace.monitor && t.get_monitor() !== targetSpace.monitor.index)
+                    t.move_to_monitor(targetSpace.monitor.index);
+            });
+        }
+    }
+
     /**
      * Sets this.monitors map and updates prevMonitors map (for restore).
      */
@@ -487,6 +604,8 @@ export const Spaces = class Spaces extends Map {
     }
 
     _updateMonitor() {
+        if (!this.selectedSpace?.monitor)
+            return;
         let monitorSpaces = this._getOrderedSpaces(this.selectedSpace.monitor);
         let currentMonitor = this.selectedSpace.monitor;
         monitorSpaces.forEach((space, _i) => {
@@ -611,6 +730,8 @@ export const Spaces = class Spaces extends Map {
         const display = global.display;
         let focus = display.focus_window;
         let monitor = focusMonitor();
+        if (!monitor)
+            return;
         let currentSpace = this.monitors.get(monitor);
         let i = display.get_monitor_neighbor_index(monitor.index, direction);
         if (i === -1)
@@ -652,6 +773,8 @@ export const Spaces = class Spaces extends Map {
     moveToMonitor(direction, backDirection) {
         const display = global.display;
         const monitor = focusMonitor();
+        if (!monitor)
+            return;
         const i = display.get_monitor_neighbor_index(monitor.index, direction);
         if (i === -1)
             return;
@@ -692,6 +815,8 @@ export const Spaces = class Spaces extends Map {
         const warpIfLast = options.warpIfLast ?? true;
 
         const monitor = focusMonitor();
+        if (!monitor)
+            return;
         const i = display.get_monitor_neighbor_index(monitor.index, direction);
         if (i === -1)
             return;
@@ -768,6 +893,8 @@ export const Spaces = class Spaces extends Map {
         let from = workspaceManager.get_workspace_by_index(fromIndex);
         let toSpace = this.spaceOf(to);
         let fromSpace = this.spaceOf(from);
+        if (!toSpace?.monitor || !fromSpace)
+            return;
 
         const inGrab = host.getInGrab();
         if (inGrab && inGrab.window) {
@@ -914,7 +1041,7 @@ export const Spaces = class Spaces extends Map {
     }
 
     initWorkspaceSequence() {
-        if (host.getInPreview()) {
+        if (host.getInPreview() || !this.activeSpace?.monitor) {
             return;
         }
         host.setInPreview(PreviewMode.SEQUENTIAL);
@@ -942,6 +1069,9 @@ export const Spaces = class Spaces extends Map {
         }
 
         let currentSpace = this.activeSpace;
+        if (!currentSpace?.monitor) {
+            return;
+        }
         let monitorSpaces;
         if (fromAllMonitors) {
             monitorSpaces = this._getOrderedSpacesFromAllMonitors(currentSpace.monitor);
@@ -1021,7 +1151,7 @@ export const Spaces = class Spaces extends Map {
     }
 
     initWorkspaceStack() {
-        if (host.getInPreview()) {
+        if (host.getInPreview() || !this.activeSpace?.monitor) {
             return;
         }
 
@@ -1113,6 +1243,9 @@ export const Spaces = class Spaces extends Map {
 
         const scale = 0.9;
         let space = this.activeSpace;
+        if (!space?.monitor) {
+            return;
+        }
         let mru = [...this.stack];
 
         this.monitors.forEach(s => mru.splice(mru.indexOf(s), 1));
@@ -1190,6 +1323,8 @@ export const Spaces = class Spaces extends Map {
     }
 
     animateToSpace(to, from, animate = true, callback) {
+        if (!to?.monitor)
+            return;
         let currentPreviewMode = host.getInPreview();
         host.setInPreview(PreviewMode.NONE);
 
@@ -1285,6 +1420,12 @@ export const Spaces = class Spaces extends Map {
     }
 
     removeSpace(space) {
+        if (this.monitors) {
+            for (const [monitor, mappedSpace] of [...this.monitors.entries()]) {
+                if (mappedSpace === space)
+                    this.monitors.delete(monitor);
+            }
+        }
         this.delete(space.workspace);
         this.stack.splice(this.stack.indexOf(space), 1);
         space.destroy();

@@ -18,6 +18,7 @@ export const WORKSPACES_BASE_PATH = `${SCHEMA_BASE_PATH}workspaces/`;
 
 export const CONFIG_DIR_NAME = EXTENSION_SLUG;
 export const PREFS_SELECTED_WORKSPACE_KEY = 'prefs-selected-workspace';
+export const RESTORE_SESSION_LAYOUT_KEY = 'restore-session-layout';
 
 /**
  * Build the relocatable DConf path for an individual workspace settings instance.

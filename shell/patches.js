@@ -47,6 +47,10 @@ export function enable(extension) {
     mutterSettings = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
     signals = new Utils.Signals();
     setupSwipeTrackers();
+    if (Main.wm._workspaceTracker?._checkWorkspacesId) {
+        Utils.later_remove(Main.wm._workspaceTracker._checkWorkspacesId);
+        Main.wm._workspaceTracker._checkWorkspacesId = 0;
+    }
     setupOverrides();
     enableOverrides();
     setupRuntimeDisables();

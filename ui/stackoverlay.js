@@ -64,7 +64,7 @@ export function disable() {
  */
 export function multimonitorSupport() {
     // if only one monitor, return
-    if (Tiling.spaces.monitors?.size > 1) {
+    if (Tiling.spaces?.monitors?.size > 1) {
         enableMultimonitorSupport();
     }
     else {
@@ -82,6 +82,8 @@ export function enableMultimonitorSupport() {
             }
 
             const monitor = Utils.monitorAtCurrentPoint();
+            if (!monitor || !Tiling.spaces?.monitors)
+                return;
             const space = Tiling.spaces.monitors.get(monitor);
 
             // same space
@@ -162,6 +164,7 @@ export class ClickOverlay {
         this.left = null;
         this.right.destroy();
         this.right = null;
+        this.monitor = null;
     }
 }
 
@@ -461,7 +464,11 @@ export class StackOverlay {
                 width = Math.min(width, 1);
             overlay.x = this.monitor.x;
             overlay.width = Math.max(width, 1);
-            Utils.actor_raise(overlay, neighbour.get_compositor_private());
+            const neighbourActor = neighbour.get_compositor_private();
+            if (neighbourActor && neighbourActor.get_parent() === overlay.get_parent())
+                Utils.actor_raise(overlay, neighbourActor);
+            else
+                Utils.actor_raise(overlay);
         } else {
             let column = space[space.indexOf(metaWindow) - 1];
             let neighbour = column &&
@@ -477,7 +484,11 @@ export class StackOverlay {
             width = Math.max(width, 1);
             overlay.x = this.monitor.x + this.monitor.width - width;
             overlay.width = width;
-            Utils.actor_raise(overlay, neighbour.get_compositor_private());
+            const neighbourActor = neighbour.get_compositor_private();
+            if (neighbourActor && neighbourActor.get_parent() === overlay.get_parent())
+                Utils.actor_raise(overlay, neighbourActor);
+            else
+                Utils.actor_raise(overlay);
         }
 
         if (space.selectedWindow.fullscreen || space.selectedWindow.maximized_vertically)
@@ -511,6 +522,8 @@ export class StackOverlay {
      * @returns WorkArea
      */
     getWorkArea() {
+        if (!this.monitor || !Main.layoutManager.monitors.includes(this.monitor))
+            return { x: 0, y: 0, width: 0, height: 0 };
         return Main.layoutManager.getWorkAreaForMonitor(this.monitor.index);
     }
 }

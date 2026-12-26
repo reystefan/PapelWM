@@ -5,6 +5,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
+import { RESTORE_SESSION_LAYOUT_KEY } from '../shared/schema.js';
 import { WorkspaceSettings } from '../shared/workspace.js';
 import * as Utils from '../core/utils.js';
 import * as Gestures from '../shell/gestures.js';
@@ -141,7 +142,7 @@ let gsettings, backgroundSettings, interfaceSettings;
 let displayConfig;
 let saveState;
 let startupTimeoutId, timerId, fullscreenStartTimeout, stackSlurpTimeout, workspaceChangeTimeouts;
-let monitorChangeTimeout, driftTimeout, initIdleLaterId, activeLaters;
+let driftTimeout, initIdleLaterId, activeLaters;
 let workspaceSettings;
 
 function scheduleLater(type, callback) {
@@ -267,6 +268,7 @@ function wireSubmoduleHosts() {
     });
     setSpacesHost({
         getSpaces: () => spaces,
+        getGsettings: () => gsettings,
         getInPreview: () => inPreview,
         setInPreview: mode => { inPreview = mode; },
         getInGrab: () => inGrab,
@@ -274,11 +276,6 @@ function wireSubmoduleHosts() {
         getDisplayConfig: () => displayConfig,
         getSaveState: () => saveState,
         getSignals: () => signals,
-        setMonitorChangeTimeout: timeout => { monitorChangeTimeout = timeout; },
-        clearMonitorChangeTimeout: () => {
-            Utils.timeout_remove(monitorChangeTimeout);
-            monitorChangeTimeout = null;
-        },
         createClickOverlay: (monitor, onlyOnPrimary) => new ClickOverlay(monitor, onlyOnPrimary),
         multimonitorSupport: () => Stackoverlay.multimonitorSupport(),
         refreshWorkspaceIndicator: () => Topbar.refreshWorkspaceIndicator(),
@@ -305,21 +302,69 @@ function clearSubmoduleHosts() {
     setWindowPredicatesHost(null);
 }
 
+function cancelPendingAsyncWork() {
+    Utils.later_remove(initIdleLaterId);
+    initIdleLaterId = 0;
+    if (activeLaters) {
+        for (const id of activeLaters)
+            Utils.later_remove(id);
+        activeLaters.clear();
+    }
+    Utils.timeout_remove(startupTimeoutId);
+    startupTimeoutId = null;
+    Utils.timeout_remove(timerId);
+    timerId = null;
+    Utils.timeout_remove(fullscreenStartTimeout);
+    fullscreenStartTimeout = null;
+    Utils.timeout_remove(stackSlurpTimeout);
+    stackSlurpTimeout = null;
+    workspaceChangeTimeouts?.forEach(t => Utils.timeout_remove(t));
+    if (workspaceChangeTimeouts)
+        workspaceChangeTimeouts.length = 0;
+    Utils.timeout_remove(driftTimeout);
+    driftTimeout = null;
+    displayConfig?.cancelPending();
+    if (spaces) {
+        Utils.later_remove(spaces._monitorsRestoreLaterId);
+        spaces._monitorsRestoreLaterId = 0;
+        spaces.forEach(space => {
+            Utils.later_remove(space._overviewHiddenLaterId);
+            space._overviewHiddenLaterId = 0;
+            Utils.later_remove(space._layoutLaterId);
+            space._layoutLaterId = 0;
+            space._layoutQueued = false;
+        });
+    }
+}
+
+function handleShellShutdown() {
+    cancelPendingAsyncWork();
+    grabSignals?.destroy();
+    signals?.destroy();
+    spaces?.signals?.destroy();
+    spaces?.forEach(space => space.signals?.destroy());
+}
+
 export function enable(extension) {
     inGrab = false;
     activeLaters = new Set();
 
     wireSubmoduleHosts();
 
-    displayConfig = new Utils.DisplayConfig();
-    saveState = new SaveState();
-
     gsettings = extension.getSettings();
     backgroundSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
     interfaceSettings = new Gio.Settings({ schema_id: "org.gnome.desktop.interface" });
 
+    displayConfig = new Utils.DisplayConfig();
+    saveState = new SaveState();
+    saveState.loadFromSerialized(gsettings.get_string(RESTORE_SESSION_LAYOUT_KEY), {
+        nowMs: Date.now(),
+        monotonicUs: GLib.get_monotonic_time(),
+    });
+
     signals = new Utils.Signals();
     grabSignals = new Utils.Signals();
+    signals.connect(Main.layoutManager.uiGroup, 'destroy', handleShellShutdown);
 
     workspaceChangeTimeouts = []; // init array to hold timeouts
 
@@ -359,9 +404,29 @@ export function enable(extension) {
     workspaceSettings = new WorkspaceSettings(extension);
     spaces = new Spaces();
     const currentSpaces = spaces;
+    const hasValidMonitor = () => Boolean(
+        Main.layoutManager.primaryMonitor && Main.layoutManager.monitors.length > 0
+    );
+    let waitingForMonitorSignalId = 0;
+
     let initWorkspaces = () => {
         if (spaces !== currentSpaces)
             return;
+
+        if (!hasValidMonitor()) {
+            if (!waitingForMonitorSignalId) {
+                waitingForMonitorSignalId = signals.connect(Main.layoutManager, 'monitors-changed', () => {
+                    if (spaces === currentSpaces && hasValidMonitor())
+                        displayConfig.upgradeGnomeMonitors(initWorkspaces);
+                });
+            }
+            return;
+        }
+
+        if (waitingForMonitorSignalId) {
+            signals.disconnect(Main.layoutManager, waitingForMonitorSignalId);
+            waitingForMonitorSignalId = 0;
+        }
 
         try {
             spaces.init();
@@ -369,14 +434,31 @@ export function enable(extension) {
             console.error(e);
         }
 
+        if (spaces.isInitialized && gsettings.get_string(RESTORE_SESSION_LAYOUT_KEY) !== '')
+            gsettings.set_string(RESTORE_SESSION_LAYOUT_KEY, '');
+
         // Fix the stack overlay
         spaces.mru().reverse().forEach(s => {
+            if (!s?.monitor)
+                return;
             // if s.selectedWindow exists and is in view, then use option moveto: false
             if (s.selectedWindow) {
-                let options = s.isFullyVisible(s.selectedWindow) ? { moveto: false } : { force: true };
+                const workArea = s.workArea();
+                const restoredOverlaps = Boolean(
+                    s._restoredTargetX &&
+                    workArea.width > 0 &&
+                    s.targetX < workArea.x + workArea.width &&
+                    s.targetX + s.cloneContainer.width > workArea.x
+                );
+                let options = (restoredOverlaps || s.isFullyVisible(s.selectedWindow))
+                    ? { moveto: false }
+                    : { force: true };
+                delete s._restoredTargetX;
                 ensureViewport(s.selectedWindow, s, options);
+                if (options.moveto === false)
+                    s.moveDone();
             }
-            s.monitor.clickOverlay.show();
+            s.monitor.clickOverlay?.show();
         });
         Topbar.fixTopBar();
 
@@ -387,9 +469,11 @@ export function enable(extension) {
         Utils.later_remove(initIdleLaterId);
         initIdleLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
             initIdleLaterId = 0;
-            if (spaces !== currentSpaces)
+            if (spaces !== currentSpaces || !hasValidMonitor())
                 return GLib.SOURCE_REMOVE;
             spaces.forEach(s => {
+                if (!s.monitor)
+                    return;
                 s.setSpaceTopbarElementsVisible();
                 s.updateName();
 
@@ -398,8 +482,8 @@ export function enable(extension) {
                  */
                 if (!Main.overview.visible) {
                     const x = s.targetX;
-                    s.viewportMoveToX(0);
-                    s.viewportMoveToX(x);
+                    s.viewportMoveToX(0, false);
+                    s.viewportMoveToX(x, false);
                 }
             });
             return GLib.SOURCE_REMOVE;
@@ -411,7 +495,7 @@ export function enable(extension) {
         // Otherwise we're unable to restore the tiling-order. (when restarting
         // gnome-shell)
         signals.connectOneShot(Main.layoutManager, 'startup-complete',
-            () => displayConfig.upgradeGnomeMonitors(initWorkspaces));
+            () => displayConfig.upgradeGnomeMonitors(initWorkspaces, { immediate: true }));
     } else {
         /**
          * Upgrade gnome monitor info objects by add "connector" information, and
@@ -420,7 +504,7 @@ export function enable(extension) {
         // NOTE: this should happen after Patches.enable() have run, so we do
         // it in a timeout
         startupTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 0, () => {
-            displayConfig.upgradeGnomeMonitors(initWorkspaces);
+            displayConfig.upgradeGnomeMonitors(initWorkspaces, { immediate: true });
             startupTimeoutId = null;
             return false; // on return false destroys timeout
         });
@@ -428,38 +512,29 @@ export function enable(extension) {
 }
 
 export function disable() {
-    Utils.later_remove(initIdleLaterId);
-    initIdleLaterId = 0;
-    if (activeLaters) {
-        for (const id of activeLaters)
-            Utils.later_remove(id);
-        activeLaters.clear();
-        activeLaters = null;
-    }
-    Utils.timeout_remove(startupTimeoutId);
-    startupTimeoutId = null;
-    Utils.timeout_remove(timerId);
-    timerId = null;
-    Utils.timeout_remove(fullscreenStartTimeout);
-    fullscreenStartTimeout = null;
-    Utils.timeout_remove(stackSlurpTimeout);
-    stackSlurpTimeout = null;
-    workspaceChangeTimeouts?.forEach(t => Utils.timeout_remove(t));
+    // Cancel pending/in-flight D-Bus work first while keeping existing monitor.connector intact for snapshot.
+    cancelPendingAsyncWork();
+    activeLaters = null;
     workspaceChangeTimeouts = null;
-    Utils.timeout_remove(monitorChangeTimeout);
-    monitorChangeTimeout = null;
-    Utils.timeout_remove(driftTimeout);
-    driftTimeout = null;
 
     grabSignals.destroy();
     grabSignals = null;
     signals.destroy();
     signals = null;
 
+    if (spaces.isInitialized) {
+        saveState.update(true);
+        const serialized = saveState.serialize({
+            nowMs: Date.now(),
+            monotonicUs: GLib.get_monotonic_time(),
+        });
+        gsettings.set_string(RESTORE_SESSION_LAYOUT_KEY, serialized);
+    }
+
     saveState.prepare();
     saveState.clear();
     saveState = null;
-    displayConfig.downgradeGnomeMonitors();
+    displayConfig.destroy();
     displayConfig = null;
     spaces.destroy();
     spaces = null;

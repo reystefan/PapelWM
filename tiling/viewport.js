@@ -60,6 +60,8 @@ export function getOpenWindowPositionIndex(space) {
 
 export function animateDown(metaWindow) {
     let space = host.getSpaces().spaceOfWindow(metaWindow);
+    if (!space?.monitor)
+        return;
     let workArea = space.workArea();
     Easer.addEase(metaWindow.clone, {
         y: workArea.y,
@@ -74,6 +76,8 @@ export function ensuredX(meta_window, space) {
     let neighbour = Math.abs(lastIndex - index) <= 1;
 
     let monitor = space.monitor;
+    if (!monitor)
+        return 0;
     let frame = meta_window.get_frame_rect();
     let clone = meta_window.clone;
     const width = (WindowState.isResizing(meta_window) && meta_window._targetWidth > 0)
@@ -135,6 +139,8 @@ export function ensuredX(meta_window, space) {
  */
 export function ensureViewport(meta_window, space, options = {}) {
     space = space ?? host.getSpaces().spaceOfWindow(meta_window);
+    if (!space?.monitor)
+        return undefined;
     let force = options?.force ?? false;
     let moveto = options?.moveto ?? true;
     let animate = options?.animate ?? true;
@@ -225,7 +231,7 @@ export function move_to(space, metaWindow, options = {}) {
     let animate = options.animate ?? true;
     let ensureAnimation = options.ensureAnimation ?? Settings.EnsureViewportAnimation.TRANSLATE;
     let callback = options.callback ?? function () { };
-    if (space.indexOf(metaWindow) === -1)
+    if (!space?.monitor || space.indexOf(metaWindow) === -1)
         return;
 
     const scaleFactor = getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors);

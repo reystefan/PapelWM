@@ -160,7 +160,7 @@ function isOverviewOpen() {
 function isRuntimeReadyForStabilization() {
     return canStartStabilizing({
         startingUp: Boolean(Main.layoutManager._startingUp),
-        spacesReady: Boolean(Tiling.spaces?.isInitialized),
+        spacesReady: Boolean(Tiling.spaces?.isInitialized && Main.layoutManager.primaryMonitor),
         overviewOpen: isOverviewOpen(),
     });
 }
@@ -286,11 +286,11 @@ function resolveSpaceForWindow(metaWindow) {
     if (!spaces?.isInitialized)
         return null;
     const direct = spaces.spaceOfWindow(metaWindow);
-    if (isSpaceReadyForWindow(spaces, direct))
+    if (isSpaceReadyForWindow(spaces, direct) && direct.monitor)
         return direct;
     const ws = metaWindow.get_workspace();
     const space = ws ? spaces.spaceOf(ws) : null;
-    return isSpaceReadyForWindow(spaces, space) ? space : null;
+    return isSpaceReadyForWindow(spaces, space) && space.monitor ? space : null;
 }
 
 function computeTargetColumnSize(space, metaWindow) {

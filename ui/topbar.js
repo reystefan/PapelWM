@@ -79,6 +79,12 @@ export function enable (extension) {
         global.workspace_manager.connect_after('workspace-switched',
             (_workspaceManager, _from, to) => updateWorkspaceIndicator(to)));
 
+    signals.connect(Main.layoutManager.uiGroup, 'destroy', () => {
+        screenSignals.forEach(id => global.workspace_manager.disconnect(id));
+        screenSignals = [];
+        signals?.destroy();
+    });
+
     signals.connect(Main.overview, 'showing', fixTopBar);
     signals.connect(Main.overview, 'hidden', () => {
         fixTopBar();
@@ -94,8 +100,7 @@ export function enable (extension) {
     });
 
     signals.connect(gsettings, 'changed::show-window-position-bar', (_settings, _key) => {
-        const spaces = Tiling.spaces;
-        spaces.forEach(s => s.showPositionBarChanged());
+        Tiling.spaces?.forEach(s => s.showPositionBarChanged());
         fixStyle();
     });
 
@@ -171,10 +176,10 @@ export function topBarScrollAction(event) {
     let direction = event.get_scroll_direction();
     switch (direction) {
     case Clutter.ScrollDirection.DOWN:
-        Tiling.spaces?.activeSpace.switchRight(false);
+        Tiling.spaces?.activeSpace?.switchRight(false);
         break;
     case Clutter.ScrollDirection.UP:
-        Tiling.spaces?.activeSpace.switchLeft(false);
+        Tiling.spaces?.activeSpace?.switchLeft(false);
         break;
     }
     const selected = Tiling.spaces?.activeSpace?.selectedWindow;
@@ -647,7 +652,10 @@ export const WorkspaceMenu = GObject.registerClass({
 
             this.name = 'workspace-button';
 
-            let scale = global.display.get_monitor_scale(Main.layoutManager.primaryIndex);
+            const primaryIndex = Main.layoutManager.primaryIndex;
+            const scale = (primaryIndex >= 0 && primaryIndex < Main.layoutManager.monitors.length)
+                ? global.display.get_monitor_scale(primaryIndex)
+                : St.ThemeContext.get_for_stage(global.stage).scale_factor;
             this.label = new St.Label({
                 y_align: Clutter.ActorAlign.CENTER,
                 // Avoid moving the menu on short names
@@ -905,7 +913,7 @@ export function fixOpenPositionIcon() {
 export function updateWorkspaceIndicator(index) {
     let spaces = Tiling.spaces;
     let space = spaces?.spaceOf(global.workspace_manager.get_workspace_by_index(index));
-    if (space && space.monitor === panelMonitor()) {
+    if (space && space.monitor && space.monitor === panelMonitor()) {
         setWorkspaceName(space.name);
 
         // also update focus mode

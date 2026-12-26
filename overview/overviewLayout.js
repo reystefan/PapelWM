@@ -18,6 +18,12 @@ import * as OverviewDnd from './overviewDnd.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 import { applySlotOffset } from './overviewMotionMath.js';
+import {
+    MAX_ZOOM,
+    USER_MIN_ZOOM,
+    computeOverviewOriginY,
+    computeStripScrollBounds,
+} from './overviewScrollMath.js';
 
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported.  Hence, we recreate this class
@@ -506,73 +512,47 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
     computeWindowSlots(layout, area) {
         const baseScale = area.width / Math.max(1, layout.workArea.width);
         const adaptiveEnabled = Settings.prefs?.overview_adaptive_zoom !== false;
-        const minZoom = Math.max(0.35, Math.min(1.0, Settings.prefs?.overview_min_zoom ?? 0.55));
-        let targetAutoZoom = 1.0;
+        const minZoom = Math.max(USER_MIN_ZOOM, Math.min(MAX_ZOOM, Settings.prefs?.overview_min_zoom ?? 0.55));
+        let targetAutoZoom = MAX_ZOOM;
         if (adaptiveEnabled &&
             layout.columns.length > 1 &&
             layout.totalStripWidth > layout.workArea.width) {
             targetAutoZoom = Math.max(
                 minZoom,
-                Math.min(1.0, layout.workArea.width / layout.totalStripWidth)
+                Math.min(MAX_ZOOM, layout.workArea.width / layout.totalStripWidth)
             );
         }
 
         const state = OverviewDnd.getStateForLayout(this._layoutManager);
         const zoomFactor = state ? state.syncZoomFactor(targetAutoZoom) : targetAutoZoom;
         const scale = baseScale * zoomFactor;
-        const visibleStripWidth = layout.workArea.width / Math.max(0.1, zoomFactor);
         const originX = area.x + (this._monitor.x - layout.workArea.x) * scale;
         const currentSpaceScrollX = -(this._space?.targetX ?? 0);
+        const centerFocusMode = Boolean(this._space?.focusMode === this._centerFocusMode);
 
-        let minScrollX;
-        let maxScrollX;
-        if (layout.totalStripWidth <= visibleStripWidth) {
-            if (zoomFactor >= 0.999) {
-                minScrollX = currentSpaceScrollX;
-                maxScrollX = currentSpaceScrollX;
-            } else {
-                const centeredScrollX =
-                    (layout.totalStripWidth - visibleStripWidth) / 2 - layout.workAreaOffsetX;
-                minScrollX = centeredScrollX;
-                maxScrollX = centeredScrollX;
-            }
-        } else {
-            minScrollX = -layout.workAreaOffsetX;
-            maxScrollX = layout.totalStripWidth - visibleStripWidth - layout.workAreaOffsetX;
-            if (zoomFactor >= 0.999) {
-                if (this._space?.focusMode === this._centerFocusMode && layout.columns.length > 0) {
-                    const firstCol = layout.columns[0];
-                    const lastCol = layout.columns[layout.columns.length - 1];
-                    const firstCentered = firstCol.x -
-                        Math.round((layout.workArea.width - firstCol.width) / 2) -
-                        layout.workAreaOffsetX;
-                    const lastCentered = lastCol.x -
-                        Math.round((layout.workArea.width - lastCol.width) / 2) -
-                        layout.workAreaOffsetX;
-                    minScrollX = Math.min(minScrollX, firstCentered);
-                    maxScrollX = Math.max(maxScrollX, lastCentered);
-                }
-                if (!state?._userScrolled) {
-                    minScrollX = Math.min(minScrollX, currentSpaceScrollX);
-                    maxScrollX = Math.max(maxScrollX, currentSpaceScrollX);
-                }
-            }
-        }
+        const { minScrollX, maxScrollX } = computeStripScrollBounds({
+            totalStripWidth: layout.totalStripWidth,
+            workAreaWidth: layout.workArea.width,
+            workAreaOffsetX: layout.workAreaOffsetX,
+            zoomFactor,
+            currentSpaceScrollX,
+            userScrolled: Boolean(state?._userScrolled),
+            centerFocusMode,
+            firstCol: layout.columns[0] ?? null,
+            lastCol: layout.columns[layout.columns.length - 1] ?? null,
+        });
 
-        let originY = area.y;
-        if (zoomFactor < 0.999) {
-            const willShowMinimap =
-                Settings.prefs?.overview_show_minimap !== false &&
-                (maxScrollX - minScrollX) > 0.5;
-            const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
-            const bottomReserve = willShowMinimap
-                ? Math.min(area.height * 0.14, 30 * scaleFactor)
-                : 0;
-            originY = area.y + Math.max(
-                0,
-                (area.height - bottomReserve - layout.workArea.height * scale) / 2
-            );
-        }
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const originY = computeOverviewOriginY({
+            areaY: area.y,
+            areaHeight: area.height,
+            workAreaHeight: layout.workArea.height,
+            scale,
+            zoomFactor,
+            showMinimap: Settings.prefs?.overview_show_minimap !== false,
+            scrollSpan: Math.max(0, maxScrollX - minScrollX),
+            scaleFactor,
+        });
 
         let scrollX = currentSpaceScrollX;
         if (state) {
@@ -587,6 +567,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             state.stripTopY = layout.stripTopY;
             state.totalStripWidth = layout.totalStripWidth;
             state.workAreaHeight = layout.workAreaHeight;
+            state.centerFocusMode = centerFocusMode;
             state.minScrollX = minScrollX;
             state.maxScrollX = maxScrollX;
             state.virtualColumns = layout.columns;

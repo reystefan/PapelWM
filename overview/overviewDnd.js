@@ -770,6 +770,7 @@ function registerOverviewLifecycleSignals() {
             state._zoomInitialized = false;
             state._userZoom = null;
             state._zoomFrozenValue = null;
+            state.resetScrollGestureState();
         }
     });
 
@@ -795,6 +796,7 @@ function registerOverviewLifecycleSignals() {
             state.stopScroll();
             state.stopZoom();
             state.clearFollowWindow();
+            state.resetScrollGestureState();
             const space = host?.getSpaces()?.spaceOf(state.metaWorkspace);
             if (space && space.monitor?.index === state.monitorIndex) {
                 if (state._userScrolled) {
@@ -835,6 +837,7 @@ function registerOverviewLifecycleSignals() {
             state.stopScroll();
             state.stopZoom();
             state.clearFollowWindow();
+            state.resetScrollGestureState();
             state._userScrolled = false;
             state._userZoom = null;
             state._zoomInitialized = false;

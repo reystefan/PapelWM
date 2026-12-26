@@ -21,6 +21,7 @@ export class OverviewMinimap {
         this._minimapLayerDestroyId = 0;
         this._minimapTrack = null;
         this._minimapTrackDestroyId = 0;
+        this._minimapScrollId = 0;
         this._minimapColumnsBox = null;
         this._minimapViewport = null;
         this._minimapPanGesture = null;
@@ -98,8 +99,13 @@ export class OverviewMinimap {
             this._minimapViewport = null;
             this._minimapPanGesture = null;
             this._minimapTrackDestroyId = 0;
+            this._minimapScrollId = 0;
             this._minimapTopologyKey = '';
         });
+        this._minimapScrollId = track.connect(
+            'scroll-event',
+            (_actor, event) => this._state.handleScrollEvent(event)
+        );
 
         this._minimapColumnsBox = new Clutter.Actor({
             reactive: false,
@@ -350,6 +356,11 @@ export class OverviewMinimap {
                 this._minimapPanGesture = null;
                 if (gesture.get_actor() === track)
                     track.remove_action(gesture);
+            }
+            if (this._minimapScrollId !== 0) {
+                const id = this._minimapScrollId;
+                this._minimapScrollId = 0;
+                track.disconnect(id);
             }
             if (this._minimapTrackDestroyId !== 0) {
                 const id = this._minimapTrackDestroyId;

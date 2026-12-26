@@ -46,11 +46,12 @@ make check
 5. `gnome-extensions pack` dry-run validating that required runtime files are bundled and dev/test files or `gschemas.compiled` are excluded.
 6. `node --test tests/unit/*.test.mjs`.
 
-To test runtime changes in an isolated GNOME Shell 51 Wayland session:
+To test runtime changes in an isolated GNOME Shell 51 Wayland session (isolating `XDG_CONFIG_HOME` avoids sharing `~/.config/glib-2.0/settings/keyfile` across processes under `GSETTINGS_BACKEND=keyfile`):
 
 ```bash
 make install
-dbus-run-session gnome-shell --devkit --wayland
+rm -rf /tmp/devkit-iso && mkdir -p /tmp/devkit-iso/cfg
+XDG_CONFIG_HOME=/tmp/devkit-iso/cfg GSETTINGS_BACKEND=keyfile dbus-run-session gnome-shell --devkit --wayland
 ```
 
 To build a clean `.shell-extension.zip` bundle for EGO:

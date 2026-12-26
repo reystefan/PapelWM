@@ -6,8 +6,8 @@
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { computeBlurBackdropSize } from '../blurCompatParams.js';
-import { BACKDROP_NAME, destroyBackdropActor } from './blurShaders.js';
-import { XrayBackdrop } from './blurEffects.js';
+import { BACKDROP_NAME } from './blurShaders.js';
+import { XrayBackdrop, destroyBackdropActor } from './blurEffects.js';
 import {
     getEffectiveCornerConfig,
     hasSuppressedBlurActor,

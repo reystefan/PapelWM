@@ -123,7 +123,7 @@ let downsampleSnippet = null;
 let upsampleSnippet = null;
 let xraySnippet = null;
 
-export function getIdentityMatrix() {
+function getIdentityMatrix() {
     if (!identityMatrix) {
         identityMatrix = new Graphene.Matrix();
         identityMatrix.init_identity();
@@ -242,14 +242,4 @@ export function addPassNode(parent, target, pipeline, name) {
         0, 0, 1, 1
     );
     layerNode.add_child(pipelineNode);
-}
-
-export function destroyBackdropActor(backdrop) {
-    if (!backdrop)
-        return;
-    backdrop.disposeResources();
-    const parent = backdrop.get_parent();
-    if (parent)
-        parent.remove_child(backdrop);
-    backdrop.destroy();
 }

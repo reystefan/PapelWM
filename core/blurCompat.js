@@ -9,7 +9,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
-import { createBlurFallbackTracker, formatFailureReason } from './blurCompatParams.js';
+import { createBlurFallbackTracker } from './blurCompatParams.js';
 import { BMS_EXTENSION_UUID } from './bmsPipelineDelegate.js';
 import { clearSharedGeometry, clearSnippets } from './blur/blurShaders.js';
 import {
@@ -59,7 +59,6 @@ const LEVEL2_NOTIFY_BODY =
 
 const fallbackTracker = createBlurFallbackTracker();
 let host = null;
-let enabled = false;
 let gsettings = null;
 let gsettingsSignalIds = [];
 let overviewShowingId = 0;
@@ -69,16 +68,11 @@ let pendingTripLaterId = 0;
 let settingCompatFromTrip = false;
 
 function sendNotification(title, body) {
-    // Notification failures must never abort fallback or circuit-breaker teardown.
-    try {
-        Main.notify(title, body);
-    } catch (error) {
-        console.warn(`PapelWM: failed to show Blur my Shell notification: ${formatFailureReason(error)}`);
-    }
+    Main.notify(title, body);
 }
 
 function notifyLevel1Fallback(pipelineId, _reason) {
-    if (!enabled || fallbackTracker.isTripped())
+    if (!gsettings || fallbackTracker.isTripped())
         return;
     if (fallbackTracker.recordLevel1Failure(pipelineId))
         sendNotification(LEVEL1_NOTIFY_TITLE, LEVEL1_NOTIFY_BODY);
@@ -115,7 +109,7 @@ function deactivateAllForOverview() {
 }
 
 function executeTripTeardown(shouldNotify) {
-    if (!enabled)
+    if (!gsettings)
         return;
 
     cancelDeferredWork();
@@ -124,15 +118,13 @@ function executeTripTeardown(shouldNotify) {
     destroyAllSpaceCaches();
     destroyAllOverviewCaches();
 
-    if (gsettings) {
-        settingCompatFromTrip = true;
-        try {
-            gsettings.set_boolean('blur-my-shell-compat-failed', true);
-            if (gsettings.get_boolean('blur-my-shell-compat'))
-                gsettings.set_boolean('blur-my-shell-compat', false);
-        } finally {
-            settingCompatFromTrip = false;
-        }
+    settingCompatFromTrip = true;
+    try {
+        gsettings.set_boolean('blur-my-shell-compat-failed', true);
+        if (gsettings.get_boolean('blur-my-shell-compat'))
+            gsettings.set_boolean('blur-my-shell-compat', false);
+    } finally {
+        settingCompatFromTrip = false;
     }
 
     if (shouldNotify)
@@ -140,7 +132,7 @@ function executeTripTeardown(shouldNotify) {
 }
 
 function tripBlurCompat(reason, { deferred = false } = {}) {
-    if (!enabled)
+    if (!gsettings)
         return;
 
     const trip = fallbackTracker.tripLevel2(reason);
@@ -181,13 +173,13 @@ export function setHost(newHost) {
  * @param {object} extension
  */
 export function enable(extension) {
-    enabled = true;
+    gsettings = extension.getSettings();
     fallbackTracker.resetAll();
     settingCompatFromTrip = false;
     pendingTripLaterId = 0;
 
     const isTripped = () => fallbackTracker.isTripped();
-    const isActive = () => enabled && !fallbackTracker.isTripped();
+    const isActive = () => gsettings !== null && !fallbackTracker.isTripped();
     const onTrip = (reason, opts) => tripBlurCompat(reason, opts);
 
     enableBmsAdapter({
@@ -229,7 +221,6 @@ export function enable(extension) {
         }
     );
 
-    gsettings = extension.getSettings();
     gsettingsSignalIds = [
         gsettings.connect('changed::blur-my-shell-compat', () => {
             if (settingCompatFromTrip)
@@ -238,6 +229,7 @@ export function enable(extension) {
                 cancelDeferredWork();
                 fallbackTracker.resetLevel1();
                 destroyAllBackdrops();
+                clearOverviewEdgeFades();
                 destroyAllSpaceCaches();
                 destroyAllOverviewCaches();
             } else {
@@ -261,7 +253,13 @@ export function enable(extension) {
  * Synchronously disconnect listeners, restore suppressed BMS actors, and free GPU resources.
  */
 export function disable() {
-    enabled = false;
+    if (gsettings) {
+        for (const id of gsettingsSignalIds)
+            gsettings.disconnect(id);
+    }
+    gsettingsSignalIds = [];
+    gsettings = null;
+
     cancelDeferredWork();
     if (overviewShowingId) {
         Main.overview.disconnect(overviewShowingId);
@@ -275,15 +273,7 @@ export function disable() {
         Main.extensionManager.disconnect(extensionStateChangedId);
         extensionStateChangedId = 0;
     }
-    if (gsettings) {
-        for (const id of gsettingsSignalIds)
-            gsettings.disconnect(id);
-    }
-    gsettingsSignalIds = [];
-    gsettings = null;
 
-    destroyAllBackdrops();
-    clearOverviewEdgeFades();
     disableOverview();
     disableDesktop();
     disableCacheManager();
@@ -300,7 +290,7 @@ export function disable() {
  * @returns {boolean}
  */
 export function isEnabled() {
-    return Boolean(enabled && !fallbackTracker.isTripped() && Settings.prefs?.blur_my_shell_compat);
+    return Boolean(gsettings !== null && !fallbackTracker.isTripped() && Settings.prefs?.blur_my_shell_compat);
 }
 
 /**

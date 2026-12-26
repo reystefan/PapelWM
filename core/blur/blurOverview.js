@@ -20,10 +20,9 @@ import {
 import {
     BACKDROP_NAME,
     OVERVIEW_CACHE_HOLDER_NAME,
-    destroyBackdropActor,
     getSharedPoint,
 } from './blurShaders.js';
-import { XrayBackdrop } from './blurEffects.js';
+import { XrayBackdrop, destroyBackdropActor } from './blurEffects.js';
 import {
     getEffectiveCornerConfig,
     hasSuppressedBlurActor,
@@ -435,6 +434,7 @@ function syncOverviewPreview(workspace, preview) {
     return true;
 }
 
+// GNOME Shell 51 exposes no public API to enumerate active Overview Workspace instances.
 function collectOverviewWorkspaces() {
     const workspaces = [];
     const views = Main.overview?._overview?._controls?._workspacesDisplay?._workspacesViews;
@@ -639,5 +639,5 @@ export function setOverviewBackdropEdgeFade(preview, fadeParams) {
     else
         overviewEdgeFades?.delete(preview);
     const entry = overviewBackdrops?.get(preview);
-    entry?.backdrop?.setEdgeFade(normalized);
+    entry?.backdrop.setEdgeFade(normalized);
 }

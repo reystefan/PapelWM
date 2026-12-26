@@ -48,7 +48,7 @@ export function getEffectiveCornerConfig(detectedCorners) {
     });
 }
 
-export function extractBmsCornerMetadata(source) {
+function extractBmsCornerMetadata(source) {
     if (!source)
         return null;
 
@@ -240,33 +240,25 @@ export function restoreBmsBlurActor(metaWindow) {
         return;
 
     suppressedBlurActors.delete(metaWindow);
+    if (entry.visibleId)
+        entry.blurActor.disconnect(entry.visibleId);
+    if (entry.destroyId)
+        entry.blurActor.disconnect(entry.destroyId);
+    if (!entry.blurActor.get_parent())
+        return;
+
     // Level 2 circuit breaker boundary guarding BMS visibility reconciliation on restore.
     try {
-        if (entry.visibleId)
-            entry.blurActor.disconnect(entry.visibleId);
-        if (entry.destroyId)
-            entry.blurActor.disconnect(entry.destroyId);
-        if (!entry.blurActor.get_parent())
-            return;
-
         const bmsApps = global.blur_my_shell?._applications_blur;
         if (bmsApps?.enabled &&
             metaWindow.blur_actor === entry.blurActor &&
-            typeof bmsApps.reconcile_window_visibility === 'function') {
-            try {
-                bmsApps.reconcile_window_visibility(metaWindow);
-            } catch (reconcileError) {
-                try {
-                    entry.blurActor.show();
-                } catch {
-                    // Best-effort fallback if the actor was already disposed.
-                }
-                callbacks?.onTrip(reconcileError);
-            }
-        } else {
+            typeof bmsApps.reconcile_window_visibility === 'function')
+            bmsApps.reconcile_window_visibility(metaWindow);
+        else
             entry.blurActor.show();
-        }
     } catch (error) {
+        if (entry.blurActor.get_parent())
+            entry.blurActor.show();
         callbacks?.onTrip(error);
     }
 }

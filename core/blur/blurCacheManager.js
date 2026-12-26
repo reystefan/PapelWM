@@ -97,7 +97,7 @@ function scheduleLevel1SlotFallback(cacheOwner, cache, pipelineId, descriptor, r
     }
 }
 
-export function ensureFallbackCache(cache, radius) {
+function ensureFallbackCache(cache, radius) {
     if (!cache || !cache.holder || !cache.sourceBg)
         return null;
 
@@ -133,7 +133,7 @@ export function ensureFallbackCache(cache, radius) {
     return cache.fallback;
 }
 
-export function destroyDelegatedSlot(cache, pipelineId) {
+function destroyDelegatedSlot(cache, pipelineId) {
     const slot = cache?.delegatedSlots?.get(pipelineId);
     if (!slot)
         return;
@@ -163,7 +163,7 @@ export function teardownAllSpaceDelegatedSlots() {
         destroyAllDelegatedSlots(cache);
 }
 
-export function ensureDelegatedSlot(cacheOwner, cache, pipelineId, fallbackRadius) {
+function ensureDelegatedSlot(cacheOwner, cache, pipelineId, fallbackRadius) {
     if (!cache || !cache.holder || !cache.sourceBg || !pipelineId)
         return null;
 

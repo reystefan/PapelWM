@@ -124,9 +124,12 @@ function safeRemoveEffect(effectsManager, effect) {
             // Fall back to direct actor detachment if BMS throws internally.
         }
     }
-    const actor = effect.get_actor();
-    if (actor)
-        actor.remove_effect(effect);
+    // Guard against non-Clutter.Effect objects returned by a failing third-party BMS factory.
+    if (typeof effect.get_actor === 'function') {
+        const actor = effect.get_actor();
+        if (actor)
+            actor.remove_effect(effect);
+    }
 }
 
 function safeDisconnectSignals(pipelinesManager, signalIds) {

@@ -631,3 +631,13 @@ export const XrayBackdrop = GObject.registerClass({
         }
     }
 });
+
+export function destroyBackdropActor(backdrop) {
+    if (!backdrop)
+        return;
+    backdrop.disposeResources();
+    const parent = backdrop.get_parent();
+    if (parent)
+        parent.remove_child(backdrop);
+    backdrop.destroy();
+}

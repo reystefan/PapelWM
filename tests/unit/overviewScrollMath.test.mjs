@@ -10,6 +10,7 @@ import {
     ZOOM_SCROLL_STEP,
     classifyOverviewScrollEvent,
     computeAnchoredZoomScroll,
+    computeEmptyStripGeometry,
     computeOverviewOriginY,
     computeStripScrollBounds,
     createScrollClassifierState,
@@ -330,5 +331,48 @@ describe('classifyOverviewScrollEvent', () => {
         assert.equal(st.lastTouchpadTimeMs, 0);
         assert.equal(st.lastSmoothTimeMs, -1);
         assert.equal(st.lastSmoothAxis, null);
+    });
+});
+
+describe('computeEmptyStripGeometry', () => {
+    it('computes scaled geometry for an empty card with topbar workArea offset', () => {
+        const geom = computeEmptyStripGeometry({
+            areaX: 20,
+            areaY: 12,
+            areaWidth: 960,
+            areaHeight: 520,
+            monitorX: 0,
+            workAreaX: 40,
+            workAreaWidth: 1920,
+            workAreaHeight: 1040,
+            verticalMargin: 16,
+            verticalMarginBottom: 24,
+            scaleFactor: 1,
+            showMinimap: true,
+        });
+
+        assert.ok(geom);
+        assert.deepEqual(geom.area, { x: 20, y: 12, width: 960, height: 520 });
+        approx(geom.baseScale, 0.5);
+        approx(geom.scale, 0.5);
+        assert.equal(geom.zoomFactor, MAX_ZOOM);
+        assert.equal(geom.workAreaWidth, 1920);
+        assert.equal(geom.workAreaOffsetX, 40);
+        approx(geom.originX, 20 + (0 - 40) * 0.5);
+        assert.equal(geom.originY, 12);
+        assert.equal(geom.stripTopY, 16);
+        assert.equal(geom.workAreaHeight, 1000);
+    });
+
+    it('returns null for degenerate card or workArea dimensions', () => {
+        assert.equal(computeEmptyStripGeometry({
+            areaWidth: 0, areaHeight: 500, workAreaWidth: 1920, workAreaHeight: 1040,
+        }), null);
+        assert.equal(computeEmptyStripGeometry({
+            areaWidth: 960, areaHeight: 0, workAreaWidth: 1920, workAreaHeight: 1040,
+        }), null);
+        assert.equal(computeEmptyStripGeometry({
+            areaWidth: 960, areaHeight: 500, workAreaWidth: 0, workAreaHeight: 1040,
+        }), null);
     });
 });

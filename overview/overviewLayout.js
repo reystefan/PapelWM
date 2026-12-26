@@ -328,10 +328,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
     computeLayout(windows, _layoutParams = {}) {
         const space = this._space;
         const draggedWindow = OverviewDnd.getActiveDraggedWindow();
-        const isDraggingThisSpace = Boolean(
-            draggedWindow &&
-            (space.indexOf(draggedWindow) !== -1 || space.isFloating(draggedWindow))
-        );
+        const draggedPreview = OverviewDnd.getActiveDraggedPreview();
         const gap = Settings.prefs?.window_gap ?? this._columnSpacing;
         const workArea = Main.layoutManager.getWorkAreaForMonitor(this._monitor.index);
         const workAreaOffsetX = workArea.x - this._monitor.x;
@@ -350,6 +347,13 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                 previewByWin.set(preview.metaWindow, preview);
         }
 
+        const isDraggingThisSpace = Boolean(
+            draggedPreview &&
+            draggedWindow &&
+            previewByWin.get(draggedWindow) === draggedPreview &&
+            (space.indexOf(draggedWindow) !== -1 || space.isFloating(draggedWindow))
+        );
+
         const columns = [];
         const placed = new Set();
         let cursorX = gap;
@@ -360,10 +364,10 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
 
             for (let rowIdx = 0; rowIdx < rawCol.length; rowIdx++) {
                 const mw = rawCol[rowIdx];
-                if (!mw || mw === draggedWindow)
+                if (!mw)
                     continue;
                 const preview = previewByWin.get(mw);
-                if (preview) {
+                if (preview && preview !== draggedPreview) {
                     activeWins.push({ metaWindow: mw, preview });
                     placed.add(mw);
                 }
@@ -474,7 +478,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
         const floatingEntries = [];
         for (const preview of windows) {
             const mw = preview?.metaWindow;
-            if (!mw || mw === draggedWindow || placed.has(mw))
+            if (!mw || preview === draggedPreview || placed.has(mw))
                 continue;
             const bbox = preview?.boundingBox ?? mw.get_frame_rect();
             floatingEntries.push({

@@ -1,8 +1,10 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import * as Settings from '../shared/settings.js';
 import { NIRI_PRESETS } from '../niri/math.js';
 import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
 import {
@@ -21,6 +23,7 @@ import {
     USER_MIN_ZOOM,
     classifyOverviewScrollEvent,
     computeAnchoredZoomScroll,
+    computeEmptyStripGeometry,
     computeStripScrollBounds,
     createScrollClassifierState,
     resetScrollClassifierState,
@@ -523,6 +526,58 @@ export class WorkspaceStripState {
             NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
         this.scrollX = clamp(this.scrollX, this.minScrollX, this.maxScrollX);
         this._scrollTarget = clamp(this._scrollTarget, this.minScrollX, this.maxScrollX);
+    }
+
+    syncEmptyCardGeometry(space) {
+        if (this.virtualColumns.length > 0 || (this.area.width > 0 && this.area.height > 0))
+            return;
+
+        const container = this.workspace?._container;
+        const box = container?.allocation;
+        if (!box)
+            return;
+
+        const areaWidth = box.get_width();
+        const areaHeight = box.get_height();
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
+        const monitor = Main.layoutManager.monitors[this.monitorIndex] ?? space?.monitor;
+        if (!workArea || !monitor)
+            return;
+
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const geom = computeEmptyStripGeometry({
+            areaX: box.x1,
+            areaY: box.y1,
+            areaWidth,
+            areaHeight,
+            monitorX: monitor.x,
+            workAreaX: workArea.x,
+            workAreaWidth: workArea.width,
+            workAreaHeight: workArea.height,
+            verticalMargin: Settings.prefs?.vertical_margin ?? 0,
+            verticalMarginBottom: Settings.prefs?.vertical_margin_bottom ?? 0,
+            scaleFactor,
+            showMinimap: Settings.prefs?.overview_show_minimap !== false,
+        });
+        if (!geom)
+            return;
+
+        this.area = geom.area;
+        this.baseScale = geom.baseScale;
+        this.scale = geom.scale;
+        this.zoomFactor = geom.zoomFactor;
+        this.originX = geom.originX;
+        this.originY = geom.originY;
+        this.workAreaWidth = geom.workAreaWidth;
+        this.workAreaOffsetX = geom.workAreaOffsetX;
+        this.stripTopY = geom.stripTopY;
+        this.workAreaHeight = geom.workAreaHeight;
+        this.minScrollX = 0;
+        this.maxScrollX = 0;
+        this.scrollX = 0;
+        this._scrollTarget = 0;
+        this.virtualColumns = [];
+        this.floatingEntries = [];
     }
 
     syncInitialScrollFromSpace(space) {

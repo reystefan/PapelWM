@@ -15,6 +15,7 @@ import {
     resolveDropTarget,
     computeNeighborShifts,
 } from '../../overview/dropTarget.js';
+import { computeEmptyStripGeometry } from '../../overview/overviewScrollMath.js';
 
 function makeStripState(overrides = {}) {
     return {
@@ -272,5 +273,42 @@ describe('computeNeighborShifts', () => {
 
         assert.equal(computeNeighborShifts(cols, null).size, 0);
         assert.equal(clamp(150, 0, 100), 100);
+    });
+});
+
+describe('empty card geometry integration', () => {
+    it('projects empty-card drop indicator inside card bounds at workArea scale', () => {
+        const geom = computeEmptyStripGeometry({
+            areaX: 0,
+            areaY: 0,
+            areaWidth: 1355,
+            areaHeight: 740,
+            monitorX: 0,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            workAreaHeight: 1048,
+            verticalMargin: 20,
+            verticalMarginBottom: 20,
+            scaleFactor: 1,
+            showMinimap: true,
+        });
+        assert.ok(geom);
+        const state = {
+            ...geom,
+            scrollX: 0,
+            dropTarget: null,
+            virtualColumns: [],
+        };
+
+        const target = resolveDropTarget(state, geom.area.width / 2, geom.area.height / 2);
+        assert.equal(target.kind, 'column');
+        assert.equal(target.col, 0);
+        assert.equal(target.row, 0);
+
+        const rect = stripToWorkspaceRect(state, target.indicatorRect);
+        assert.ok(rect.x >= geom.area.x && rect.x < geom.area.x + geom.area.width);
+        assert.ok(rect.y >= geom.area.y && rect.y < geom.area.y + geom.area.height);
+        assert.ok(rect.width > 100 && rect.width <= geom.area.width);
+        assert.ok(rect.height > 100 && rect.height <= geom.area.height);
     });
 });

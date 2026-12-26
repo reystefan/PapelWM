@@ -590,19 +590,17 @@ export function add_handler(ws, metaWindow) {
 
     let actor = metaWindow.get_compositor_private();
     if (actor) {
-        // Set position and hookup signals, with `existing` set to true
-        insertWindow(metaWindow, { existing: true && !metaWindow.redirected });
-        delete metaWindow.redirected;
-
         const spaces = host.getSpaces();
         const targetSpace = spaces?.spaceOf(ws) ?? spaces?.spaceOfWindow(metaWindow);
-        if (targetSpace) {
-            const pendingTarget = OverviewDnd.consumePendingInterDrop(metaWindow, targetSpace);
-            if (pendingTarget && targetSpace.indexOf(metaWindow) >= 0) {
-                targetSpace.moveWindowInOverview(metaWindow, pendingTarget);
-                OverviewDnd.notifySpaceTopologyChanged(targetSpace, metaWindow);
-            }
-        }
+        const overviewDropTarget = targetSpace
+            ? OverviewDnd.consumePendingInterDrop(metaWindow, targetSpace)
+            : null;
+        // Set position and hookup signals, with `existing` set to true
+        insertWindow(metaWindow, {
+            existing: true && !metaWindow.redirected,
+            overviewDropTarget,
+        });
+        delete metaWindow.redirected;
     }
     // Otherwise we're dealing with a new window, so we let `window-created`
     // handle initial positioning.
@@ -799,6 +797,18 @@ Opening "${metaWindow?.title}" on current space.`);
         [ok, x, y] = space.cloneContainer.transform_stage_point(frame.x, frame.y);
     }
     ok && clone.set_position(x, y);
+
+    if (options?.overviewDropTarget && Main.overview.visible) {
+        metaWindow.unmake_above();
+        if (isMaximized(metaWindow))
+            unmaximize(metaWindow);
+        space.moveWindowInOverview(metaWindow, options.overviewDropTarget);
+        animateWindow(metaWindow);
+        if (metaWindow === display.focus_window)
+            focus_handler(metaWindow);
+        OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
+        return;
+    }
 
     if (!space.addWindow(metaWindow, getOpenWindowPositionIndex(space)))
         return;

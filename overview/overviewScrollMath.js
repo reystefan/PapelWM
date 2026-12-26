@@ -84,6 +84,59 @@ export function computeOverviewOriginY({
 }
 
 /**
+ * Compute initial strip geometry for an empty Overview Workspace card whose
+ * WorkspaceLayout has not run computeWindowSlots() yet.
+ */
+export function computeEmptyStripGeometry({
+    areaX = 0,
+    areaY = 0,
+    areaWidth,
+    areaHeight,
+    monitorX = 0,
+    workAreaX = 0,
+    workAreaWidth,
+    workAreaHeight,
+    verticalMargin = 0,
+    verticalMarginBottom = 0,
+    scaleFactor = 1,
+    showMinimap = true,
+}) {
+    if (!(areaWidth > 0) || !(areaHeight > 0) || !(workAreaWidth > 0))
+        return null;
+
+    const baseScale = areaWidth / Math.max(1, workAreaWidth);
+    const zoomFactor = MAX_ZOOM;
+    const scale = baseScale;
+    const workAreaOffsetX = workAreaX - monitorX;
+    const originX = areaX + (monitorX - workAreaX) * scale;
+    const originY = computeOverviewOriginY({
+        areaY,
+        areaHeight,
+        workAreaHeight,
+        scale,
+        zoomFactor,
+        showMinimap,
+        scrollSpan: 0,
+        scaleFactor,
+    });
+    const stripTopY = verticalMargin;
+    const usableWorkAreaHeight = Math.max(200, workAreaHeight - verticalMargin - verticalMarginBottom);
+
+    return {
+        area: { x: areaX, y: areaY, width: areaWidth, height: areaHeight },
+        baseScale,
+        scale,
+        zoomFactor,
+        originX,
+        originY,
+        workAreaWidth,
+        workAreaOffsetX,
+        stripTopY,
+        workAreaHeight: usableWorkAreaHeight,
+    };
+}
+
+/**
  * Compute cursor-anchored scrollX so the strip coordinate under `fracX` stays pinned
  * while zooming between `currentZoom` and `nextZoom`.
  */

@@ -7,6 +7,7 @@ import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
+import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 
 import * as Settings from '../shared/settings.js';
 import * as BlurCompat from '../core/blurCompat.js';
@@ -28,6 +29,7 @@ export { COLUMN_PREVIEW_GAP_PX, STACK_PREVIEW_GAP_PX };
 const PENDING_INTER_DROP_TTL_US = 1_500_000; // 1.5 s lazy expiration via GLib.get_monotonic_time()
 
 let signals = null;
+let extSettings = null;
 let stSettings = null;
 let reducedMotionSignalId = 0;
 let enableAnimationsSignalId = 0;
@@ -83,6 +85,19 @@ function getPointerCoordsAndMods() {
 
 function isPaperStripLayout(layoutManager) {
     return Boolean(layoutManager?._layoutStrategy?.isPaperStripLayout);
+}
+
+function isPaperStripWorkspace(workspace) {
+    const lm = workspace?._container?.layout_manager;
+    if (isPaperStripLayout(lm))
+        return true;
+    if (lm?._layoutStrategy)
+        return false;
+    return Boolean(
+        !extSettings?.get_boolean('only-scratch-in-overview') &&
+        workspace?.metaWorkspace &&
+        host?.getSpaces()?.spaceOf(workspace.metaWorkspace)?.monitor?.index === workspace.monitorIndex
+    );
 }
 
 function isDraggablePaperWindow(metaWindow) {
@@ -168,6 +183,18 @@ function restoreWindowPreviewToContainer(workspace, source, actor) {
 
 function clearAllDragStates(immediate = false) {
     const prevSourceWs = activeDrag?.sourceWorkspace ?? null;
+    let hasStateToClear = Boolean(activeDrag);
+    if (!hasStateToClear && workspaceStates) {
+        for (const state of workspaceStates.values()) {
+            if (state.dropTarget || state.windowOffsets.size > 0 || state._zoomFrozenValue !== null) {
+                hasStateToClear = true;
+                break;
+            }
+        }
+    }
+    if (!hasStateToClear)
+        return;
+
     activeDrag = null;
     if (workspaceStates) {
         for (const state of workspaceStates.values()) {
@@ -176,7 +203,7 @@ function clearAllDragStates(immediate = false) {
             state.syncMinimapInteractivity();
         }
     }
-    if (prevSourceWs)
+    if (prevSourceWs && workspaceStates?.has(prevSourceWs))
         invalidateStripSlots(prevSourceWs, true);
 }
 
@@ -219,6 +246,10 @@ export function getStateForLayout(layoutManager) {
 
 export function getActiveDraggedWindow() {
     return activeDrag?.metaWindow ?? null;
+}
+
+export function getActiveDraggedPreview() {
+    return activeDrag?.preview ?? null;
 }
 
 /**
@@ -357,11 +388,11 @@ export function syncWindowAddedToOverview(space, metaWindow) {
  */
 export function invalidateStripSlots(workspace, rebuildTopology = false) {
     const lm = workspace?._container?.layout_manager;
-    if (!lm || !lm._layoutStrategy)
+    if (!lm)
         return;
     if (rebuildTopology) {
         if (lm.layout_frozen &&
-            isPaperStripLayout(lm) &&
+            (isPaperStripLayout(lm) || !lm._layoutStrategy) &&
             !Main.overview.closing &&
             !Main.overview.animationInProgress) {
             lm.layout_frozen = false;
@@ -386,7 +417,7 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
         lm._lastBox = null;
         lm.layout_changed();
         return;
-    } else if (!lm._layout) {
+    } else if (!lm._layoutStrategy || !lm._layout) {
         return;
     }
     lm._lastBox = null;
@@ -612,7 +643,7 @@ function registerDragOverrides() {
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
 
-        if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
+        if (!source?.metaWindow || !isPaperStripWorkspace(this))
             return orig.call(this, source, actor, x, y, time);
 
         const targetSpace = host?.getSpaces()?.spaceOf(this.metaWorkspace);
@@ -635,6 +666,7 @@ function registerDragOverrides() {
         if (!container)
             return DND.DragMotionResult.NO_DROP;
 
+        state.syncEmptyCardGeometry(targetSpace);
         const [ok, xWs, yWs] = container.transform_stage_point(stageX, stageY);
         if (!ok)
             return DND.DragMotionResult.NO_DROP;
@@ -651,7 +683,7 @@ function registerDragOverrides() {
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
 
-        if (!source?.metaWindow || !isPaperStripLayout(this._container?.layout_manager))
+        if (!source?.metaWindow || !isPaperStripWorkspace(this))
             return orig.call(this, source, actor, x, y, time);
 
         const targetSpace = host?.getSpaces()?.spaceOf(this.metaWorkspace);
@@ -662,13 +694,24 @@ function registerDragOverrides() {
         if (!isDraggablePaperWindow(metaWindow))
             return orig.call(this, source, actor, x, y, time);
 
-        const state = workspaceStates.get(this);
-        if (!state || !state.dropTarget) {
-            state?.clearDragFeedback(false);
+        const state = getOrCreateWorkspaceState(this);
+        if (!state)
+            return orig.call(this, source, actor, x, y, time);
+
+        state.syncEmptyCardGeometry(targetSpace);
+        let resolvedTarget = state.dropTarget;
+        if (!resolvedTarget && this._container) {
+            const [stageX, stageY] = getPointerCoordsAndMods();
+            const [ok, xWs, yWs] = this._container.transform_stage_point(stageX, stageY);
+            if (ok)
+                resolvedTarget = resolveDropTarget(state, xWs, yWs);
+        }
+        if (!resolvedTarget) {
+            state.clearDragFeedback(false);
             return orig.call(this, source, actor, x, y, time);
         }
 
-        const dropTarget = { ...state.dropTarget };
+        const dropTarget = { ...resolvedTarget };
         const isScratch = Boolean(host?.isScratchWindow(metaWindow));
         const sameMonitor = metaWindow.get_monitor() === this.monitorIndex;
         const sameWs = metaWindow.get_workspace() === this.metaWorkspace;
@@ -724,14 +767,51 @@ function registerDragOverrides() {
                 prevState._zoomFrozenValue = null;
                 prevState.syncMinimapInteractivity();
             }
-            invalidateStripSlots(prevSourceWs, true);
         }
 
         if (isScratch)
             host?.unmakeScratch(metaWindow);
 
-        return orig.call(this, source, actor, x, y, time);
+        const accepted = orig.call(this, source, actor, x, y, time);
+        if (!accepted) {
+            if (pendingInterDrop?.metaWindow === metaWindow)
+                pendingInterDrop = null;
+            if (prevSourceWs && prevSourceWs !== this && workspaceStates.has(prevSourceWs))
+                invalidateStripSlots(prevSourceWs, true);
+        }
+        return accepted;
     });
+
+    installPrototypeOverride(WorkspaceThumbnail.WorkspaceThumbnail, 'acceptDropInternal',
+        savedOrig => function(source, actor, time) {
+            const orig = host?.getSavedPrototype(
+                WorkspaceThumbnail.WorkspaceThumbnail, 'acceptDropInternal'
+            ) ?? savedOrig;
+            if (workspaceStates &&
+                source?.metaWindow &&
+                host?.isScratchWindow(source.metaWindow) &&
+                this.state <= WorkspaceThumbnail.ThumbnailState.NORMAL) {
+                const winActor = source.metaWindow.get_compositor_private();
+                if (winActor && !this._isMyWindow(winActor))
+                    host.unmakeScratch(source.metaWindow);
+            }
+            return orig.call(this, source, actor, time);
+        });
+
+    installPrototypeOverride(WorkspaceThumbnail.ThumbnailsBox, 'acceptDrop',
+        savedOrig => function(source, actor, x, y, time) {
+            const orig = host?.getSavedPrototype(
+                WorkspaceThumbnail.ThumbnailsBox, 'acceptDrop'
+            ) ?? savedOrig;
+            if (workspaceStates &&
+                this._dropWorkspace === -1 &&
+                this._dropPlaceholderPos !== -1 &&
+                source?.metaWindow &&
+                host?.isScratchWindow(source.metaWindow)) {
+                host.unmakeScratch(source.metaWindow);
+            }
+            return orig.call(this, source, actor, x, y, time);
+        });
 
     installPrototypeOverride(Workspace.Workspace, '_onCloneSelected', savedOrig => function(clone, time) {
         const orig = host?.getSavedPrototype(Workspace.Workspace, '_onCloneSelected') ?? savedOrig;
@@ -761,6 +841,9 @@ function registerDragOverrides() {
 }
 
 function registerOverviewLifecycleSignals() {
+    signals.connect(Main.overview, 'window-drag-end', () => clearAllDragStates(false));
+    signals.connect(Main.overview, 'window-drag-cancelled', () => clearAllDragStates(false));
+
     signals.connect(Main.overview, 'showing', () => {
         if (!workspaceStates)
             return;
@@ -853,6 +936,7 @@ function registerOverviewLifecycleSignals() {
 
 export function enable(_extension) {
     signals = new Utils.Signals();
+    extSettings = _extension?.getSettings() ?? null;
     workspaceStates = new Map();
     cursorTracker = global.backend.get_cursor_tracker();
     activeDrag = null;
@@ -919,5 +1003,6 @@ export function disable() {
     host?.unregisterScope(OVERRIDE_SCOPE);
 
     host = null;
+    extSettings = null;
     cursorTracker = null;
 }

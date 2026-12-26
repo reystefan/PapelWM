@@ -292,14 +292,6 @@ export const WinpropsRow = GObject.registerClass({
 
         this._expanded = value;
         this.notify('expanded');
-        this._updateStateIdleId = 0;
-        this.connect('destroy', () => {
-            if (this._updateStateIdleId) {
-                GLib.Source.remove(this._updateStateIdleId);
-                this._updateStateIdleId = 0;
-            }
-        });
-
         this._updateState();
     }
 

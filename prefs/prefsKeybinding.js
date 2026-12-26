@@ -1131,6 +1131,7 @@ export const KeybindingsPane = GObject.registerClass({
             this._model.destroy();
             this._model = null;
         }
+        this._filter = null;
         this._settings = null;
         this._expandedRow = null;
         this.acceleratorParse = null;

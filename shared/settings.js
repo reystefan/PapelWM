@@ -276,6 +276,28 @@ export function conflictKeyChanged(settings, key) {
     return overrideConflicts(key);
 }
 
+function applyBatchedKeybinds(entries) {
+    const bySchema = new Map();
+    for (const entry of entries) {
+        let schemaEntries = bySchema.get(entry.schema_id);
+        if (!schemaEntries) {
+            schemaEntries = [];
+            bySchema.set(entry.schema_id, schemaEntries);
+        }
+        schemaEntries.push(entry);
+    }
+
+    // Use a short-lived Gio.Settings per schema because delay() permanently
+    // enables delay_apply even after apply().
+    for (const [schema_id, schemaEntries] of bySchema) {
+        const batch = new Gio.Settings({ schema_id });
+        batch.delay();
+        for (const { key, variant } of schemaEntries)
+            batch.set_value(key, variant);
+        batch.apply();
+    }
+}
+
 /**
  * Override conflicts and save original values for restore.
  */
@@ -290,7 +312,7 @@ export function overrideConflicts(checkKey = null) {
     // restore orignal keybinds prior to conflict overriding
     restoreConflicts();
 
-    let disableAll = [];
+    const disableEntries = [];
     const foundConflicts = findConflicts();
     for (let conflict of foundConflicts) {
         // save conflicts (list of names of conflicting keybinds)
@@ -304,16 +326,19 @@ export function overrideConflicts(checkKey = null) {
                 schema_id: settings.schema_id,
             });
 
-            // now disable conflict
-            disableAll.push(() => settings.set_value(c, new GLib.Variant('as', [])));
+            disableEntries.push({
+                schema_id: settings.schema_id,
+                key: c,
+                variant: new GLib.Variant('as', []),
+            });
         });
     }
 
     // save override list
     saveOverrides(saveList);
 
-    // now disable all conflicts
-    disableAll.forEach(d => d());
+    // disable all conflicts in one batched transaction per schema
+    applyBatchedKeybinds(disableEntries);
     _overriddingConflicts = false;
 
     return checkKey ? saveList.has(checkKey) : false;
@@ -348,20 +373,21 @@ export function updateOverrides() {
  */
 export function restoreConflicts() {
     let saveList = getSavedOverrides();
-    const toRemove = [];
+    const restoreEntries = [];
     saveList.forEach((saved, key) => {
         const settings = getConflictSettings().find(s => s.schema_id === saved.schema_id);
         if (settings) {
             const keybind = JSON.parse(saved.bind);
-            toRemove.push({ key, remove: () => settings.set_value(key, new GLib.Variant('as', keybind)) });
+            restoreEntries.push({
+                schema_id: settings.schema_id,
+                key,
+                variant: new GLib.Variant('as', keybind),
+            });
+            saveList.delete(key);
         }
     });
 
-    // now remove retored keybinds from list
-    toRemove.forEach(r => {
-        r.remove();
-        saveList.delete(r.key);
-    });
+    applyBatchedKeybinds(restoreEntries);
     saveOverrides(saveList);
 }
 

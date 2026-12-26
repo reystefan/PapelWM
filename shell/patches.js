@@ -32,7 +32,7 @@ import * as Scratch from '../tiling/scratch.js';
  */
 
 let savedProps, signals;
-let gsettings, mutterSettings;
+let gsettings;
 let pillSwipeTimer;
 export function enable(extension) {
     savedProps = new Map();
@@ -44,15 +44,14 @@ export function enable(extension) {
         Utils.is_wayland_compositor() ? "Wayland" : "Xorg"
     );
 
-    mutterSettings = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
     signals = new Utils.Signals();
     setupSwipeTrackers();
+    setupOverrides();
+    enableOverrides();
     if (Main.wm._workspaceTracker?._checkWorkspacesId) {
         Utils.later_remove(Main.wm._workspaceTracker._checkWorkspacesId);
         Main.wm._workspaceTracker._checkWorkspacesId = 0;
     }
-    setupOverrides();
-    enableOverrides();
     setupRuntimeDisables();
     setupActions();
 
@@ -89,7 +88,6 @@ export function disable() {
     savedProps = null;
     swipeTrackers = null;
     gsettings = null;
-    mutterSettings = null;
     Utils.timeout_remove(pillSwipeTimer);
     pillSwipeTimer = null;
 }
@@ -670,7 +668,7 @@ export function disableOverrides() {
  * @param key
  */
 let runtimeDisables = [];
-export function saveRuntimeDisable(schemaSettings, key, disableValue) {
+export function saveRuntimeDisable(schemaSettings, key, disableValue, backupSettings = gsettings) {
     try {
         let origValue = schemaSettings.get_boolean(key);
         schemaSettings.set_boolean(key, disableValue);
@@ -683,23 +681,23 @@ export function saveRuntimeDisable(schemaSettings, key, disableValue) {
          * that they weren't previously restore properly (since on
          * successful restore we clear the values).
          */
-        if (gsettings.get_string(pkey) === '') {
-            gsettings.set_string(pkey, origValue.toString());
+        if (backupSettings.get_string(pkey) === '') {
+            backupSettings.set_string(pkey, origValue.toString());
         }
 
         // we want to restore from PaperWM back settings (safer)
-        let restore = () => {
-            let value = gsettings.get_string(pkey);
+        let restore = (targetSettings = schemaSettings, targetBackup = backupSettings) => {
+            let value = targetBackup.get_string(pkey);
             // if value is empty, do nothing
             if (value === '') {
                 return;
             }
 
             let bvalue = value === 'true';
-            schemaSettings.set_boolean(key, bvalue);
+            targetSettings.set_boolean(key, bvalue);
 
             // after restore, empty papermw saved value
-            gsettings.set_string(pkey, '');
+            targetBackup.set_string(pkey, '');
         };
 
         runtimeDisables.push(restore);
@@ -716,10 +714,20 @@ export function saveRuntimeDisable(schemaSettings, key, disableValue) {
  */
 export function setupRuntimeDisables() {
     runtimeDisables = [];
-    saveRuntimeDisable(mutterSettings, 'attach-modal-dialogs', false);
-    saveRuntimeDisable(mutterSettings, 'workspaces-only-on-primary', false);
-    saveRuntimeDisable(mutterSettings, 'edge-tiling', false);
-    saveRuntimeDisable(mutterSettings, 'auto-maximize', false);
+    // Use short-lived Gio.Settings instances because delay() permanently enables
+    // delay_apply even after apply().
+    const mutterBatch = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
+    const backupBatch = new Gio.Settings({ settings_schema: gsettings.settings_schema });
+    mutterBatch.delay();
+    backupBatch.delay();
+
+    saveRuntimeDisable(mutterBatch, 'attach-modal-dialogs', false, backupBatch);
+    saveRuntimeDisable(mutterBatch, 'workspaces-only-on-primary', false, backupBatch);
+    saveRuntimeDisable(mutterBatch, 'edge-tiling', false, backupBatch);
+    saveRuntimeDisable(mutterBatch, 'auto-maximize', false, backupBatch);
+
+    backupBatch.apply();
+    mutterBatch.apply();
 }
 
 /**
@@ -727,13 +735,21 @@ export function setupRuntimeDisables() {
  * PaperWM was enabled.
  */
 export function restoreRuntimeDisables() {
+    const mutterBatch = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
+    const backupBatch = new Gio.Settings({ settings_schema: gsettings.settings_schema });
+    mutterBatch.delay();
+    backupBatch.delay();
+
     runtimeDisables.forEach(restore => {
         try {
-            restore();
+            restore(mutterBatch, backupBatch);
         } catch (e) {
             console.error(e);
         }
     });
+
+    mutterBatch.apply();
+    backupBatch.apply();
 }
 
 /**

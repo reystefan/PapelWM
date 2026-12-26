@@ -5,10 +5,11 @@ Scrollable window tiling for **GNOME Shell 51 (Wayland)**, forked from [PaperWM]
 While technically a [GNOME Shell extension](https://extensions.gnome.org/about/), PapelWM builds a full scrollable tiling desktop workflow on top of GNOME Shell and Mutter.
 
 ### Highlights in this fork
-- **Niri-inspired spring motion & resize transitions**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, `Clutter.ShaderEffect` crop-on-grow manual resize transitions, lightweight native Clutter window opening, and native GNOME Shell window closing — all respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
+- **Niri-inspired spring motion & resize transitions**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, GNOME Shell 51-style modular cross-scale manual/layout resize transitions (`prevSnapshot` + live `Clutter.Clone` with zero custom shaders or per-frame FBOs, commit-first synchronization, CSD shadow alignment, and C¹ retarget snapshot recapture), lightweight native Clutter window opening, and native GNOME Shell window closing — all respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
 - **Flash- and flicker-free Wayland window opening**: stabilized pre-frame geometry and CSD offset synchronization provide smooth, jump-free opening for Wayland/GTK4 and XWayland windows.
-- **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom (`Ctrl + scroll` cursor-anchored), GPU edge-fade shader, interactive column mini-minimap, and full intra/inter-workspace drag-and-drop.
-- **Modular ESModule architecture**: pure-JS shared schema/state/math primitives, strict `extension.js` vs `prefs.js` process isolation, automated `gnome-extensions pack` bundling, and native `node --test` unit coverage.
+- **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom, animated tiled window resizes and spring-driven slot transitions, GPU edge-fade shader, interactive column mini-minimap, and full intra/inter-workspace drag-and-drop.
+- **Opt-in Blur my Shell compatibility**: optional Niri-style `xray` blur compatibility (`Preferences → Compatibility`, disabled by default) for **Blur my Shell** (Dynamic and Static Blur on desktop and Overview), using a 1/4x Dual Kawase workspace cache, 1:1 HiDPI delegation for extra screen-space pipeline effects, automatic or manual rounded corner sync, and automatic two-level fallback with a circuit breaker.
+- **Modular ESModule architecture**: pure-JS shared schema/state/math primitives, strict `extension.js` vs `prefs.js` process isolation, acyclic subsystem modules (`shared/`, `core/`, `core/blur/`, `niri/`, `overview/`, `tiling/`, `ui/`, `shell/`, `prefs/`), automated `gnome-extensions pack` bundling, and native `node --test` unit coverage.
 
 ## Installation
 
@@ -47,10 +48,10 @@ make uninstall
 
 ### Testing in an isolated Wayland session
 
-You can test the extension in a nested GNOME Shell 51 Wayland devkit session without restarting your host session:
+You can test the extension in a nested GNOME Shell 51 Wayland devkit session without restarting your host session (`GSETTINGS_BACKEND=keyfile` keeps your host preferences untouched):
 
 ```bash
-dbus-run-session gnome-shell --devkit --wayland
+GSETTINGS_BACKEND=keyfile dbus-run-session gnome-shell --devkit --wayland
 ```
 
 ## Contributing
@@ -366,6 +367,7 @@ There's a few Gnome Shell settings that are incompatible with, or work poorly wi
   spanning all monitors
 - `edge-tiling`: We don't support the native half tiled windows
 - `attach-modal-dialogs`: Attached modal dialogs can cause visual glitching
+- `auto-maximize`: Prevents Mutter from automatically maximizing large windows outside PapelWM's tiling strip
 
 PapelWM manages these settings (disables them) during runtime.  It will then restore these settings to their prior values when PapelWM is disabled.
 
@@ -373,6 +375,7 @@ PapelWM manages these settings (disables them) during runtime.  It will then res
 
 These extensions are good complements to PapelWM:
 
+- [Blur my Shell](https://github.com/aunetx/blur-my-shell) - supported via PapelWM's opt-in compatibility mode (`Preferences → Compatibility`) to keep Dynamic and Static application blur visible during strip, workspace, resize, and Overview animations
 - [Switcher](https://github.com/daniellandau/switcher) - combined window switcher and launcher
 - [Dash to Dock](https://micheleg.github.io/dash-to-dock/) - a great dock
 - [Focus Follows Workspace](https://github.com/christopher-l/focus-follows-workspace) - This complements the experience with multiple monitors and GNOME's global hotkeys for switching workspaces or moving windows to workspaces (see #704)

@@ -253,7 +253,7 @@ export function setupActions(settings) {
         Tiling.activateWindowUnderCursor);
 
     registerPaperAction("switch-focus-mode",
-        Tiling.switchToNextFocusMode);
+        (_mw, space) => Tiling.switchToNextFocusMode(space));
 
     registerPaperAction("switch-open-window-position",
         Topbar.switchToNextOpenPositionMode);

@@ -375,6 +375,7 @@ const Keybinding = GObject.registerClass({
             this._settingsChangedId = 0;
         }
         this._settings = null;
+        this.acceleratorParse = null;
     }
 
     get description() {
@@ -603,6 +604,7 @@ export const KeybindingsModel = GObject.registerClass({
         this._actionToBinding.clear();
         this._model.remove_all();
         this._settings = null;
+        this.acceleratorParse = null;
     }
 
     _updateCollisions(position, removed, added) {
@@ -685,8 +687,9 @@ const ComboRow = GObject.registerClass({
         },
     },
 }, class ComboRow extends Gtk.ListBoxRow {
-    constructor(params = {}) {
+    constructor(params = {}, acceleratorParse = null) {
         super(params);
+        this.acceleratorParse = acceleratorParse;
 
         let controller;
         controller = Gtk.EventControllerKey.new();
@@ -723,6 +726,7 @@ const ComboRow = GObject.registerClass({
                 this._editIdleId = 0;
             }
             this._ungrabKeyboard();
+            this.acceleratorParse = null;
         });
 
         this._updateStateIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
@@ -1020,6 +1024,7 @@ const KeybindingsRow = GObject.registerClass({
                 this.keybindings.disconnect(this._collisionsChangedId);
                 this._collisionsChangedId = 0;
             }
+            this.acceleratorParse = null;
         });
 
         this._updateState();
@@ -1051,7 +1056,7 @@ const KeybindingsRow = GObject.registerClass({
         const row = new ComboRow({
             keybinding: this.keybinding,
             combo,
-        });
+        }, this.acceleratorParse);
         if (combo.placeholder) {
             row.scheduleEdit();
         }

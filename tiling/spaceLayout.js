@@ -382,7 +382,10 @@ export function layoutSpace(space, animate = true, options = {}) {
     // Keep _inLayout true through the springTo above so a synchronous no-op
     // onComplete cannot trigger moveDone() before move_to()/skipMoveDone decides.
     space._inLayout = false;
-    if (animate && ensure) {
+    const canEnsureSelected = animate && ensure &&
+        space.selectedWindow &&
+        space.indexOf(space.selectedWindow) !== -1;
+    if (canEnsureSelected) {
         ensureViewport(space.selectedWindow, space, { preset: options?.preset });
     } else if (!skipMoveDone) {
         space.moveDone();

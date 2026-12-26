@@ -705,6 +705,9 @@ export function syncPreviewOverlayScale(preview, scale) {
     }
 }
 
+// Consume lm._needsLayout right after size-changed: in GNOME Shell 51 leaving
+// it true triggers a competing 200 ms native animateAllocation on Frame 0 while
+// OverviewResize or OverviewSlotMotion already drives the preview.
 function consumeNeedsLayoutIfResizing(workspace) {
     if (!workspace || (!hasResizingPreviewInWorkspace(workspace) &&
         !OverviewSlotMotion.hasActiveOrPendingForWorkspace(workspace))) {

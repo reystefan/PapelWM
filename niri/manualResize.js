@@ -258,7 +258,7 @@ function syncFrameUi(state, clampedProgress) {
         BlurCompat.syncOverlayBackdropSize(state.floatingBackdrop, state.curW, state.curH);
 
     syncHasBlurBackdrop(state);
-    state.backend?.update(state, state.curW, state.curH, clampedProgress);
+    state.backend.update(state, state.curW, state.curH, clampedProgress);
 }
 
 /**
@@ -280,7 +280,7 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
 
     // Always tear down backend state first so cleanup invariants run
     // unconditionally on every exit path, even when overlay is already destroyed.
-    state.backend?.destroy(state);
+    state.backend.destroy(state);
 
     if (!state.overlayDestroyed) {
         NiriDriver.cancelActor(state.overlay);
@@ -495,7 +495,7 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
         BlurCompat.syncOverlayBackdropSize(existing.floatingBackdrop, startW, startH);
     }
     syncHasBlurBackdrop(existing);
-    existing.backend?.onRetarget(existing);
+    existing.backend.onRetarget(existing);
 
     return { state: existing, vx0, vy0, vPosX0, vPosY0 };
 }
@@ -853,7 +853,7 @@ function ensureBufferEventListener(state) {
 
         // Keep reacting to subsequent commits/two-stage resizes (no post-deadline dead zone)
         if (syncNextBufferMetrics(state))
-            state.backend?.onBufferUpdated(state);
+            state.backend.onBufferUpdated(state);
     };
 }
 
@@ -867,7 +867,7 @@ function launchPendingTransition(state) {
     state.springsStarted = true;
 
     syncNextBufferMetrics(state);
-    state.backend?.onBufferReady(state);
+    state.backend.onBufferReady(state);
 
     const started = startResizeSprings(
         state,

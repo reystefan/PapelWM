@@ -42,6 +42,7 @@ make check
    - Strict process isolation (`prefs.js` cannot transitively import `Meta`/`Shell`/`Clutter`/`St`/`Cogl` or `resource:///org/gnome/shell/`; `extension.js` cannot transitively import `Gtk`/`Gdk`/`Adw`).
    - EGO compliance checks (no `eval(`, `new Function`, `Mainloop`, `ByteArray`, `ExtensionUtils`, or legacy `imports`).
    - Cross-check between `shared/schema.js`, `metadata.json`, and `schemas/*.gschema.xml`.
+   - Non-blocking soft warning for runtime `.js` modules exceeding 700 lines.
 5. `gnome-extensions pack` dry-run validating that required runtime files are bundled and dev/test files or `gschemas.compiled` are excluded.
 6. `node --test tests/unit/*.test.mjs`.
 
@@ -63,7 +64,7 @@ make release
 - Keep `disable()` **100% synchronous** (`async disable()` is rejected by GNOME Shell).
 - Never create timers, signals, `Gio.Settings` instances, actors, or `global.*` hooks at module top-level or in `Extension`/`ExtensionPreferences` constructors.
 - Clean up every `GLib.timeout_add`/`idle_add`, `Meta.Later` (`later_add`), signal handler, Clutter timeline/effect, and prototype override in `disable()`.
-- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `niri/math.js`, `overview/dropTarget.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
+- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `tiling/constants.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
 
 ## Extension Identity & GType Invariants
 

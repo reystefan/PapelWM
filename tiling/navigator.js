@@ -205,16 +205,19 @@ class ActionDispatcher {
     _keyReleaseEvent(_actor, event) {
         if (this._destroy) {
             dismissDispatcher(DispatcherMode.KEYBOARD);
+            return Clutter.EVENT_STOP;
         }
 
-        if (this._modifierMask) {
-            let [, , mods] = global.get_pointer();
-            let state = mods & this._modifierMask;
+        if (this.mode & DispatcherMode.KEYBOARD) {
+            if (this._modifierMask) {
+                let [, , mods] = global.get_pointer();
+                let state = mods & this._modifierMask;
 
-            if (state === 0)
-                this._finish(event.get_time());
-        } else {
-            this._resetNoModsTimeout();
+                if (state === 0)
+                    this._finish(event.get_time());
+            } else {
+                this._resetNoModsTimeout();
+            }
         }
 
         this.keyReleaseCallbacks.forEach(callback => callback());
@@ -572,7 +575,7 @@ export function dismissDispatcher(mode) {
         return;
     }
 
-    dispatcher.mode ^= mode;
+    dispatcher.mode &= ~mode;
     if (dispatcher.mode === DispatcherMode.NONE) {
         dispatcher.destroy();
     }

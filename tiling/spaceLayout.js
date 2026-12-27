@@ -701,15 +701,17 @@ export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => {
 
     space.fixOverlays();
 
-    const hasActiveResize = space.getWindows().some(w => WindowState.isResizing(w));
-    if (!hasActiveResize && BlurCompat.hasAnyBackdrops()) {
+    const hasPendingTransition = space.getWindows().some(
+        w => WindowState.isResizing(w) || WindowState.isEndingGrab(w)
+    );
+    if (!hasPendingTransition && BlurCompat.hasAnyBackdrops()) {
         const visibleSet = new Set(space.visible);
         space.getWindows().forEach(w => {
             if (!visibleSet.has(w))
                 BlurCompat.deactivateBackdrop(w);
         });
     }
-    if (!hasActiveResize) {
+    if (!hasPendingTransition) {
         // See startAnimate
         Main.layoutManager.untrackChrome(space.background);
         space._isAnimating = false;
@@ -724,7 +726,7 @@ export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => {
         focusedWindowCallback(display.focus_window);
     }
 
-    if (!hasActiveResize)
+    if (!hasPendingTransition)
         space.emit('move-done');
 }
 

@@ -1292,6 +1292,19 @@ export function showHandler(actor) {
         actor.hide();
         return;
     }
+    const inGrab = host?.getInGrab();
+    const inActiveMoveGrab = Boolean(
+        inGrab && inGrab.window === metaWindow && inGrab.dispatcher
+    );
+    if (inActiveMoveGrab || WindowState.isEndingGrab(metaWindow)) {
+        if (metaWindow.clone?.cloneActor &&
+            (metaWindow.clone.get_parent() || metaWindow.clone.cloneActor.visible)) {
+            animateWindow(metaWindow);
+        } else {
+            actor.hide();
+        }
+        return;
+    }
 
     let onActive = metaWindow.get_workspace() === global.workspace_manager.get_active_workspace();
 

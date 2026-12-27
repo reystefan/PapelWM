@@ -600,6 +600,11 @@ export function setupOverrides() {
             const stackFrames = (new Error().stack || '').split('\n').slice(1, 5);
             const space = Tiling.spaces?.spaceOfWindow(metaWindow);
             const isTiledWindow = Boolean(space && space.indexOf(metaWindow) !== -1);
+            const inGrab = Tiling.inGrab;
+            const isGrabWindow = Boolean(
+                WindowState.isEndingGrab(metaWindow) ||
+                (inGrab && inGrab.window === metaWindow)
+            );
 
             if (stackFrames.some(line => line.includes('_mapWindow'))) {
                 if (Main.overview.visible &&
@@ -626,7 +631,8 @@ export function setupOverrides() {
                 }
             }
 
-            if (isTiledWindow && stackFrames.some(line => line.includes('_sizeChangeWindow'))) {
+            if ((isTiledWindow || isGrabWindow) &&
+                stackFrames.some(line => line.includes('_sizeChangeWindow'))) {
                 this._sizeChangeWindowDone(this._shellwm, actor);
                 return false;
             }

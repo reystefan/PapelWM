@@ -898,6 +898,8 @@ export const Spaces = class Spaces extends Map {
 
         const inGrab = host.getInGrab();
         if (inGrab && inGrab.window) {
+            if (inGrab.dispatcher && !inGrab.dnd)
+                inGrab.beginDnD();
             inGrab.window.change_workspace(toSpace.workspace);
         }
 

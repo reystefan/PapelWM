@@ -24,6 +24,7 @@ import {
     classifyOverviewScrollEvent,
     computeAnchoredZoomScroll,
     computeEmptyStripGeometry,
+    computeEnsureWindowScroll,
     computeStripScrollBounds,
     createScrollClassifierState,
     resetScrollClassifierState,
@@ -522,10 +523,28 @@ export class WorkspaceStripState {
 
     clampScrollBounds() {
         const container = this.workspace?._container;
-        if (container && (!this.canScroll() || this._scrollTarget < this.minScrollX || this._scrollTarget > this.maxScrollX))
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
         this.scrollX = clamp(this.scrollX, this.minScrollX, this.maxScrollX);
-        this._scrollTarget = clamp(this._scrollTarget, this.minScrollX, this.maxScrollX);
+        const clampedTarget = clamp(this._scrollTarget, this.minScrollX, this.maxScrollX);
+        const targetOutOfBounds = Math.abs(clampedTarget - this._scrollTarget) > 0.5;
+        this._scrollTarget = clampedTarget;
+
+        if (!container)
+            return;
+        if (!this.canScroll()) {
+            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+            return;
+        }
+        if (NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)) {
+            const activeTarget = NiriDriver.getTarget(container, OVERVIEW_SCROLL_PROP);
+            const activeOutOfBounds = activeTarget !== undefined &&
+                (activeTarget < this.minScrollX - 0.5 || activeTarget > this.maxScrollX + 0.5);
+            if (targetOutOfBounds || activeOutOfBounds) {
+                if (animationsAllowed() && Math.abs(clampedTarget - this.scrollX) > 0.5)
+                    this.animateScrollTo(clampedTarget);
+                else
+                    NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+            }
+        }
     }
 
     syncEmptyCardGeometry(space) {
@@ -601,34 +620,25 @@ export class WorkspaceStripState {
     }
 
     ensureWindowVisibleInStrip(metaWindow, animate = true) {
-        const space = this._host.getSpaceForWorkspace(this.metaWorkspace);
+        const span = this._findWindowSpan(metaWindow);
+        if (!span)
+            return false;
+
         const container = this.workspace?._container;
         const isAnimating = Boolean(
             container && NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)
         );
         const currentRef = isAnimating ? this._scrollTarget : this.scrollX;
 
-        let targetScroll;
-        if (space && space.selectedWindow === metaWindow && space.indexOf(metaWindow) >= 0) {
-            targetScroll = clamp(-(space.targetX ?? 0), this.minScrollX, this.maxScrollX);
-        } else {
-            const span = this._findWindowSpan(metaWindow);
-            if (!span)
-                return false;
-
-            const visibleStripWidth = this.getVisibleStripWidth();
-            const offsetX = this.workAreaOffsetX ?? 0;
-            const visibleMin = currentRef + offsetX;
-            const visibleMax = visibleMin + visibleStripWidth;
-
-            targetScroll = currentRef;
-            if (span.width >= visibleStripWidth || span.x < visibleMin)
-                targetScroll = span.x - offsetX;
-            else if (span.x + span.width > visibleMax)
-                targetScroll = span.x + span.width - visibleStripWidth - offsetX;
-
-            targetScroll = clamp(targetScroll, this.minScrollX, this.maxScrollX);
-        }
+        const targetScroll = computeEnsureWindowScroll({
+            span,
+            gap: Settings.prefs?.window_gap ?? 16,
+            currentScrollX: currentRef,
+            visibleStripWidth: this.getVisibleStripWidth(),
+            workAreaOffsetX: this.workAreaOffsetX ?? 0,
+            minScrollX: this.minScrollX,
+            maxScrollX: this.maxScrollX,
+        });
 
         if (Math.abs(targetScroll - currentRef) > 0.5 ||
             (!isAnimating && Math.abs(targetScroll - this.scrollX) > 0.5)) {

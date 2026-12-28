@@ -11,6 +11,7 @@ import {
     classifyOverviewScrollEvent,
     computeAnchoredZoomScroll,
     computeEmptyStripGeometry,
+    computeEnsureWindowScroll,
     computeOverviewOriginY,
     computeStripScrollBounds,
     createScrollClassifierState,
@@ -129,6 +130,164 @@ describe('computeStripScrollBounds', () => {
             userScrolled: true,
         });
         assert.equal(userScrolled.minScrollX, 0);
+    });
+
+    it('clamps out-of-range currentSpaceScrollX when non-overflowing and !centerFocusMode', () => {
+        // 3->2 cols fitting (1848 <= 1920) with stale space.targetX = -844 (scrollX = +844)
+        const rightStale = computeStripScrollBounds({
+            totalStripWidth: 1848,
+            workAreaWidth: 1920,
+            workAreaOffsetX: 0,
+            zoomFactor: 1.0,
+            currentSpaceScrollX: 844,
+            userScrolled: false,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 900 },
+            lastCol: { x: 932, width: 900 },
+        });
+        assert.equal(rightStale.minScrollX, 0);
+        assert.equal(rightStale.maxScrollX, 0);
+
+        // Left stale scrollX below totalStripWidth - workAreaWidth - workAreaOffsetX
+        const leftStale = computeStripScrollBounds({
+            totalStripWidth: 1848,
+            workAreaWidth: 1920,
+            workAreaOffsetX: 64,
+            zoomFactor: 1.0,
+            currentSpaceScrollX: -400,
+            userScrolled: false,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 900 },
+            lastCol: { x: 932, width: 900 },
+        });
+        assert.equal(leftStale.minScrollX, 1848 - 1920 - 64); // -136
+        assert.equal(leftStale.maxScrollX, -136);
+
+        // Zoomed-out non-overflowing strip also uses clamped effectiveSpaceScrollX
+        const zoomedOut = computeStripScrollBounds({
+            totalStripWidth: 1848,
+            workAreaWidth: 1920,
+            workAreaOffsetX: 0,
+            zoomFactor: 0.5,
+            currentSpaceScrollX: 844,
+            userScrolled: false,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 900 },
+            lastCol: { x: 932, width: 900 },
+        });
+        approx(zoomedOut.minScrollX, -(3840 - 1920) / 2);
+        approx(zoomedOut.maxScrollX, zoomedOut.minScrollX);
+
+        // centerFocusMode preserves currentSpaceScrollX even outside the default band
+        const centered = computeStripScrollBounds({
+            totalStripWidth: 900,
+            workAreaWidth: 1920,
+            workAreaOffsetX: 0,
+            zoomFactor: 1.0,
+            currentSpaceScrollX: 250,
+            userScrolled: false,
+            centerFocusMode: true,
+            firstCol: { x: 16, width: 868 },
+            lastCol: { x: 16, width: 868 },
+        });
+        assert.equal(centered.minScrollX, 250);
+        assert.equal(centered.maxScrollX, 250);
+    });
+});
+
+describe('computeEnsureWindowScroll', () => {
+    it('keeps currentScrollX when span plus gap already fits within viewport', () => {
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 400, width: 600 },
+            gap: 16,
+            currentScrollX: 100,
+            visibleStripWidth: 1920,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 1200,
+        }), 100);
+    });
+
+    it('frames off-edge spans on left and right including gap padding', () => {
+        // Left edge clipped by gap: spanLeft = 200 - 16 = 184 < visibleMin 300
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 200, width: 500 },
+            gap: 16,
+            currentScrollX: 300,
+            visibleStripWidth: 1200,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 2000,
+        }), 184);
+
+        // Right edge clipped by gap: spanRight = 1400 + 16 = 1416 > visibleMax 1200
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 900, width: 500 },
+            gap: 16,
+            currentScrollX: 0,
+            visibleStripWidth: 1200,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 2000,
+        }), 216);
+
+        // Clamps spanLeft at 0 so first column stays clean
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 8, width: 500 },
+            gap: 16,
+            currentScrollX: 100,
+            visibleStripWidth: 1200,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 2000,
+        }), 0);
+    });
+
+    it('centers tight spans whose padded width exceeds viewport and left-aligns oversized spans', () => {
+        // span.width (1180) < visible (1200), but padded (1212) >= 1200
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 500, width: 1180 },
+            gap: 16,
+            currentScrollX: 0,
+            visibleStripWidth: 1200,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 2000,
+        }), 490);
+
+        // span.width (1400) >= visible (1200) -> align span.x
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 500, width: 1400 },
+            gap: 16,
+            currentScrollX: 0,
+            visibleStripWidth: 1200,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 2000,
+        }), 500);
+    });
+
+    it('handles workAreaOffsetX, zoomed-out visibleStripWidth, and collapsed bounds', () => {
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 2400, width: 800 },
+            gap: 16,
+            currentScrollX: 0,
+            visibleStripWidth: 1920 / 0.75, // 2560
+            workAreaOffsetX: 64,
+            minScrollX: -64,
+            maxScrollX: 900,
+        }), 2400 + 800 + 16 - 2560 - 64);
+
+        // Collapsed bounds pin target cleanly regardless of span
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 900, width: 900 },
+            gap: 16,
+            currentScrollX: 500,
+            visibleStripWidth: 1920,
+            workAreaOffsetX: 0,
+            minScrollX: 0,
+            maxScrollX: 0,
+        }), 0);
     });
 });
 

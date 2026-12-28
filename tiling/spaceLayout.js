@@ -26,6 +26,7 @@ import {
     fitProportionally,
     applyPreferredWidth,
     computeMonitorSafeResizeOrigin,
+    computeClampedSpaceTargetX,
     reconcileColumnHeights,
 } from './constants.js';
 import {
@@ -283,6 +284,7 @@ export function layoutSpace(space, animate = true, options = {}) {
     const allocators = options?.customAllocators;
     const centerIfOne = options?.centerIfOne ?? true;
     const skipMoveDone = options?.skipMoveDone ?? false;
+    const clampTargetX = options?.clampTargetX ?? true;
     const callback = options?.callback;
     const preset = options?.preset || NIRI_PRESETS.windowMovement;
     const viewPreset = options?.preset || NIRI_PRESETS.horizontalViewMovement;
@@ -400,37 +402,43 @@ export function layoutSpace(space, animate = true, options = {}) {
 
         x += resultingWidth + gap;
     }
+    const hasLaidOutColumns = x > gap;
     // final gap add - required to resolve https://github.com/paperwm/PaperWM/issues/684
     x += gap;
 
     space.startAnimate();
-    let oldWidth = space.cloneContainer.width;
-    let min = workArea.x;
-    let auto = (space.targetX + oldWidth >= min + workArea.width && space.targetX <= 0) ||
-        space.targetX === min + Math.round((workArea.width - oldWidth) / 2);
+    const oldWidth = space.cloneContainer.width;
 
     // transforms break on width 1
-    let width = Math.max(1, x - gap);
+    const width = Math.max(1, x - gap);
     space.cloneContainer.width = width;
 
-    if (auto && animate) {
-        if (width < workArea.width) {
-            space.targetX = min + Math.round((workArea.width - width) / 2);
-        } else if (space.targetX + width < min + workArea.width) {
-            space.targetX = min + workArea.width - width;
-        } else if (space.targetX > workArea.min) {
-            space.targetX = workArea.x;
-        }
-        space.targetX = snapToPhysicalPixel(space.targetX, scaleFactor);
-        if (Main.overview.visible) {
-            Easer.removeEase(space.cloneContainer);
-            space.cloneContainer.x = space.targetX;
-        } else {
-            Easer.springTo(space.cloneContainer, { x: space.targetX }, viewPreset, {
-                snapToPixel: true,
-                scaleFactor,
-                onComplete: space.moveDone.bind(space),
-            });
+    if (clampTargetX && hasLaidOutColumns && !inGrab && space.length > 0 && !space.selectedWindow?.fullscreen) {
+        const clampedTargetX = snapToPhysicalPixel(
+            computeClampedSpaceTargetX({
+                targetX: space.targetX,
+                oldWidth,
+                width,
+                workAreaX: workArea.x,
+                workAreaWidth: workArea.width,
+                focusMode: space.focusMode,
+                horizontalMargin: Settings.prefs.horizontal_margin,
+                windowGap: gap,
+            }),
+            scaleFactor
+        );
+        if (Math.abs(clampedTargetX - space.targetX) > 1e-3) {
+            space.targetX = clampedTargetX;
+            if (!animate || Main.overview.visible) {
+                Easer.removeEase(space.cloneContainer);
+                space.cloneContainer.x = space.targetX;
+            } else {
+                Easer.springTo(space.cloneContainer, { x: space.targetX }, viewPreset, {
+                    snapToPixel: true,
+                    scaleFactor,
+                    onComplete: space.moveDone.bind(space),
+                });
+            }
         }
     }
     // Keep _inLayout true through the springTo above so a synchronous no-op

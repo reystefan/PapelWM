@@ -689,7 +689,8 @@ export class Space extends Array {
 
         this.signals.disconnect(metaWindow);
 
-        if (this.selectedWindow === metaWindow) {
+        const wasSelected = this.selectedWindow === metaWindow;
+        if (wasSelected) {
             // Select a new window using the stack ordering;
             let windows = this.getWindows();
             let i = windows.indexOf(metaWindow);
@@ -734,7 +735,7 @@ export class Space extends Array {
 
         this.emit('window-removed', metaWindow, index, row);
         if (Main.overview.visible)
-            OverviewDnd.notifySpaceTopologyChanged(this, this.selectedWindow);
+            OverviewDnd.notifySpaceTopologyChanged(this, wasSelected ? this.selectedWindow : null);
         return true;
     }
 

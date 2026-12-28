@@ -239,3 +239,60 @@ export function reconcileColumnHeights(targetHeights, minHeights, availableHeigh
 
     return heights;
 }
+
+/**
+ * Compute the clamped horizontal offset (`space.targetX`) for a strip after layout.
+ * Preserves the `auto` heuristic in `FocusModes.CENTER`, and eliminates lateral
+ * voids in `DEFAULT`/`EDGE` modes even when layout runs with `animate = false`.
+ * @param {{
+ *   targetX: number,
+ *   oldWidth?: number,
+ *   width: number,
+ *   workAreaX?: number,
+ *   workAreaWidth: number,
+ *   focusMode?: number,
+ *   horizontalMargin?: number,
+ *   windowGap?: number,
+ * }} params
+ * @returns {number}
+ */
+export function computeClampedSpaceTargetX({
+    targetX,
+    oldWidth = 0,
+    width,
+    workAreaX = 0,
+    workAreaWidth,
+    focusMode = FocusModes.DEFAULT,
+    horizontalMargin = 0,
+    windowGap = 0,
+}) {
+    if (!(width > 0) || !(workAreaWidth > 0))
+        return targetX;
+
+    const workAreaEnd = workAreaX + workAreaWidth;
+
+    if (focusMode === FocusModes.CENTER) {
+        const auto = (targetX + oldWidth >= workAreaEnd && targetX <= workAreaX) ||
+            targetX === workAreaX + Math.round((workAreaWidth - oldWidth) / 2);
+        if (!auto)
+            return targetX;
+        if (width <= workAreaWidth)
+            return workAreaX + Math.round((workAreaWidth - width) / 2);
+        if (targetX + width < workAreaEnd)
+            return workAreaEnd - width;
+        if (targetX > workAreaX)
+            return workAreaX;
+        return targetX;
+    }
+
+    if (width <= workAreaWidth) {
+        if (focusMode === FocusModes.EDGE)
+            return Math.max(workAreaX, Math.min(targetX, workAreaEnd - width));
+        return workAreaX + Math.round((workAreaWidth - width) / 2);
+    }
+
+    const extraMargin = Math.max(0, horizontalMargin - windowGap);
+    const minTargetX = workAreaEnd - width - extraMargin;
+    const maxTargetX = workAreaX + extraMargin;
+    return Math.max(minTargetX, Math.min(targetX, maxTargetX));
+}

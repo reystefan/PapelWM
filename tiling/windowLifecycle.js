@@ -913,7 +913,7 @@ Opening "${metaWindow?.title}" on current space.`);
     }
 
     // run a simple layout in pre-prepare layout
-    space.layout(false, { consumePreferredWidth: false });
+    space.layout(false, { consumePreferredWidth: false, clampTargetX: false });
 
     const slurpCheck = timeout => {
         let slurpPosition;

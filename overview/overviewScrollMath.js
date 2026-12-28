@@ -31,7 +31,14 @@ export function computeStripScrollBounds({
 
     if (totalStripWidth <= visibleStripWidth) {
         if (totalStripWidth <= workAreaWidth) {
-            const pinnedX = currentSpaceScrollX - (visibleStripWidth - workAreaWidth) / 2;
+            const effectiveSpaceScrollX = centerFocusMode
+                ? currentSpaceScrollX
+                : clamp(
+                    currentSpaceScrollX,
+                    totalStripWidth - workAreaWidth - workAreaOffsetX,
+                    -workAreaOffsetX
+                ) || 0;
+            const pinnedX = (effectiveSpaceScrollX - (visibleStripWidth - workAreaWidth) / 2) || 0;
             return { minScrollX: pinnedX, maxScrollX: pinnedX, visibleStripWidth };
         }
         const centeredX = (totalStripWidth - visibleStripWidth) / 2 - workAreaOffsetX;
@@ -59,6 +66,39 @@ export function computeStripScrollBounds({
     }
 
     return { minScrollX, maxScrollX, visibleStripWidth };
+}
+
+/**
+ * Compute target scrollX to bring a column span (with optional gap padding) into
+ * the currently visible Overview strip viewport, clamped to `[minScrollX, maxScrollX]`.
+ */
+export function computeEnsureWindowScroll({
+    span,
+    gap = 0,
+    currentScrollX,
+    visibleStripWidth,
+    workAreaOffsetX = 0,
+    minScrollX,
+    maxScrollX,
+}) {
+    const padding = Math.max(0, gap);
+    const spanLeft = Math.max(0, span.x - padding);
+    const spanRight = span.x + span.width + padding;
+    const spanWidth = spanRight - spanLeft;
+    const visibleMin = currentScrollX + workAreaOffsetX;
+    const visibleMax = visibleMin + visibleStripWidth;
+
+    let targetScroll = currentScrollX;
+    if (span.width >= visibleStripWidth)
+        targetScroll = span.x - workAreaOffsetX;
+    else if (spanWidth >= visibleStripWidth)
+        targetScroll = span.x + (span.width - visibleStripWidth) / 2 - workAreaOffsetX;
+    else if (spanLeft < visibleMin)
+        targetScroll = spanLeft - workAreaOffsetX;
+    else if (spanRight > visibleMax)
+        targetScroll = spanRight - visibleStripWidth - workAreaOffsetX;
+
+    return clamp(targetScroll, minScrollX, maxScrollX) || 0;
 }
 
 /**

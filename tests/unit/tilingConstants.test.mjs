@@ -16,6 +16,7 @@ import {
     rotated,
     applyPreferredWidth,
     computeMonitorSafeResizeOrigin,
+    computeClampedSpaceTargetX,
     reconcileColumnHeights,
 } from '../../tiling/constants.js';
 
@@ -319,5 +320,212 @@ describe('reconcileColumnHeights', () => {
     it('raises single or under-allocated windows without shrinking siblings unnecessarily', () => {
         assert.deepEqual(reconcileColumnHeights([200], [294], 528, 20), [294]);
         assert.deepEqual(reconcileColumnHeights([250, 200], [294, 150], 600, 20), [294, 200]);
+    });
+});
+
+describe('computeClampedSpaceTargetX', () => {
+    it('centers 3->2 columns fitting on screen in DEFAULT and clamps in EDGE', () => {
+        // 3x~900 cols shrunk to 2 cols (width 1848 <= 1920) with stale targetX = -844
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -844,
+            oldWidth: 2764,
+            width: 1848,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 36);
+
+        // EDGE clamps to [workAreaX, workAreaEnd - width] = [0, 72]
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -844,
+            oldWidth: 2764,
+            width: 1848,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.EDGE,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 0);
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: 200,
+            oldWidth: 2764,
+            width: 1848,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.EDGE,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 72);
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: 25,
+            oldWidth: 2764,
+            width: 1848,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.EDGE,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 25);
+    });
+
+    it('retracts right void for overflowing 3->2 wide columns', () => {
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -1444,
+            oldWidth: 3364,
+            width: 2248,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), -328);
+    });
+
+    it('clamps left empty void (fixing old workArea.min typo)', () => {
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: 400,
+            oldWidth: 900,
+            width: 2248,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 0);
+    });
+
+    it('honors extraMargin when horizontalMargin exceeds windowGap on overflowing strips', () => {
+        // extraMargin = 40 - 16 = 24 => range [1920 - 2248 - 24, 0 + 24] = [-352, 24]
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -500,
+            width: 2248,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 40,
+            windowGap: 16,
+        }), -352);
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: 100,
+            width: 2248,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 40,
+            windowGap: 16,
+        }), 24);
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -340,
+            width: 2248,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 40,
+            windowGap: 16,
+        }), -340);
+    });
+
+    it('handles non-zero workAreaX (left dock/panel) for fitting and overflowing strips', () => {
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -500,
+            width: 1500,
+            workAreaX: 64,
+            workAreaWidth: 1856,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 64 + Math.round((1856 - 1500) / 2));
+
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: 200,
+            width: 2400,
+            workAreaX: 64,
+            workAreaWidth: 1856,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 64);
+
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -800,
+            width: 2400,
+            workAreaX: 64,
+            workAreaWidth: 1856,
+            focusMode: FocusModes.DEFAULT,
+            horizontalMargin: 16,
+            windowGap: 16,
+        }), 64 + 1856 - 2400);
+    });
+
+    it('preserves FocusModes.CENTER auto heuristic and fixes workAreaX clamping', () => {
+        // !auto keeps targetX untouched
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -200,
+            oldWidth: 1500,
+            width: 1200,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.CENTER,
+        }), -200);
+
+        // auto (was centered) recenters fitting strip
+        const centeredOld = 64 + Math.round((1856 - 2200) / 2);
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: centeredOld,
+            oldWidth: 2200,
+            width: 1400,
+            workAreaX: 64,
+            workAreaWidth: 1856,
+            focusMode: FocusModes.CENTER,
+        }), 64 + Math.round((1856 - 1400) / 2));
+
+        // auto (targetX + oldWidth >= workAreaEnd && targetX <= workAreaX) clamps left void
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: 64,
+            oldWidth: 2200,
+            width: 2400,
+            workAreaX: 64,
+            workAreaWidth: 1856,
+            focusMode: FocusModes.CENTER,
+        }), 64);
+
+        // auto clamps right void when shrinking while still overflowing
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -800,
+            oldWidth: 3000,
+            width: 2400,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.CENTER,
+        }), -480);
+
+        // auto with left void when targetX is exactly centered on oldWidth < workAreaWidth
+        // and new width overflows (fixing old workArea.min typo)
+        const centeredSmall = Math.round((1920 - 900) / 2); // 510
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: centeredSmall,
+            oldWidth: 900,
+            width: 2200,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+            focusMode: FocusModes.CENTER,
+        }), 0);
+    });
+
+    it('returns targetX unchanged for degenerate width or workAreaWidth', () => {
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -123,
+            width: 0,
+            workAreaX: 0,
+            workAreaWidth: 1920,
+        }), -123);
+        assert.equal(computeClampedSpaceTargetX({
+            targetX: -123,
+            width: 1200,
+            workAreaX: 0,
+            workAreaWidth: 0,
+        }), -123);
     });
 });

@@ -7,6 +7,10 @@ import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
 import { Easer } from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
+import {
+    readSizeHint,
+    clientSizeHintToFrameSize,
+} from '../core/windowStabilizerGuards.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import {
     normalizeWindowId,
@@ -22,6 +26,7 @@ import {
     fitProportionally,
     applyPreferredWidth,
     computeMonitorSafeResizeOrigin,
+    reconcileColumnHeights,
 } from './constants.js';
 import {
     isMaximized,
@@ -60,6 +65,21 @@ let host = null;
  */
 export function setHost(newHost) {
     host = newHost;
+}
+
+function getMinFrameHeight(metaWindow) {
+    if (metaWindow.fullscreen || isMaximized(metaWindow))
+        return 0;
+    const frame = metaWindow.get_frame_rect();
+    if (!metaWindow.allows_resize())
+        return frame.height;
+    const client = metaWindow.frame_rect_to_client_rect(frame);
+    const [, minH] = clientSizeHintToFrameSize(
+        readSizeHint(metaWindow.get_min_size()),
+        frame.width - client.width,
+        frame.height - client.height
+    );
+    return minH;
 }
 
 export function layoutGrabColumn(space, column, x, y0, targetWidth, availableHeight, time, grabWindow,
@@ -152,17 +172,13 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                     targetCloneY,
                 });
                 if (animateResizes && time > 0 && !Main.overview.visible) {
-                    const animated = NiriTransitions.animateLayoutResize(
+                    NiriTransitions.animateLayoutResize(
                         mw, space, targetWidth, targetHeight, {
                             targetX: resizePos.x,
                             targetY: resizePos.y,
                             cropOnGrow: true,
                         }
                     );
-                    if (!animated) {
-                        mw._targetWidth = targetWidth;
-                        mw._targetHeight = targetHeight;
-                    }
                 } else if (animateResizes && Main.overview.visible &&
                     !Main.overview.closing && !Main.overview.animationInProgress) {
                     if (isResizing)
@@ -212,14 +228,18 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
             y -= Settings.prefs.vertical_margin;
         }
 
+        let effectiveHeight = targetHeight;
+        if (resizable && Number.isFinite(mw._targetHeight) && mw._targetHeight > effectiveHeight)
+            effectiveHeight = mw._targetHeight;
+
         // When resize is synchronous, ie. for X11 windows
         let nf = mw.get_frame_rect();
         if (nf.width !== targetWidth && nf.width !== f.width) {
             widthChanged = true;
         }
-        if (nf.height !== targetHeight && nf.height !== f.height) {
+        if (nf.height !== effectiveHeight && nf.height !== f.height) {
             heightChanged = true;
-            targetHeight = nf.height; // Use actually height for layout
+            effectiveHeight = nf.height; // Use actual height for layout
         }
 
         const snappedX = snapToPhysicalPixel(x, scaleFactor);
@@ -246,7 +266,7 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
             }
         }
 
-        y += targetHeight + Settings.prefs.window_gap;
+        y += effectiveHeight + Settings.prefs.window_gap;
     }
     return [targetWidth, widthChanged || heightChanged, y];
 }
@@ -357,7 +377,12 @@ export function layoutSpace(space, animate = true, options = {}) {
                     inGrab.window, preset, scaleFactor);
         } else {
             allocator = allocator || allocateDefault;
-            let targetHeights = allocator(column, availableHeight, selectedInColumn);
+            let targetHeights = reconcileColumnHeights(
+                allocator(column, availableHeight, selectedInColumn),
+                column.map(getMinFrameHeight),
+                availableHeight,
+                gap
+            );
             [resultingWidth, relayout] =
                 space.layoutColumnSimple(column, x, y0, targetWidth, targetHeights, time,
                     preset, scaleFactor, animateResizes, consumePreferredWidth);

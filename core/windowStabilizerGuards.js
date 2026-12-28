@@ -66,6 +66,31 @@ export function readSizeHint(hintResult) {
     return [0, 0];
 }
 
+const SIZE_HINT_SENTINEL = 100000;
+
+function convertHintAxis(raw, delta) {
+    if (!(raw > 0) || raw >= SIZE_HINT_SENTINEL)
+        return raw > 0 ? raw : 0;
+    return Math.max(0, Math.round(raw + delta));
+}
+
+/**
+ * Convert a Mutter `client_rect` size hint (`[width, height]`) into `frame_rect`
+ * space using `frameDelta = frame - frame_rect_to_client_rect(frame)`.
+ * Preserves unset (`<= 0`) and sentinel (`>= 100000` / `INT_MAX`) axes.
+ * @param {[number, number]} hint
+ * @param {number} frameDeltaW
+ * @param {number} frameDeltaH
+ * @returns {[number, number]}
+ */
+export function clientSizeHintToFrameSize(hint, frameDeltaW, frameDeltaH) {
+    const [w, h] = hint;
+    return [
+        convertHintAxis(w, frameDeltaW),
+        convertHintAxis(h, frameDeltaH),
+    ];
+}
+
 /**
  * Clamp requested window dimensions against `allowsResize` and size hints.
  * @param {number} frameWidth
@@ -98,9 +123,9 @@ export function clampDimensions(
         w = Math.max(w, minW);
     if (minH > 0)
         h = Math.max(h, minH);
-    if (maxW > 0 && maxW < 100000)
+    if (maxW > 0 && maxW < SIZE_HINT_SENTINEL)
         w = Math.min(w, maxW);
-    if (maxH > 0 && maxH < 100000)
+    if (maxH > 0 && maxH < SIZE_HINT_SENTINEL)
         h = Math.min(h, maxH);
 
     return [Math.round(w), Math.round(h)];

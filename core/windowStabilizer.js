@@ -13,6 +13,7 @@ import {
     canHandOffToTiling,
     isSpaceReadyForWindow,
     readSizeHint,
+    clientSizeHintToFrameSize,
     clampDimensions,
     isGeometryConverged,
 } from './windowStabilizerGuards.js';
@@ -81,14 +82,25 @@ export function isWindowStabilizing(metaWindow) {
 
 export function clampTargetRect(metaWindow, targetW, targetH) {
     const frame = metaWindow.get_frame_rect();
+    const client = metaWindow.frame_rect_to_client_rect(frame);
+    const frameDeltaW = frame.width - client.width;
+    const frameDeltaH = frame.height - client.height;
     return clampDimensions(
         frame.width,
         frame.height,
         targetW,
         targetH,
         metaWindow.allows_resize(),
-        readSizeHint(metaWindow.get_min_size()),
-        readSizeHint(metaWindow.get_max_size())
+        clientSizeHintToFrameSize(
+            readSizeHint(metaWindow.get_min_size()),
+            frameDeltaW,
+            frameDeltaH
+        ),
+        clientSizeHintToFrameSize(
+            readSizeHint(metaWindow.get_max_size()),
+            frameDeltaW,
+            frameDeltaH
+        )
     );
 }
 

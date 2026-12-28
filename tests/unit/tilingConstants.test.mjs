@@ -15,6 +15,7 @@ import {
     rotated,
     applyPreferredWidth,
     computeMonitorSafeResizeOrigin,
+    reconcileColumnHeights,
 } from '../../tiling/constants.js';
 
 describe('tiling/constants enums and constants', () => {
@@ -274,5 +275,40 @@ describe('computeMonitorSafeResizeOrigin', () => {
             targetH: 600,
             monitor: null,
         }), { x: 124, y: 45 });
+    });
+});
+
+describe('reconcileColumnHeights', () => {
+    it('returns a shallow copy unchanged when no window is below its minimum', () => {
+        const input = [314, 314];
+        const out = reconcileColumnHeights(input, [294, 200], 649, 20);
+        assert.deepEqual(out, [314, 314]);
+        assert.notEqual(out, input);
+        assert.deepEqual(reconcileColumnHeights([], [], 648, 20), []);
+        assert.deepEqual(reconcileColumnHeights([500], [294], 648, 20), [500]);
+    });
+
+    it('raises a constrained window and redistributes the deficit at 800x600', () => {
+        assert.deepEqual(reconcileColumnHeights([254, 254], [294, 200], 528, 20), [294, 214]);
+        assert.deepEqual(reconcileColumnHeights([254, 254], [200, 294], 528, 20), [214, 294]);
+    });
+
+    it('redistributes excess proportionally across siblings with slack', () => {
+        const out = reconcileColumnHeights([233, 233, 233], [294, 200, 150], 740, 20);
+        assert.deepEqual(out, [294, 216, 190]);
+        assert.equal(out.reduce((a, b) => a + b, 0), 700);
+    });
+
+    it('preserves every minimum when minimums exceed usable height', () => {
+        assert.deepEqual(reconcileColumnHeights([254, 254], [294, 294], 528, 20), [294, 294]);
+    });
+
+    it('respects the 50 px fallback floor for siblings with unset minimums', () => {
+        assert.deepEqual(reconcileColumnHeights([200, 200, 200], [294, 294, 0], 640, 20), [294, 294, 50]);
+    });
+
+    it('raises single or under-allocated windows without shrinking siblings unnecessarily', () => {
+        assert.deepEqual(reconcileColumnHeights([200], [294], 528, 20), [294]);
+        assert.deepEqual(reconcileColumnHeights([250, 200], [294, 150], 600, 20), [294, 200]);
     });
 });

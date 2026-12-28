@@ -382,6 +382,10 @@ function ensureWindowOnSpaceMonitor(metaWindow, space) {
 function runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout) {
     if (activeResizes?.has(metaWindow))
         finishResizeState(metaWindow, true);
+    if (fromLayout) {
+        metaWindow._targetWidth = clampedW;
+        metaWindow._targetHeight = clampedH;
+    }
     if (!fromLayout && customAllocators && space && space.indexOf(metaWindow) !== -1) {
         space.layout(false, { customAllocators });
     } else if (!WindowState.isStabilizing(metaWindow) &&
@@ -456,6 +460,10 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     if (dw <= MIN_ANIMATED_RESIZE_PX && dh <= MIN_ANIMATED_RESIZE_PX) {
         if (existing)
             finishResizeState(metaWindow, true);
+        if (fromLayout) {
+            metaWindow._targetWidth = clampedW;
+            metaWindow._targetHeight = clampedH;
+        }
         if (!fromLayout && customAllocators && isTiled) {
             space.layout(true, { preset: NIRI_PRESETS.windowResize, customAllocators });
         } else if (!fromLayout || oldFrame.width !== clampedW || oldFrame.height !== clampedH || existing) {

@@ -6,6 +6,7 @@ import {
     isSpaceReadyForWindow,
     canHandOffToTiling,
     readSizeHint,
+    clientSizeHintToFrameSize,
     clampDimensions,
     isGeometryConverged,
 } from '../../core/windowStabilizerGuards.js';
@@ -115,6 +116,41 @@ describe('readSizeHint', () => {
         assert.deepEqual(readSizeHint(null), [0, 0]);
         assert.deepEqual(readSizeHint(undefined), [0, 0]);
         assert.deepEqual(readSizeHint([1]), [0, 0]);
+    });
+});
+
+describe('clientSizeHintToFrameSize', () => {
+    it('converts Wayland CSD hints from client_rect to frame_rect space', () => {
+        assert.deepEqual(clientSizeHintToFrameSize([410, 344], -50, -50), [360, 294]);
+        assert.deepEqual(clientSizeHintToFrameSize([410, 250], -50, -50), [360, 200]);
+    });
+
+    it('keeps Wayland non-CSD hints unchanged and adds X11 SSD borders', () => {
+        assert.deepEqual(clientSizeHintToFrameSize([410, 344], 0, 0), [410, 344]);
+        assert.deepEqual(clientSizeHintToFrameSize([300, 200], 2, 32), [302, 232]);
+    });
+
+    it('preserves unset and sentinel values and clamps negative results to 0', () => {
+        assert.deepEqual(clientSizeHintToFrameSize([0, -5], 2, 32), [0, 0]);
+        assert.deepEqual(clientSizeHintToFrameSize([0, -5], -50, -50), [0, 0]);
+        assert.deepEqual(
+            clientSizeHintToFrameSize([100000, 2147483647], -50, -50),
+            [100000, 2147483647]
+        );
+        assert.deepEqual(clientSizeHintToFrameSize([30, 40], -50, -50), [0, 0]);
+    });
+
+    it('avoids false clamping in clampDimensions for 1280x720 while clamping 800x600', () => {
+        const minFrame = clientSizeHintToFrameSize([410, 344], -50, -50);
+        const maxFrame = clientSizeHintToFrameSize([100000, 2147483647], -50, -50);
+        assert.deepEqual(
+            clampDimensions(700, 648, 700, 314, true, minFrame, maxFrame),
+            [700, 314]
+        );
+        assert.deepEqual(
+            clampDimensions(700, 528, 700, 254, true, minFrame, maxFrame),
+            [700, 294]
+        );
     });
 });
 

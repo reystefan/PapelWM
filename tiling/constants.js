@@ -169,3 +169,86 @@ export function computeMonitorSafeResizeOrigin({
     const y = Math.round(Math.max(monitor.y, Math.min(preferredY, maxY)));
     return { x, y };
 }
+
+const MIN_RECONCILED_SIBLING_HEIGHT = 50;
+
+/**
+ * Raise column target heights that fall below each window's real `frame_rect`
+ * minimum and redistribute the excess proportionally across siblings with slack,
+ * never shrinking any sibling below its own minimum (or 50 px when unset).
+ * Returns a copy of `targetHeights` unchanged when no window is below minimum.
+ * @param {number[]} targetHeights
+ * @param {number[]} minHeights
+ * @param {number} availableHeight
+ * @param {number} gap
+ * @returns {number[]}
+ */
+export function reconcileColumnHeights(targetHeights, minHeights, availableHeight, gap) {
+    const count = targetHeights.length;
+    if (count === 0)
+        return [];
+
+    let hasConstraintViolation = false;
+    for (let i = 0; i < count; i++) {
+        const minH = minHeights[i] ?? 0;
+        if (minH > 0 && targetHeights[i] < minH) {
+            hasConstraintViolation = true;
+            break;
+        }
+    }
+    if (!hasConstraintViolation)
+        return targetHeights.slice();
+
+    const heights = targetHeights.slice();
+    for (let i = 0; i < count; i++) {
+        const minH = minHeights[i] ?? 0;
+        if (minH > 0 && heights[i] < minH)
+            heights[i] = minH;
+    }
+
+    const usableHeight = Math.max(0, Math.round(availableHeight - (count - 1) * gap));
+    const excess = Lib.sum(heights) - usableHeight;
+    if (excess <= 0)
+        return heights;
+
+    const flexible = [];
+    let totalSlack = 0;
+    for (let i = 0; i < count; i++) {
+        const minH = minHeights[i] ?? 0;
+        const floor = minH > 0 ? minH : Math.min(heights[i], MIN_RECONCILED_SIBLING_HEIGHT);
+        const slack = heights[i] - floor;
+        if (slack > 0) {
+            flexible.push({ index: i, floor, slack });
+            totalSlack += slack;
+        }
+    }
+
+    if (totalSlack <= 0)
+        return heights;
+
+    if (totalSlack <= excess) {
+        for (const entry of flexible)
+            heights[entry.index] = entry.floor;
+        return heights;
+    }
+
+    const allocations = flexible.map(entry => {
+        const exactCut = (excess * entry.slack) / totalSlack;
+        const cut = Math.floor(exactCut);
+        return {
+            index: entry.index,
+            cut,
+            fraction: exactCut - cut,
+        };
+    });
+
+    let remaining = excess - allocations.reduce((sum, a) => sum + a.cut, 0);
+    allocations.sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+    for (let i = 0; i < remaining; i++)
+        allocations[i].cut += 1;
+
+    for (const a of allocations)
+        heights[a.index] -= a.cut;
+
+    return heights;
+}

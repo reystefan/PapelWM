@@ -16,6 +16,7 @@ import {
     clientSizeHintToFrameSize,
     clampDimensions,
     isGeometryConverged,
+    hasCommittedWindowGeometry,
 } from './windowStabilizerGuards.js';
 import { animationsAllowed } from '../niri/animator.js';
 import * as Navigator from '../tiling/navigator.js';
@@ -293,7 +294,8 @@ function adoptPendingOverviewWindows() {
         // If the client already committed a buffer before Overview started closing,
         // first-frame will not fire again; drive convergence immediately on IDLE.
         const frame = metaWindow.get_frame_rect();
-        if (actor.get_texture() && frame.width > 0 && frame.height > 0) {
+        const buffer = metaWindow.get_buffer_rect();
+        if (hasCommittedWindowGeometry(frame.width, frame.height, buffer.width, buffer.height)) {
             rec.laterId = global.compositor.get_laters().add(Meta.LaterType.IDLE, () => {
                 rec.laterId = 0;
                 if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)

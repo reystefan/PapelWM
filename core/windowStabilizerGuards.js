@@ -144,3 +144,19 @@ export function isGeometryConverged(frameWidth, frameHeight, targetW, targetH, t
     return Math.abs(frameWidth - targetW) <= tolerancePx &&
         Math.abs(frameHeight - targetH) <= tolerancePx;
 }
+
+/**
+ * Return true when both frame and buffer rects have positive finite dimensions,
+ * indicating the client has committed an initial surface buffer.
+ * @param {number} frameWidth
+ * @param {number} frameHeight
+ * @param {number} bufferWidth
+ * @param {number} bufferHeight
+ * @returns {boolean}
+ */
+export function hasCommittedWindowGeometry(frameWidth, frameHeight, bufferWidth, bufferHeight) {
+    return Number.isFinite(frameWidth) && frameWidth > 0 &&
+        Number.isFinite(frameHeight) && frameHeight > 0 &&
+        Number.isFinite(bufferWidth) && bufferWidth > 0 &&
+        Number.isFinite(bufferHeight) && bufferHeight > 0;
+}

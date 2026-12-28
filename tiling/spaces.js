@@ -17,6 +17,7 @@ import {
     resolveWindowWorkspaceTargets,
 } from '../core/sessionSnapshot.js';
 import * as WindowState from '../core/windowState.js';
+import { hasCommittedWindowGeometry } from '../core/windowStabilizerGuards.js';
 import { NIRI_PRESETS } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
@@ -42,6 +43,12 @@ import {
 import { Space } from './space.js';
 
 let host = null;
+
+function hasWindowCommittedGeometry(metaWindow) {
+    const frame = metaWindow.get_frame_rect();
+    const buffer = metaWindow.get_buffer_rect();
+    return hasCommittedWindowGeometry(frame.width, frame.height, buffer.width, buffer.height);
+}
 
 /**
  * Inject runtime host callbacks from `tiling/tiling.js`.
@@ -296,6 +303,7 @@ export const Spaces = class Spaces extends Map {
                         laters.remove(rec.laterId);
                         rec.laterId = 0;
                     }
+                    this._disconnectOverviewReadySignals(rec);
                     WindowState.setOverviewPending(metaWindow, false);
                 }
             }
@@ -1569,6 +1577,17 @@ export const Spaces = class Spaces extends Map {
         return out;
     }
 
+    _disconnectOverviewReadySignals(rec) {
+        if (rec.metaWindow && rec.sizeChangedId) {
+            rec.metaWindow.disconnect(rec.sizeChangedId);
+            rec.sizeChangedId = 0;
+        }
+        const actorAlive = Boolean(rec.actor && !rec.actorDestroyed && !rec.actor.is_destroyed());
+        if (actorAlive && rec.damagedId)
+            rec.actor.disconnect(rec.damagedId);
+        rec.damagedId = 0;
+    }
+
     cancelPendingCreation(metaWindow) {
         const rec = this._pendingCreatedWindows.get(metaWindow);
         if (!rec)
@@ -1581,6 +1600,7 @@ export const Spaces = class Spaces extends Map {
             rec.laterId = 0;
             global.compositor.get_laters().remove(laterId);
         }
+        this._disconnectOverviewReadySignals(rec);
         const actorAlive = Boolean(rec.actor && !rec.actorDestroyed && !rec.actor.is_destroyed());
         if (actorAlive && rec.firstFrameId)
             rec.actor.disconnect(rec.firstFrameId);
@@ -1604,6 +1624,7 @@ export const Spaces = class Spaces extends Map {
                 rec.laterId = 0;
                 laters.remove(laterId);
             }
+            this._disconnectOverviewReadySignals(rec);
             WindowState.setOverviewPending(metaWindow, false);
             adopted.push(metaWindow);
         }
@@ -1620,12 +1641,29 @@ export const Spaces = class Spaces extends Map {
             return;
 
         WindowState.setOverviewPending(metaWindow, true);
-        const actor = metaWindow.get_compositor_private();
-        const frame = metaWindow.get_frame_rect();
-        if (actor && !actor.is_destroyed() &&
-            (actor.get_texture() || (frame.width > 0 && frame.height > 0))) {
+        const actor = rec.actor;
+        if (!actor || rec.actorDestroyed || actor.is_destroyed())
+            return;
+
+        if (hasWindowCommittedGeometry(metaWindow)) {
             this.scheduleOverviewWindowInsertion(metaWindow);
+            return;
         }
+
+        // MetaWindowActor.get_texture() is already non-null at window-created in Mutter 51
+        // before the client commits its first buffer; wait for positive frame and buffer rects.
+        // Listen to damaged as well for XWayland clients on inactive workspaces.
+        const onGeometryUpdate = () => {
+            if (!Main.overview.visible || Main.overview.closing || rec.inserted ||
+                !WindowState.isOverviewPending(metaWindow))
+                return;
+            if (hasWindowCommittedGeometry(metaWindow))
+                this.scheduleOverviewWindowInsertion(metaWindow);
+        };
+        if (!rec.sizeChangedId)
+            rec.sizeChangedId = metaWindow.connect('size-changed', onGeometryUpdate);
+        if (!rec.damagedId)
+            rec.damagedId = actor.connect('damaged', onGeometryUpdate);
     }
 
     scheduleOverviewWindowInsertion(metaWindow) {
@@ -1635,6 +1673,9 @@ export const Spaces = class Spaces extends Map {
         const rec = this._pendingCreatedWindows.get(metaWindow);
         if (!rec || rec.inserted || rec.laterId ||
             WindowState.isStabilizing(metaWindow) || WindowState.isUnmanaging(metaWindow))
+            return;
+
+        if (!hasWindowCommittedGeometry(metaWindow))
             return;
 
         rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
@@ -1666,6 +1707,7 @@ export const Spaces = class Spaces extends Map {
                 rec.laterId = 0;
                 global.compositor.get_laters().remove(laterId);
             }
+            this._disconnectOverviewReadySignals(rec);
             WindowState.setOverviewPending(metaWindow, false);
         } else {
             this.cancelPendingCreation(metaWindow);
@@ -1703,6 +1745,8 @@ export const Spaces = class Spaces extends Map {
             firstFrameId: 0,
             unmanagingId: 0,
             destroyId: 0,
+            sizeChangedId: 0,
+            damagedId: 0,
             laterId: 0,
             inserted: false,
         };

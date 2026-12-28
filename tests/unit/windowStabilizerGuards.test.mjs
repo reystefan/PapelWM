@@ -9,6 +9,7 @@ import {
     clientSizeHintToFrameSize,
     clampDimensions,
     isGeometryConverged,
+    hasCommittedWindowGeometry,
 } from '../../core/windowStabilizerGuards.js';
 
 describe('canStartStabilizing', () => {
@@ -184,5 +185,39 @@ describe('isGeometryConverged', () => {
         assert.equal(isGeometryConverged(800, 600, 803, 600, 2), false);
         assert.equal(isGeometryConverged(800, 600, 800, 597, 2), false);
         assert.equal(isGeometryConverged(800, 600, 800, 600, 0), true);
+    });
+});
+
+describe('hasCommittedWindowGeometry', () => {
+    it('returns true only when frame and buffer dimensions are finite and positive', () => {
+        assert.equal(hasCommittedWindowGeometry(800, 600, 850, 650), true);
+        assert.equal(hasCommittedWindowGeometry(1, 1, 1, 1), true);
+    });
+
+    it('rejects zero, negative, and non-finite or missing values', () => {
+        assert.equal(hasCommittedWindowGeometry(0, 600, 850, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 0, 850, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, 0, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, 850, 0), false);
+
+        assert.equal(hasCommittedWindowGeometry(-1, 600, 850, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, -1, 850, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, -1, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, 850, -1), false);
+
+        assert.equal(hasCommittedWindowGeometry(NaN, 600, 850, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, Infinity, 850, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, -Infinity, 650), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, 850, undefined), false);
+        assert.equal(hasCommittedWindowGeometry(null, 600, 850, 650), false);
+    });
+
+    it('rejects mismatched frame-only or buffer-only geometry', () => {
+        assert.equal(hasCommittedWindowGeometry(800, 600, 0, 0), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, 800, 0), false);
+        assert.equal(hasCommittedWindowGeometry(800, 600, 0, 600), false);
+        assert.equal(hasCommittedWindowGeometry(0, 0, 800, 600), false);
+        assert.equal(hasCommittedWindowGeometry(800, 0, 800, 600), false);
+        assert.equal(hasCommittedWindowGeometry(0, 600, 800, 600), false);
     });
 });

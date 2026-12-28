@@ -8,6 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as BlurCompat from '../core/blurCompat.js';
 import * as WindowState from '../core/windowState.js';
+import { getMonitorScaleFactor } from '../shared/lib.js';
 import { NIRI_PRESETS } from '../niri/math.js';
 import { isResizeCommitReady, shouldIgnoreLayoutResize } from '../niri/resizeMath.js';
 import { createGnomeResizeBackend } from '../niri/resizeGnomeBackend.js';
@@ -398,7 +399,7 @@ function reusePreviewResizeState(existing, space, clampedW, clampedH) {
 
 function startPreviewSprings(state, vx0 = 0, vy0 = 0) {
     const monitorIndex = state.space?.monitor?.index ?? state.metaWindow.get_monitor();
-    const scaleFactor = Main.layoutManager.monitors[monitorIndex]?.geometry_scale || 1.0;
+    const scaleFactor = getMonitorScaleFactor(monitorIndex, Main.layoutManager.monitors);
 
     let doneW = Math.abs(state.targetW - state.startW) < 1;
     let doneH = Math.abs(state.targetH - state.startH) < 1;

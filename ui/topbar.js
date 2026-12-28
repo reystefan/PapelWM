@@ -653,10 +653,8 @@ export const WorkspaceMenu = GObject.registerClass({
 
             this.name = 'workspace-button';
 
-            const primaryIndex = Main.layoutManager.primaryIndex;
-            const scale = (primaryIndex >= 0 && primaryIndex < Main.layoutManager.monitors.length)
-                ? global.display.get_monitor_scale(primaryIndex)
-                : St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            // St.Label min_width is in logical stage pixels; ClutterStageView applies per-monitor scale.
+            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
             this.label = new St.Label({
                 y_align: Clutter.ActorAlign.CENTER,
                 // Avoid moving the menu on short names
@@ -664,7 +662,7 @@ export const WorkspaceMenu = GObject.registerClass({
                 min_width: 60 * scale,
             });
 
-            this.setName(Meta.prefs_get_workspace_name(global.workspace_manager.get_active_workspace_index()));
+            this.setName(Meta.prefs_get_workspace_name(Tiling.spaces.activeWorkspaceIndex));
 
             this.add_child(this.label);
 
@@ -694,7 +692,7 @@ export const WorkspaceMenu = GObject.registerClass({
 
             this._prefItem.connect('activate', () => {
                 this.menu.close(true);
-                const wi = global.workspace_manager.get_active_workspace_index();
+                const wi = Tiling.spaces.activeWorkspaceIndex;
                 gsettings.set_int(PREFS_SELECTED_WORKSPACE_KEY, wi);
                 openPrefs();
             });

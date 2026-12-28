@@ -75,13 +75,16 @@ export function multimonitorSupport() {
 export function enableMultimonitorSupport() {
     disableMultimonitorSupport();
     pointerWatch = PointerWatcher.getPointerWatcher().addWatch(100,
-        () => {
+        (x, y) => {
             // if overview return
             if (Main.overview.visible) {
                 return;
             }
+            if (Utils.consumeProgrammaticWarp(x, y)) {
+                return;
+            }
 
-            const monitor = Utils.monitorAtCurrentPoint();
+            const monitor = Utils.monitorAtPoint(x, y);
             if (!monitor || !Tiling.spaces?.monitors)
                 return;
             const space = Tiling.spaces.monitors.get(monitor);

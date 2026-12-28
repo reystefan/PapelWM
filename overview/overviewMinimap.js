@@ -221,16 +221,16 @@ export class OverviewMinimap {
         if (!track || !this._minimapColumnsBox || !this._minimapViewport)
             return;
 
-        if (this._minimapLayer && ws) {
+        if (this._minimapLayer && ws && this._minimapLayer.get_parent() === ws) {
             const indicatorLayer = this._state.getIndicatorLayer();
-            if (indicatorLayer)
+            if (indicatorLayer && indicatorLayer.get_parent() === ws)
                 ws.set_child_below_sibling(this._minimapLayer, indicatorLayer);
             else
                 ws.set_child_above_sibling(this._minimapLayer, null);
         }
 
         const area = this._state.area;
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const trackH = Math.round(clamp(area.height * 0.085, 16 * scaleFactor, 24 * scaleFactor));
         const maxTrackW = Math.max(40, area.width - 16 * scaleFactor);
         const trackW = Math.round(clamp(

@@ -1306,7 +1306,8 @@ export function showHandler(actor) {
         return;
     }
 
-    let onActive = metaWindow.get_workspace() === global.workspace_manager.get_active_workspace();
+    const spaces = host.getSpaces();
+    const onActive = Boolean(spaces?.isActiveWorkspace(metaWindow.get_workspace()));
 
     if (!metaWindow.clone.get_parent() && !metaWindow.unmapped)
         return;

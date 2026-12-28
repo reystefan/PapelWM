@@ -561,7 +561,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             lastCol: layout.columns[layout.columns.length - 1] ?? null,
         });
 
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const originY = computeOverviewOriginY({
             areaY: area.y,
             areaHeight: area.height,

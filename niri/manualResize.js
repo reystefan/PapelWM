@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
+import { getMonitorScaleFactor } from '../shared/lib.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { NIRI_PRESETS } from './math.js';
@@ -310,7 +311,7 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
         if (fromDisable) {
             if (!metaWindow.minimized &&
                 (metaWindow.is_on_all_workspaces() ||
-                 metaWindow.get_workspace() === global.workspace_manager.get_active_workspace())) {
+                 Boolean(bridge?.isActiveWorkspace(metaWindow.get_workspace())))) {
                 bridge?.showWindow(metaWindow);
             }
             return;
@@ -743,7 +744,7 @@ function getCombinedProgress(state, doneW, doneH) {
 function startResizeSprings(state, startW, startH, clampedW, clampedH, startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0) {
     const { metaWindow, space } = state;
     const monitorIndex = space ? space.monitor.index : metaWindow.get_monitor();
-    const scaleFactor = Main.layoutManager.monitors[monitorIndex]?.geometry_scale || 1.0;
+    const scaleFactor = getMonitorScaleFactor(monitorIndex, Main.layoutManager.monitors);
 
     let doneW = Math.abs(clampedW - startW) < 1;
     let doneH = Math.abs(clampedH - startH) < 1;

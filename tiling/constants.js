@@ -24,20 +24,7 @@ export const StackPositions = Object.freeze({
     bottom: 1.1,
 });
 
-/**
- * Resolve the physical scale factor for a monitor.
- * When `monitors` (e.g. `Main.layoutManager.monitors`) is provided, looks up
- * `monitors[monitor.index]?.geometry_scale`; otherwise falls back to
- * `monitor?.geometry_scale`, defaulting to `1.0`.
- * @param {{ index?: number, geometry_scale?: number } | null | undefined} monitor
- * @param {Array<{ geometry_scale?: number }> | null} [monitors]
- * @returns {number}
- */
-export function getMonitorScaleFactor(monitor, monitors = null) {
-    if (monitors && monitor?.index !== undefined)
-        return monitors[monitor.index]?.geometry_scale || 1.0;
-    return monitor?.geometry_scale || 1.0;
-}
+export { getMonitorScaleFactor } from '../shared/lib.js';
 
 /**
  * Snap a logical coordinate to the nearest physical pixel grid point.

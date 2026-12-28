@@ -1192,7 +1192,8 @@ border-radius: ${BORDER_WIDTH}px;
         this.workspaceLabel.text = name;
         this.name = name;
 
-        if (this.workspace === global.workspace_manager.get_active_workspace()) {
+        const spaces = host.getSpaces();
+        if (spaces && (spaces.isActiveSpace(this) || spaces.isSpaceVisible(this))) {
             host.updateWorkspaceIndicator(this.index);
         }
     }
@@ -1518,6 +1519,7 @@ border-radius: ${BORDER_WIDTH}px;
             monitor.width,
             monitor.height);
 
+        // Border width is CSS px, scaled by St.ThemeContext rather than per-monitor geometry_scale.
         let scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         this.border.set_position(-BORDER_WIDTH * scale, -BORDER_WIDTH * scale);
         this.border.set_size(monitor.width + scale * BORDER_WIDTH * 2,

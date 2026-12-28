@@ -88,3 +88,24 @@ export function zip(...as) {
     }
     return r;
 }
+
+/**
+ * Resolve the physical scale factor for a monitor or monitor index.
+ * Looks up `monitors[index]?.geometry_scale` when `monitors` is supplied,
+ * otherwise falls back to `monitor?.geometry_scale`, defaulting to `1.0`.
+ * @param {number | { index?: number, geometry_scale?: number } | null | undefined} monitor
+ * @param {Array<{ geometry_scale?: number }> | null} [monitors]
+ * @returns {number}
+ */
+export function getMonitorScaleFactor(monitor, monitors = null) {
+    let scale;
+    if (typeof monitor === 'number')
+        scale = monitors?.[monitor]?.geometry_scale;
+    else if (monitors && monitor?.index !== undefined)
+        scale = monitors[monitor.index]?.geometry_scale;
+    else
+        scale = monitor?.geometry_scale;
+    return (typeof scale === 'number' && Number.isFinite(scale) && scale > 0)
+        ? scale
+        : 1.0;
+}

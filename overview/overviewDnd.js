@@ -742,7 +742,7 @@ function registerDragOverrides() {
             targetSpaceMonitorMatches: targetSpace.monitor?.index === this.monitorIndex,
             windowMonitorMatches: metaWindow.get_monitor() === this.monitorIndex,
             sameSourceWorkspace: activeDrag?.sourceWorkspace === this,
-            isActiveWorkspace: this.metaWorkspace === global.workspace_manager.get_active_workspace(),
+            isActiveWorkspace: Boolean(host?.getSpaces()?.isActiveWorkspace(this.metaWorkspace)),
         });
 
         if (isSameWorkspace) {

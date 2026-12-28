@@ -765,7 +765,7 @@ export const Spaces = class Spaces extends Map {
             } else {
                 metaWindow.move_to_monitor(newMonitor.index);
             }
-        } else {
+        } else if (space) {
             space.activate(false, false);
         }
     }
@@ -1219,7 +1219,11 @@ export const Spaces = class Spaces extends Map {
             }
             let child = s.clip;
             let sibling = mru[i - 1].clip;
-            child !== sibling && cloneParent.set_child_below_sibling(child, sibling);
+            if (child !== sibling &&
+                child.get_parent() === cloneParent &&
+                sibling.get_parent() === cloneParent) {
+                cloneParent.set_child_below_sibling(child, sibling);
+            }
             let selected = s.selectedWindow;
             if (selected && selected.fullscreen) {
                 selected.clone.y = Main.panel.height + Settings.prefs.vertical_margin;
@@ -1471,10 +1475,57 @@ export const Spaces = class Spaces extends Map {
     }
 
     /**
+     * Returns the currently active Meta.Workspace.
+     */
+    get activeWorkspace() {
+        return global.workspace_manager.get_active_workspace();
+    }
+
+    /**
+     * Returns the index of the currently active Meta.Workspace.
+     */
+    get activeWorkspaceIndex() {
+        return global.workspace_manager.get_active_workspace_index();
+    }
+
+    /**
+     * Returns true if `workspace` is the currently active Meta.Workspace.
+     * @param {Meta.Workspace} workspace
+     * @returns {boolean}
+     */
+    isActiveWorkspace(workspace) {
+        return Boolean(workspace && workspace === this.activeWorkspace);
+    }
+
+    /**
+     * Returns true if `space` is currently mapped onto a monitor.
+     * @param {Space} space
+     * @returns {boolean}
+     */
+    isSpaceVisible(space) {
+        return Boolean(space?.monitor && this.monitors?.get(space.monitor) === space);
+    }
+
+    /**
+     * Returns the Space currently displayed on the monitor with `monitorIndex`.
+     * @param {number} monitorIndex
+     * @returns {Space | null}
+     */
+    getVisibleSpaceForMonitorIndex(monitorIndex) {
+        if (!this.monitors)
+            return null;
+        for (const [monitor, space] of this.monitors) {
+            if (monitor.index === monitorIndex)
+                return space;
+        }
+        return null;
+    }
+
+    /**
      * Returns the currently active space.
      */
     get activeSpace() {
-        return this.spaceOf(global.workspace_manager.get_active_workspace());
+        return this.spaceOf(this.activeWorkspace);
     }
 
     /**

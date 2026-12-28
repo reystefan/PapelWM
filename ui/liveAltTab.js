@@ -104,7 +104,7 @@ export const LiveAltTab = GObject.registerClass({
             let tabList = global.display.get_tab_list(
                 Meta.TabList.NORMAL_ALL,
                 switcherSettings.get_boolean('current-workspace-only')
-                    ? global.workspace_manager.get_active_workspace() : null)
+                    ? Tiling.spaces.activeWorkspace : null)
                 .filter(w => !Scratch.isScratchWindow(w));
 
             let scratch = Scratch.getScratchWindows();

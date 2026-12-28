@@ -389,9 +389,8 @@ export function takeWindow(metaWindow, space, options = {}) {
         }
 
         const lowest = navigator._moving[navigator._moving.length - 2];
-        lowest && backgroundGroup.set_child_below_sibling(
-            window.clone,
-            lowest.clone);
+        if (lowest?.clone?.get_parent() === backgroundGroup)
+            backgroundGroup.set_child_below_sibling(window.clone, lowest.clone);
         const point = space.cloneContainer.apply_relative_transform_to_point(
             backgroundGroup, new Graphene.Point3D({
                 x: window.clone.x,

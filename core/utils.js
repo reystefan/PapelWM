@@ -15,10 +15,15 @@ import {
     DEFAULT_DISPLAY_CONFIG_DEBOUNCE_MS,
     createDisplayConfigController,
 } from './displayConfigController.js';
+import {
+    computeMonitorWarpTarget,
+    createProgrammaticWarpTracker,
+} from './pointerWarpGuard.js';
 
 export let version = Config.PACKAGE_VERSION.split('.').map(Number);
 
 let warpRipple;
+let warpTracker = null;
 
 let signals, touchCoords;
 let inTouch = false;
@@ -26,6 +31,7 @@ let inTouch = false;
 export function enable() {
     warpRipple = new Ripples.Ripples(0.5, 0.5, 'ripple-pointer-location');
     warpRipple.addTo(Main.uiGroup);
+    warpTracker = createProgrammaticWarpTracker();
 
     signals = new Signals();
     signals.connect(global.stage, "touch-event", (_actor, event) => {
@@ -49,6 +55,8 @@ export function enable() {
 }
 
 export function disable() {
+    warpTracker?.reset();
+    warpTracker = null;
     warpRipple?.destroy();
     warpRipple = null;
     inTouch = false;
@@ -209,28 +217,25 @@ export function warpPointerToMonitor(monitor, params = { center: false, ripple: 
     const center = params?.center ?? false;
     const ripple = params?.ripple ?? true;
 
-    // no need to warp if already on this monitor
+    // no need to warp if already on this monitor or a matching warp is in flight
     let currMonitor = monitorAtCurrentPoint();
     if (currMonitor === monitor) {
         return;
     }
-
-    let [x, y] = global.get_pointer();
-    if (center || !currMonitor) {
-        warpPointer(
-            monitor.x + Math.floor(monitor.width / 2),
-            monitor.y + Math.floor(monitor.height / 2),
-            ripple);
+    if (warpTracker?.isPendingWarpInRect(monitor, GLib.get_monotonic_time())) {
         return;
     }
 
-    let proportionalX = (x - currMonitor.x) / currMonitor.width;
-    let proportionalY = (y - currMonitor.y) / currMonitor.height;
-    warpPointer(
-        monitor.x + Math.floor(proportionalX * monitor.width),
-        monitor.y + Math.floor(proportionalY * monitor.height),
-        ripple
-    );
+    let [x, y] = global.get_pointer();
+    const target = computeMonitorWarpTarget({
+        pointerX: x,
+        pointerY: y,
+        fromMonitor: currMonitor,
+        toMonitor: monitor,
+        center,
+    });
+    if (target)
+        warpPointer(target.x, target.y, ripple);
 }
 
 /**
@@ -239,10 +244,25 @@ export function warpPointerToMonitor(monitor, params = { center: false, ripple: 
  */
 export function warpPointer(x, y, ripple = true) {
     const seat = global.stage.get_context().get_backend().get_default_seat();
-    seat.warp_pointer(x, y);
-    if (ripple) {
+    warpTracker?.beginWarp(x, y, GLib.get_monotonic_time());
+    try {
+        seat.warp_pointer(x, y);
+    } finally {
+        warpTracker?.endWarp();
+    }
+    if (ripple && warpRipple) {
         warpRipple.playAnimation(x, y);
     }
+}
+
+/**
+ * Consume a pending programmatic pointer warp matching (x, y).
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+export function consumeProgrammaticWarp(x, y) {
+    return Boolean(warpTracker?.consumeIfProgrammatic(x, y, GLib.get_monotonic_time()));
 }
 
 /**
@@ -271,8 +291,8 @@ export function actor_raise(actor, above) {
     if (!parent) {
         return;
     }
-    // needs to be null (not undefined) for valid second argument
-    above = above ?? null;
+    // needs to be null (not undefined) for valid second argument, and share parent
+    above = (above && above.get_parent() === parent) ? above : null;
     parent.set_child_above_sibling(actor, above);
 }
 

@@ -546,7 +546,7 @@ export class WorkspaceStripState {
         if (!workArea)
             return;
 
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const geom = computeEmptyStripGeometry({
             areaX: box.x1,
             areaY: box.y1,

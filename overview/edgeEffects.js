@@ -172,7 +172,7 @@ export class StripEdgeEffects {
                 slotByPreview.set(preview, { x: sx, w: sw });
         }
 
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor || 1;
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const fadePx = clamp(this._state.area.width * 0.08, 40 * scaleFactor, 110 * scaleFactor);
         const activeDrag = this._host.getActiveDrag();
         const activePreviews = new Set();

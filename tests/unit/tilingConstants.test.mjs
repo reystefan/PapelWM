@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { getMonitorScaleFactor as sharedGetMonitorScaleFactor } from '../../shared/lib.js';
 import {
     stack_margin,
     sizeSlack,
@@ -50,15 +51,23 @@ describe('getMonitorScaleFactor', () => {
             { geometry_scale: 2 },
             { geometry_scale: 1.5 },
         ];
+        assert.equal(getMonitorScaleFactor, sharedGetMonitorScaleFactor);
         assert.equal(getMonitorScaleFactor({ index: 0 }, monitors), 1);
         assert.equal(getMonitorScaleFactor({ index: 1 }, monitors), 2);
         assert.equal(getMonitorScaleFactor({ index: 2 }, monitors), 1.5);
+        assert.equal(getMonitorScaleFactor(0, monitors), 1);
+        assert.equal(getMonitorScaleFactor(1, monitors), 2);
+        assert.equal(getMonitorScaleFactor(2, monitors), 1.5);
     });
 
-    it('falls back to monitor.geometry_scale or 1.0 when monitors list is absent or missing index', () => {
+    it('falls back to monitor.geometry_scale or 1.0 when monitors list is absent or invalid', () => {
         assert.equal(getMonitorScaleFactor({ geometry_scale: 2 }), 2);
         assert.equal(getMonitorScaleFactor({ index: 9 }, []), 1.0);
+        assert.equal(getMonitorScaleFactor(9, []), 1.0);
         assert.equal(getMonitorScaleFactor({ geometry_scale: 0 }), 1.0);
+        assert.equal(getMonitorScaleFactor({ geometry_scale: -1.5 }), 1.0);
+        assert.equal(getMonitorScaleFactor({ geometry_scale: Number.NaN }), 1.0);
+        assert.equal(getMonitorScaleFactor({ geometry_scale: Number.POSITIVE_INFINITY }), 1.0);
         assert.equal(getMonitorScaleFactor(null), 1.0);
         assert.equal(getMonitorScaleFactor(undefined), 1.0);
     });

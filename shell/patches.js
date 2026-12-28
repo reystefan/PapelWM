@@ -481,7 +481,7 @@ export function setupOverrides() {
 
         this._icon.destroy_all_children();
 
-        this.monitor = Tiling.spaces.selectedSpace.monitor;
+        this.monitor = Tiling.spaces?.selectedSpace?.monitor ?? Main.layoutManager.primaryMonitor;
         let _createWindowClone = (window, size) => {
             let [width, height] = window.get_size();
             let scale = Math.min(1.0, size / width, size / height);
@@ -501,7 +501,7 @@ export function setupOverrides() {
         let scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const scale = Settings.prefs.window_switcher_preview_scale;
         // scale size based on PaperWM's minimap-scale
-        if (scale > 0) {
+        if (scale > 0 && this.monitor) {
             size = Math.round(this.monitor.height * scale);
         } else {
             size = WINDOW_PREVIEW_SIZE;

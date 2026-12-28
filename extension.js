@@ -103,6 +103,9 @@ export default class PapelWM extends Extension {
             move_to: (space, metaWindow, options) => Tiling.move_to(space, metaWindow, options),
             syncCloneCsdOffset: WindowStabilizer.syncCloneCsdOffset,
             clampTargetRect: WindowStabilizer.clampTargetRect,
+            isActiveWorkspace: workspace => Tiling.spaces
+                ? Tiling.spaces.isActiveWorkspace(workspace)
+                : workspace === global.workspace_manager.get_active_workspace(),
         });
 
         OverviewDnd.setHost({
@@ -121,15 +124,8 @@ export default class PapelWM extends Extension {
 
         BlurCompat.setHost({
             getSpaceForWindow: metaWindow => Tiling.spaces?.spaceOfWindow(metaWindow) ?? null,
-            getActiveSpaceForMonitor: monitorIndex => {
-                if (!Tiling.spaces?.monitors)
-                    return null;
-                for (const [monitor, space] of Tiling.spaces.monitors) {
-                    if (monitor.index === monitorIndex)
-                        return space;
-                }
-                return null;
-            },
+            getActiveSpaceForMonitor: monitorIndex =>
+                Tiling.spaces?.getVisibleSpaceForMonitorIndex(monitorIndex) ?? null,
         });
 
         // run enable method (with extension argument on all modules)

@@ -3,9 +3,12 @@
  * Copyright (C) 2026 PapelWM contributors (https://github.com/reystefan/PapelWM)
  */
 
+import Shell from 'gi://Shell';
+
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { computeBlurBackdropSize } from '../blurCompatParams.js';
+import { getMonitorScaleFactor } from '../../shared/lib.js';
+import { computeBlurBackdropSize, needsRestStaticBackdrop } from '../blurCompatParams.js';
 import { BACKDROP_NAME } from './blurShaders.js';
 import { XrayBackdrop, destroyBackdropActor } from './blurEffects.js';
 import {
@@ -19,18 +22,21 @@ import {
 import { ensureSpaceCache, getSpaceCacheSample } from './blurCacheManager.js';
 
 let tiledBackdrops = null;
+let restBackdrops = null;
 let floatingBackdrops = null;
 let callbacks = null;
 
 export function enableDesktop(newCallbacks) {
     callbacks = newCallbacks;
     tiledBackdrops = new Map();
+    restBackdrops = new Map();
     floatingBackdrops = new Set();
 }
 
 export function disableDesktop() {
     destroyAllDesktopBackdrops();
     tiledBackdrops = null;
+    restBackdrops = null;
     floatingBackdrops = null;
     callbacks = null;
 }
@@ -38,34 +44,39 @@ export function disableDesktop() {
 export function hasAnyDesktopBackdrops() {
     return Boolean(
         (tiledBackdrops && tiledBackdrops.size > 0) ||
+        (restBackdrops && restBackdrops.size > 0) ||
         (floatingBackdrops && floatingBackdrops.size > 0)
     );
 }
 
-export function redrawBackdropsForSpace(space) {
-    if (tiledBackdrops) {
-        for (const entry of tiledBackdrops.values()) {
-            if (entry.space === space && entry.backdrop)
-                entry.backdrop.queue_redraw();
-        }
-    }
-    if (floatingBackdrops) {
-        for (const entry of floatingBackdrops) {
-            if (entry.space === space && entry.backdrop)
-                entry.backdrop.queue_redraw();
-        }
+function forEachDesktopEntry(fn) {
+    for (const collection of [tiledBackdrops?.values(), restBackdrops?.values(), floatingBackdrops]) {
+        if (!collection)
+            continue;
+        for (const entry of collection)
+            fn(entry);
     }
 }
 
+export function redrawBackdropsForSpace(space) {
+    forEachDesktopEntry(entry => {
+        if (entry.space === space && entry.backdrop)
+            entry.backdrop.queue_redraw();
+    });
+}
+
 export function updateDesktopCornerConfigs() {
-    if (tiledBackdrops) {
-        for (const entry of tiledBackdrops.values())
-            entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
-    }
-    if (floatingBackdrops) {
-        for (const entry of floatingBackdrops)
-            entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
-    }
+    forEachDesktopEntry(entry => {
+        entry.backdrop.setCorners(getEffectiveCornerConfig(entry.detectedCorners));
+    });
+}
+
+function applyEntryBlurInfo(entry, space, blurInfo) {
+    entry.space = space;
+    entry.radius = blurInfo.radius;
+    entry.pipelineId = blurInfo.pipelineId;
+    entry.shouldDelegate = blurInfo.shouldDelegate;
+    entry.detectedCorners = blurInfo.corners;
 }
 
 export function hideAllTiledBackdrops() {
@@ -124,12 +135,64 @@ export function destroyAllFloatingBackdrops() {
     floatingBackdrops.clear();
 }
 
+function hasFloatingBackdropForWindow(metaWindow) {
+    if (!floatingBackdrops)
+        return false;
+    for (const entry of floatingBackdrops) {
+        if (entry.metaWindow === metaWindow)
+            return true;
+    }
+    return false;
+}
+
+function updateRestBackdropGeometry(metaWindow, backdrop) {
+    const frame = metaWindow.get_frame_rect();
+    const buffer = metaWindow.get_buffer_rect();
+    const size = computeBlurBackdropSize(frame.width, frame.height);
+    if (!size)
+        return false;
+    backdrop.set_position(frame.x - buffer.x, frame.y - buffer.y);
+    backdrop.set_size(size.width, size.height);
+    return true;
+}
+
+function destroyRestBackdrop(metaWindow, { restoreBms = true } = {}) {
+    const entry = restBackdrops?.get(metaWindow);
+    if (!entry)
+        return;
+
+    restBackdrops.delete(metaWindow);
+    if (entry.opacityId && entry.backdrop) {
+        entry.backdrop.disconnect(entry.opacityId);
+        entry.opacityId = 0;
+    }
+    if (entry.destroyId && entry.backdrop) {
+        entry.backdrop.disconnect(entry.destroyId);
+        entry.destroyId = 0;
+    }
+    const backdrop = entry.backdrop;
+    entry.backdrop = null;
+    destroyBackdropActor(backdrop);
+
+    if (restoreBms && metaWindow)
+        restoreBmsBlurActor(metaWindow);
+}
+
+export function destroyAllRestBackdrops({ restoreBms = true } = {}) {
+    if (!restBackdrops)
+        return;
+    for (const metaWindow of [...restBackdrops.keys()])
+        destroyRestBackdrop(metaWindow, { restoreBms });
+    restBackdrops.clear();
+}
+
 export function destroyAllDesktopBackdrops() {
     if (tiledBackdrops) {
         for (const metaWindow of [...tiledBackdrops.keys()])
             destroyBackdrop(metaWindow);
         tiledBackdrops.clear();
     }
+    destroyAllRestBackdrops();
     destroyAllFloatingBackdrops();
 }
 
@@ -144,8 +207,11 @@ export function prepareResizeSnapshot(metaWindow) {
         return false;
     if (Main.overview.visible && isBmsBlurOnOverviewDisabled())
         return false;
+    const hadRestBackdrop = Boolean(restBackdrops?.has(metaWindow));
+    if (hadRestBackdrop)
+        destroyRestBackdrop(metaWindow, { restoreBms: false });
     if (hasSuppressedBlurActor(metaWindow))
-        return false;
+        return hadRestBackdrop;
     const info = inspectWindowBlur(metaWindow);
     if (!info)
         return false;
@@ -158,6 +224,8 @@ export function prepareResizeSnapshot(metaWindow) {
  */
 export function restoreResizeSnapshot(metaWindow) {
     restoreBmsBlurActor(metaWindow);
+    if (!Main.overview.visible)
+        syncRestBackdrop(metaWindow);
 }
 
 /**
@@ -177,12 +245,16 @@ export function activateBackdrop(metaWindow) {
     // Level 2 circuit breaker boundary guarding tiled backdrop activation.
     try {
         const clone = metaWindow.clone;
-        if (!clone)
+        if (!clone) {
+            destroyRestBackdrop(metaWindow);
             return false;
+        }
 
         const space = callbacks?.getSpaceForWindow(metaWindow) ?? null;
-        if (!space)
+        if (!space) {
+            destroyRestBackdrop(metaWindow);
             return false;
+        }
 
         const blurInfo = inspectWindowBlur(metaWindow);
         if (!blurInfo) {
@@ -190,6 +262,7 @@ export function activateBackdrop(metaWindow) {
             return false;
         }
 
+        destroyRestBackdrop(metaWindow, { restoreBms: false });
         ensureSpaceCache(
             space,
             blurInfo.radius,
@@ -231,7 +304,13 @@ export function activateBackdrop(metaWindow) {
                     const isTiled = sp.indexOf(metaWindow) !== -1;
                     const winX = isTiled ? sp.cloneContainer.x + cl.x : cl.x;
                     const winY = isTiled ? sp.cloneContainer.y + cl.y : cl.y;
-                    return { winX, winY, spaceW: sp.width, spaceH: sp.height };
+                    return {
+                        winX,
+                        winY,
+                        spaceW: sp.width,
+                        spaceH: sp.height,
+                        monitorScale: getMonitorScaleFactor(sp.monitor, Main.layoutManager.monitors),
+                    };
                 },
                 isTripped: () => Boolean(!callbacks || callbacks.isTripped()),
                 onTrip: (reason, opts) => callbacks?.onTrip(reason, opts),
@@ -250,11 +329,7 @@ export function activateBackdrop(metaWindow) {
             });
             tiledBackdrops.set(metaWindow, entry);
         } else {
-            entry.space = space;
-            entry.radius = blurInfo.radius;
-            entry.pipelineId = blurInfo.pipelineId;
-            entry.shouldDelegate = blurInfo.shouldDelegate;
-            entry.detectedCorners = blurInfo.corners;
+            applyEntryBlurInfo(entry, space, blurInfo);
             if (entry.backdrop.get_parent() !== clone) {
                 const oldParent = entry.backdrop.get_parent();
                 if (oldParent)
@@ -294,26 +369,32 @@ export function deactivateBackdrop(metaWindow) {
     const entry = tiledBackdrops?.get(metaWindow);
     if (entry)
         entry.backdrop.hide();
+    destroyRestBackdrop(metaWindow, { restoreBms: false });
     restoreBmsBlurActor(metaWindow);
 }
 
 /**
- * Keep the tiled xray backdrop aligned with @width x @height and Z-order invariants.
+ * Keep tiled and rest xray backdrops aligned with @width x @height and Z-order invariants.
  * @param {Meta.Window} metaWindow
  * @param {number} width
  * @param {number} height
  */
 export function syncBackdropSize(metaWindow, width, height) {
     const entry = tiledBackdrops?.get(metaWindow);
-    if (!entry)
-        return;
-
-    const size = computeBlurBackdropSize(width, height);
-    if (size) {
-        entry.backdrop.set_position(0, 0);
-        entry.backdrop.set_size(size.width, size.height);
+    if (entry) {
+        const size = computeBlurBackdropSize(width, height);
+        if (size) {
+            entry.backdrop.set_position(0, 0);
+            entry.backdrop.set_size(size.width, size.height);
+        }
+        ensureBackdropOrderInClone(entry.clone, entry.backdrop);
     }
-    ensureBackdropOrderInClone(entry.clone, entry.backdrop);
+
+    const restEntry = restBackdrops?.get(metaWindow);
+    if (restEntry?.backdrop) {
+        updateRestBackdropGeometry(metaWindow, restEntry.backdrop);
+        restEntry.backdrop.queue_redraw();
+    }
 }
 
 /**
@@ -327,7 +408,7 @@ export function hasActiveBackdrop(metaWindow) {
 }
 
 /**
- * Destroy and remove the tiled xray backdrop entry for @metaWindow.
+ * Destroy and remove the tiled and rest xray backdrop entries for @metaWindow.
  * @param {Meta.Window} metaWindow
  */
 export function destroyBackdrop(metaWindow) {
@@ -342,7 +423,162 @@ export function destroyBackdrop(metaWindow) {
         entry.backdrop = null;
         destroyBackdropActor(backdrop);
     }
+    destroyRestBackdrop(metaWindow, { restoreBms: false });
     restoreBmsBlurActor(metaWindow);
+}
+
+/**
+ * Keep a Space-backed xray backdrop at index 0 of @metaWindow's real Meta.WindowActor
+ * when Static Blur would otherwise bind to a neighbor monitor and clip at rest.
+ * @param {Meta.Window} metaWindow
+ * @returns {boolean}
+ */
+export function syncRestBackdrop(metaWindow) {
+    if (!metaWindow)
+        return false;
+    if (!callbacks?.isEnabled() || !restBackdrops || Main.overview.visible) {
+        destroyRestBackdrop(metaWindow);
+        return false;
+    }
+    if (hasActiveBackdrop(metaWindow) || hasFloatingBackdropForWindow(metaWindow)) {
+        destroyRestBackdrop(metaWindow, { restoreBms: false });
+        return false;
+    }
+
+    // Level 2 circuit breaker boundary guarding rest-mode backdrop sync on Meta.WindowActor.
+    try {
+        const actor = metaWindow.get_compositor_private();
+        if (!actor || actor.is_destroyed() || !actor.visible || metaWindow.clone?.cloneActor?.visible) {
+            destroyRestBackdrop(metaWindow);
+            return false;
+        }
+
+        const space = callbacks?.getSpaceForWindow(metaWindow) ?? null;
+        if (!space || !space.monitor || !space.clip?.visible || space.indexOf(metaWindow) === -1) {
+            destroyRestBackdrop(metaWindow);
+            return false;
+        }
+
+        const frame = metaWindow.get_frame_rect();
+        if (!computeBlurBackdropSize(frame.width, frame.height)) {
+            destroyRestBackdrop(metaWindow);
+            return false;
+        }
+
+        const blurInfo = inspectWindowBlur(metaWindow);
+        if (!blurInfo || !needsRestStaticBackdrop({
+            isDynamic: blurInfo.isDynamic,
+            windowMonitorIndex: metaWindow.get_monitor(),
+            blurActorMonitorIndex: blurInfo.blurActorMonitorIndex,
+            spaceMonitorIndex: space.monitor.index,
+        })) {
+            destroyRestBackdrop(metaWindow);
+            return false;
+        }
+
+        ensureSpaceCache(
+            space,
+            blurInfo.radius,
+            blurInfo.pipelineId,
+            blurInfo.shouldDelegate,
+            blurInfo.delegationFailureReason
+        );
+        if (!callbacks?.isEnabled())
+            return false;
+        // Arm notify::visible suppression before inserting into actor triggers BMS child-added.
+        if (!suppressBmsBlurActor(metaWindow, blurInfo.blurActor) || !callbacks?.isEnabled())
+            return false;
+
+        const cornerConfig = getEffectiveCornerConfig(blurInfo.corners);
+        let entry = restBackdrops.get(metaWindow);
+
+        if (!entry) {
+            entry = { backdrop: null, opacityId: 0, destroyId: 0 };
+            applyEntryBlurInfo(entry, space, blurInfo);
+            const backdrop = new XrayBackdrop({
+                name: BACKDROP_NAME,
+                x: 0,
+                y: 0,
+                opacity: 255,
+                reactive: false,
+                getSampleSource: () => getSpaceCacheSample(entry.space, entry),
+                getSampleRect: () => {
+                    const sp = entry.space;
+                    if (!sp || !sp.monitor)
+                        return null;
+                    const rect = metaWindow.get_frame_rect();
+                    return {
+                        winX: rect.x - sp.monitor.x,
+                        winY: rect.y - sp.monitor.y,
+                        winW: rect.width,
+                        winH: rect.height,
+                        spaceW: sp.width,
+                        spaceH: sp.height,
+                        monitorScale: getMonitorScaleFactor(sp.monitor, Main.layoutManager.monitors),
+                    };
+                },
+                isTripped: () => Boolean(!callbacks || callbacks.isTripped()),
+                onTrip: (reason, opts) => callbacks?.onTrip(reason, opts),
+            });
+            Shell.util_set_hidden_from_pick(backdrop, true);
+            backdrop.setBrightness(blurInfo.brightness);
+            backdrop.setCorners(cornerConfig);
+            updateRestBackdropGeometry(metaWindow, backdrop);
+
+            // Prevent BMS WindowOpacity.set() from dimming our blurred wallpaper quad.
+            entry.opacityId = backdrop.connect('notify::opacity', () => {
+                if (backdrop.opacity !== 255)
+                    backdrop.opacity = 255;
+            });
+            entry.destroyId = backdrop.connect('destroy', () => {
+                entry.opacityId = 0;
+                entry.destroyId = 0;
+                backdrop.disposeResources();
+                entry.backdrop = null;
+                if (restBackdrops?.get(metaWindow) === entry)
+                    restBackdrops.delete(metaWindow);
+            });
+            entry.backdrop = backdrop;
+            actor.insert_child_at_index(backdrop, 0);
+            restBackdrops.set(metaWindow, entry);
+        } else {
+            applyEntryBlurInfo(entry, space, blurInfo);
+            if (entry.backdrop.get_parent() !== actor) {
+                const oldParent = entry.backdrop.get_parent();
+                if (oldParent)
+                    oldParent.remove_child(entry.backdrop);
+                actor.insert_child_at_index(entry.backdrop, 0);
+            } else if (actor.first_child !== entry.backdrop) {
+                actor.set_child_below_sibling(entry.backdrop, null);
+            }
+            entry.backdrop.setBrightness(blurInfo.brightness);
+            entry.backdrop.setCorners(cornerConfig);
+            updateRestBackdropGeometry(metaWindow, entry.backdrop);
+            entry.backdrop.show();
+            entry.backdrop.queue_redraw();
+        }
+
+        return true;
+    } catch (error) {
+        callbacks?.onTrip(error);
+        return false;
+    }
+}
+
+export function resyncDesktopBackdrop(metaWindow) {
+    if (!callbacks?.isEnabled() || !metaWindow || Main.overview.visible)
+        return;
+
+    if (hasActiveBackdrop(metaWindow) || hasFloatingBackdropForWindow(metaWindow)) {
+        const blurInfo = inspectWindowBlur(metaWindow);
+        if (blurInfo)
+            suppressBmsBlurActor(metaWindow, blurInfo.blurActor);
+        else if (hasActiveBackdrop(metaWindow))
+            deactivateBackdrop(metaWindow);
+        return;
+    }
+
+    syncRestBackdrop(metaWindow);
 }
 
 /**
@@ -381,16 +617,8 @@ export function createOverlayBackdrop(metaWindow, overlay, width, height) {
             return null;
 
         const size = computeBlurBackdropSize(width, height) ?? { width: 1, height: 1 };
-        const entry = {
-            metaWindow,
-            backdrop: null,
-            space,
-            radius: blurInfo.radius,
-            pipelineId: blurInfo.pipelineId,
-            shouldDelegate: blurInfo.shouldDelegate,
-            detectedCorners: blurInfo.corners,
-            destroyId: 0,
-        };
+        const entry = { metaWindow, backdrop: null, destroyId: 0 };
+        applyEntryBlurInfo(entry, space, blurInfo);
         const backdrop = new XrayBackdrop({
             name: BACKDROP_NAME,
             x: 0,
@@ -414,6 +642,7 @@ export function createOverlayBackdrop(metaWindow, overlay, width, height) {
                     winY: overlay.y - sp.monitor.y,
                     spaceW: sp.width,
                     spaceH: sp.height,
+                    monitorScale: getMonitorScaleFactor(sp.monitor, Main.layoutManager.monitors),
                 };
             },
             isTripped: () => Boolean(!callbacks || callbacks.isTripped()),

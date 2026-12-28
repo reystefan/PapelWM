@@ -6,7 +6,6 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
-import St from 'gi://St';
 
 import {
     XRAY_CACHE_SCALE,
@@ -46,6 +45,7 @@ export const XrayCacheEffect = GObject.registerClass({
         this._isTripped = isTripped;
         this._onTrip = onTrip;
         this._radius = 0;
+        this._monitorScale = 1.0;
         this._passes = 0;
         this._blend = 0;
         this._ctx = null;
@@ -62,13 +62,36 @@ export const XrayCacheEffect = GObject.registerClass({
         this._outputPipeline = null;
     }
 
-    setRadius(radius) {
-        const { passes, blend } = computeDualKawasePasses(radius, XRAY_CACHE_SCALE);
-        if (this._radius === radius && this._passes === passes && this._blend === blend)
-            return;
-        this._radius = radius;
+    _recomputeBlurParams() {
+        const { passes, blend } = computeDualKawasePasses(
+            this._radius,
+            XRAY_CACHE_SCALE * this._monitorScale
+        );
+        if (this._passes === passes && this._blend === blend)
+            return false;
         this._passes = passes;
         this._blend = blend;
+        return true;
+    }
+
+    setRadius(radius) {
+        if (this._radius === radius)
+            return;
+        this._radius = radius;
+        if (this._recomputeBlurParams()) {
+            this._valid = false;
+            this.queue_repaint();
+        }
+    }
+
+    setMonitorScale(scale) {
+        const nextScale = (typeof scale === 'number' && Number.isFinite(scale) && scale >= 1.0)
+            ? scale
+            : 1.0;
+        if (this._monitorScale === nextScale)
+            return;
+        this._monitorScale = nextScale;
+        this._recomputeBlurParams();
         this._valid = false;
         this.queue_repaint();
     }
@@ -218,7 +241,12 @@ export const XrayCacheEffect = GObject.registerClass({
             if (!actor || actor.width <= 0 || actor.height <= 0)
                 return;
 
-            const dims = computeXrayCacheDimensions(actor.width, actor.height, XRAY_CACHE_SCALE);
+            const dims = computeXrayCacheDimensions(
+                actor.width,
+                actor.height,
+                XRAY_CACHE_SCALE,
+                this._monitorScale
+            );
             if (!dims)
                 return;
 
@@ -299,6 +327,7 @@ export const PipelineCaptureEffect = GObject.registerClass({
         this._ctx = null;
         this._width = 0;
         this._height = 0;
+        this._monitorScale = null;
         this._valid = false;
         this._target = null;
         this._failed = false;
@@ -320,6 +349,17 @@ export const PipelineCaptureEffect = GObject.registerClass({
         this._valid = false;
         if (this._onFailure)
             this._onFailure(reason);
+    }
+
+    setMonitorScale(scale) {
+        const nextScale = (typeof scale === 'number' && Number.isFinite(scale) && scale >= 1.0)
+            ? scale
+            : null;
+        if (this._monitorScale === nextScale)
+            return;
+        this._monitorScale = nextScale;
+        this._valid = false;
+        this.queue_repaint();
     }
 
     invalidate() {
@@ -375,10 +415,11 @@ export const PipelineCaptureEffect = GObject.registerClass({
             if (!actor || actor.width <= 0 || actor.height <= 0)
                 return;
 
+            const captureScale = this._monitorScale ?? actor.get_resource_scale();
             const dims = computeDelegatedCacheDimensions(
                 actor.width,
                 actor.height,
-                actor.get_resource_scale()
+                captureScale
             );
             if (!dims)
                 return;
@@ -589,11 +630,10 @@ export const XrayBackdrop = GObject.registerClass({
                 this._boundTex = tex;
             }
 
-            const stage = this.get_stage();
-            const themeScale = stage ? St.ThemeContext.get_for_stage(stage).scale_factor : 1.0;
-            const resourceScale = Math.max(1.0, this.get_resource_scale());
+            // Radius stays in logical stage pixels; ClutterStageView applies per-monitor scale.
+            const pixelScale = Math.max(1.0, rect.monitorScale ?? this.get_resource_scale());
             const scaledRadius = (this._cornersTop || this._cornersBottom)
-                ? Math.min(this._cornerRadius * themeScale * cornerScale, drawW * 0.5, drawH * 0.5)
+                ? Math.min(this._cornerRadius * cornerScale, drawW * 0.5, drawH * 0.5)
                 : 0.0;
             const fade = this._edgeFade;
 
@@ -601,7 +641,7 @@ export const XrayBackdrop = GObject.registerClass({
             pipeline.set_uniform_1f(this._uDither, isDelegated ? 0.0 : 1.0);
             pipeline.set_uniform_1f(this._uOpacity, opacity);
             pipeline.set_uniform_1f(this._uRadius, scaledRadius);
-            pipeline.set_uniform_1f(this._uAa, 0.75 / resourceScale);
+            pipeline.set_uniform_1f(this._uAa, 0.75 / pixelScale);
             pipeline.set_uniform_1i(this._uCornersTop, this._cornersTop ? 1 : 0);
             pipeline.set_uniform_1i(this._uCornersBottom, this._cornersBottom ? 1 : 0);
             pipeline.set_uniform_1f(this._uSizeX, drawW);

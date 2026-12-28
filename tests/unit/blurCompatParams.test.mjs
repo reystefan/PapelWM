@@ -33,6 +33,7 @@ import {
     computeOverviewBackdropBox,
     normalizeEdgeFadeParams,
     shouldResyncOverviewEntry,
+    needsRestStaticBackdrop,
 } from '../../core/blurCompatParams.js';
 
 describe('core/blurCompatParams', () => {
@@ -624,6 +625,123 @@ describe('core/blurCompatParams', () => {
             );
         }
         assert.equal(shouldResyncOverviewEntry({ ...synced, cacheBgMismatch: true }), true);
+        assert.equal(shouldResyncOverviewEntry({ ...synced, cacheScaleMismatch: true }), true);
         assert.equal(shouldResyncOverviewEntry(null), true);
+    });
+
+    it('scales xray cache dimensions and Dual Kawase passes for mixed-HiDPI monitors', () => {
+        // 1920x1080 @ 1.0x -> 480x270; 2560x1440 @ 2.0x (1280x720 logical) -> 640x360.
+        assert.deepEqual(computeXrayCacheDimensions(1920, 1080, XRAY_CACHE_SCALE, 1.0), {
+            width: 480,
+            height: 270,
+        });
+        assert.deepEqual(computeXrayCacheDimensions(1280, 720, XRAY_CACHE_SCALE, 2.0), {
+            width: 640,
+            height: 360,
+        });
+        // 1920x1080 @ 1.5x (1280x720 logical) -> 480x270; 1920x1080 @ 1.25x (1536x864 logical) -> 480x270.
+        assert.deepEqual(computeXrayCacheDimensions(1280, 720, XRAY_CACHE_SCALE, 1.5), {
+            width: 480,
+            height: 270,
+        });
+        assert.deepEqual(computeXrayCacheDimensions(1536, 864, XRAY_CACHE_SCALE, 1.25), {
+            width: 480,
+            height: 270,
+        });
+        for (const badScale of [0, -2, Number.NaN, Number.POSITIVE_INFINITY, '2']) {
+            assert.deepEqual(computeXrayCacheDimensions(1280, 720, XRAY_CACHE_SCALE, badScale), {
+                width: 320,
+                height: 180,
+            });
+        }
+
+        const p1 = computeDualKawasePasses(30, XRAY_CACHE_SCALE * 1.0);
+        const p15 = computeDualKawasePasses(30, XRAY_CACHE_SCALE * 1.5);
+        const p2 = computeDualKawasePasses(30, XRAY_CACHE_SCALE * 2.0);
+        assert.ok(p1.passes >= 1 && p15.passes >= p1.passes && p2.passes >= p15.passes);
+        assert.equal(p2.passes, computeDualKawasePasses(60, XRAY_CACHE_SCALE).passes);
+        assert.equal(p2.blend, computeDualKawasePasses(60, XRAY_CACHE_SCALE).blend);
+    });
+
+    it('detects when a tiled Static Blur window needs a rest-mode backdrop', () => {
+        // Dynamic Blur never uses a rest Static Blur backdrop
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: true,
+            windowMonitorIndex: 1,
+            blurActorMonitorIndex: 1,
+            spaceMonitorIndex: 0,
+        }), false);
+
+        // Static Blur on the same monitor as its Space
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: 0,
+            spaceMonitorIndex: 0,
+        }), false);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: null,
+            spaceMonitorIndex: 0,
+        }), false);
+
+        // Divergent windowMonitorIndex (regardless of blurActorMonitorIndex)
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 1,
+            blurActorMonitorIndex: 0,
+            spaceMonitorIndex: 0,
+        }), true);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 1,
+            blurActorMonitorIndex: 1,
+            spaceMonitorIndex: 0,
+        }), true);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 1,
+            blurActorMonitorIndex: null,
+            spaceMonitorIndex: 0,
+        }), true);
+
+        // Matching/unset windowMonitorIndex with divergent blurActorMonitorIndex
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: 1,
+            spaceMonitorIndex: 0,
+        }), true);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: -1,
+            blurActorMonitorIndex: 1,
+            spaceMonitorIndex: 0,
+        }), true);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: null,
+            blurActorMonitorIndex: 1,
+            spaceMonitorIndex: 0,
+        }), true);
+
+        // Invalid/missing/non-integer spaceMonitorIndex or negative window/blur indices
+        assert.equal(needsRestStaticBackdrop(null), false);
+        assert.equal(needsRestStaticBackdrop(undefined), false);
+        for (const badSpace of [-1, 0.5, Number.NaN, null, undefined, '0']) {
+            assert.equal(needsRestStaticBackdrop({
+                isDynamic: false,
+                windowMonitorIndex: 1,
+                blurActorMonitorIndex: 1,
+                spaceMonitorIndex: badSpace,
+            }), false);
+        }
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: -1,
+            blurActorMonitorIndex: -1,
+            spaceMonitorIndex: 0,
+        }), false);
     });
 });

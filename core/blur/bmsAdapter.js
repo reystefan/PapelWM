@@ -94,6 +94,9 @@ function resolvePipelineBlurInfo(rawId, effects, extractOpts, cornerSource, blur
         brightness: found?.brightness ?? 1.0,
         corners: extractBmsCornerMetadata(cornerSource) ?? found?.corners ?? null,
         blurActor,
+        blurActorMonitorIndex: (!isDynamic && typeof blurActor.monitorIndex === 'number')
+            ? blurActor.monitorIndex
+            : null,
         isDynamic,
         pipelineId: resolvedPipelineId,
         shouldDelegate,
@@ -161,6 +164,7 @@ export function inspectWindowBlur(metaWindow) {
                         brightness: foundNested.brightness,
                         corners: foundNested.corners ?? extractBmsCornerMetadata(child),
                         blurActor: child,
+                        blurActorMonitorIndex: null,
                         isDynamic: true,
                         pipelineId: null,
                         shouldDelegate: false,
@@ -176,6 +180,7 @@ export function inspectWindowBlur(metaWindow) {
                     brightness: foundLegacy.brightness,
                     corners: foundLegacy.corners,
                     blurActor: child,
+                    blurActorMonitorIndex: null,
                     isDynamic: true,
                     pipelineId: null,
                     shouldDelegate: false,
@@ -222,8 +227,10 @@ export function suppressBmsBlurActor(metaWindow, blurActor) {
         entry.destroyId = blurActor.connect('destroy', () => {
             entry.visibleId = 0;
             entry.destroyId = 0;
-            if (suppressedBlurActors?.get(metaWindow) === entry)
+            if (suppressedBlurActors?.get(metaWindow) === entry) {
                 suppressedBlurActors.delete(metaWindow);
+                callbacks?.onSuppressedActorDestroyed(metaWindow);
+            }
         });
         suppressedBlurActors.set(metaWindow, entry);
         blurActor.hide();

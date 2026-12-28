@@ -222,21 +222,34 @@ export function extractBlurEffectParams(effects, options = {}) {
 
 /**
  * Compute downscaled cache texture dimensions for a Space monitor.
+ * Multiplies logical dimensions by `monitorScale` so HiDPI monitors keep
+ * a true physical 1/4x cache rather than an over-downsampled texture.
  * @param {number} spaceWidth
  * @param {number} spaceHeight
  * @param {number} [scale=XRAY_CACHE_SCALE]
+ * @param {number} [monitorScale=1.0]
  * @returns {{ width: number, height: number } | null}
  */
-export function computeXrayCacheDimensions(spaceWidth, spaceHeight, scale = XRAY_CACHE_SCALE) {
+export function computeXrayCacheDimensions(
+    spaceWidth,
+    spaceHeight,
+    scale = XRAY_CACHE_SCALE,
+    monitorScale = 1.0
+) {
     const size = computeBlurBackdropSize(spaceWidth, spaceHeight);
     if (!size)
         return null;
     const safeScale = (typeof scale === 'number' && Number.isFinite(scale) && scale > 0)
         ? Math.min(1.0, scale)
         : XRAY_CACHE_SCALE;
+    const safeMonitorScale = (typeof monitorScale === 'number' &&
+        Number.isFinite(monitorScale) &&
+        monitorScale >= 1.0)
+        ? monitorScale
+        : 1.0;
     return {
-        width: Math.max(2, Math.ceil(size.width * safeScale)),
-        height: Math.max(2, Math.ceil(size.height * safeScale)),
+        width: Math.max(2, Math.ceil(size.width * safeScale * safeMonitorScale)),
+        height: Math.max(2, Math.ceil(size.height * safeScale * safeMonitorScale)),
     };
 }
 
@@ -658,5 +671,23 @@ export function shouldResyncOverviewEntry(state) {
         !state.sameRadius ||
         !state.blurActorSuppressed ||
         !state.hasCache ||
-        Boolean(state.cacheBgMismatch);
+        Boolean(state.cacheBgMismatch) ||
+        Boolean(state.cacheScaleMismatch);
+}
+
+/**
+ * Decide whether a tiled Static Blur window at rest needs a Space-backed xray
+ * backdrop because Mutter/BMS place it on a different monitor than its Space.
+ */
+export function needsRestStaticBackdrop(state) {
+    if (!state || typeof state !== 'object' || state.isDynamic)
+        return false;
+    const spaceMon = state.spaceMonitorIndex;
+    if (typeof spaceMon !== 'number' || !Number.isInteger(spaceMon) || spaceMon < 0)
+        return false;
+    const winMon = state.windowMonitorIndex;
+    if (typeof winMon === 'number' && Number.isInteger(winMon) && winMon >= 0 && winMon !== spaceMon)
+        return true;
+    const blurMon = state.blurActorMonitorIndex;
+    return typeof blurMon === 'number' && Number.isInteger(blurMon) && blurMon >= 0 && blurMon !== spaceMon;
 }

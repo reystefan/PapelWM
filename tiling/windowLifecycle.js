@@ -1335,6 +1335,7 @@ export function showWindow(metaWindow) {
         metaWindow.clone.cloneActor.source = null;
     }
     actor.show();
+    BlurCompat.syncRestBackdrop(metaWindow);
     return true;
 }
 

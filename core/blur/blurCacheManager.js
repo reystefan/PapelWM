@@ -7,6 +7,9 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import { getMonitorScaleFactor } from '../../shared/lib.js';
 import { BMS_MAX_DELEGATED_SLOTS_PER_SPACE } from '../blurCompatParams.js';
 import { BmsPipelineDelegate, inspectBmsPipelineDescriptor } from '../bmsPipelineDelegate.js';
 import {
@@ -97,10 +100,28 @@ function scheduleLevel1SlotFallback(cacheOwner, cache, pipelineId, descriptor, r
     }
 }
 
+export function updateCacheMonitorScale(cache, monitorScale) {
+    if (!cache)
+        return false;
+    const nextScale = (typeof monitorScale === 'number' &&
+        Number.isFinite(monitorScale) &&
+        monitorScale >= 1.0)
+        ? monitorScale
+        : 1.0;
+    if (cache.monitorScale === nextScale)
+        return false;
+    cache.monitorScale = nextScale;
+    cache.fallback?.effect.setMonitorScale(nextScale);
+    for (const slot of cache.delegatedSlots.values())
+        slot.captureEffect.setMonitorScale(nextScale);
+    return true;
+}
+
 function ensureFallbackCache(cache, radius) {
     if (!cache || !cache.holder || !cache.sourceBg)
         return null;
 
+    const monitorScale = cache.monitorScale ?? 1.0;
     if (!cache.fallback) {
         const w = Math.max(1, cache.holder.width);
         const h = Math.max(1, cache.holder.height);
@@ -108,6 +129,7 @@ function ensureFallbackCache(cache, radius) {
             isTripped: () => Boolean(!callbacks || callbacks.isTripped()),
             onTrip: (reason, opts) => callbacks?.onTrip(reason, opts),
         });
+        effect.setMonitorScale(monitorScale);
         effect.setRadius(radius);
 
         const clone = new Clutter.Clone({
@@ -123,6 +145,7 @@ function ensureFallbackCache(cache, radius) {
         cache.holder.add_child(clone);
         cache.fallback = { clone, effect };
     } else {
+        cache.fallback.effect.setMonitorScale(monitorScale);
         cache.fallback.effect.setRadius(radius);
         if (!cache.fallback.effect.getOutputTexture()) {
             cache.fallback.effect.invalidate();
@@ -170,6 +193,7 @@ function ensureDelegatedSlot(cacheOwner, cache, pipelineId, fallbackRadius) {
     const existing = cache.delegatedSlots.get(pipelineId);
     if (existing) {
         existing.fallbackRadius = fallbackRadius;
+        existing.captureEffect.setMonitorScale(cache.monitorScale ?? 1.0);
         cache.delegatedSlots.delete(pipelineId);
         cache.delegatedSlots.set(pipelineId, existing);
         if (!existing.captureEffect.getOutputTexture()) {
@@ -223,6 +247,7 @@ function ensureDelegatedSlot(cacheOwner, cache, pipelineId, fallbackRadius) {
     const captureEffect = new PipelineCaptureEffect({
         isTripped: () => Boolean(!callbacks || callbacks.isTripped()),
     });
+    captureEffect.setMonitorScale(cache.monitorScale ?? 1.0);
     captureEffect.setOnFailure(reason => {
         scheduleLevel1SlotFallback(cacheOwner, cache, pipelineId, inspected.descriptor, reason);
     });
@@ -311,14 +336,17 @@ export function ensureSpaceCache(
     if (!spaceCaches || !space || !space.actor || !space.metaBackground || !space.monitor)
         return null;
 
+    const monitorScale = getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors);
+    const w = Math.max(1, space.width || space.monitor.width);
+    const h = Math.max(1, space.height || space.monitor.height);
     let cache = spaceCaches.get(space);
     if (!cache) {
         const holder = new Clutter.Actor({
             name: CACHE_HOLDER_NAME,
             x: 0,
             y: 0,
-            width: Math.max(1, space.width || space.monitor.width),
-            height: Math.max(1, space.height || space.monitor.height),
+            width: w,
+            height: h,
             reactive: false,
         });
 
@@ -344,6 +372,7 @@ export function ensureSpaceCache(
             delegatedSlots: new Map(),
             failedPipelineIds: new Map(),
             monitorIndex: space.monitor.index,
+            monitorScale,
             destroyId: 0,
         };
         cache.destroyId = holder.connect('destroy', () => {
@@ -354,6 +383,11 @@ export function ensureSpaceCache(
                 spaceCaches.delete(space);
         });
         spaceCaches.set(space, cache);
+    } else if (cache.monitorIndex !== space.monitor.index ||
+        cache.monitorScale !== monitorScale ||
+        cache.holder.width !== w ||
+        cache.holder.height !== h) {
+        syncSpaceMonitor(space);
     }
 
     const cacheOwner = {
@@ -442,7 +476,9 @@ export function syncSpaceMonitor(space) {
 
     const w = Math.max(1, space.width || space.monitor.width);
     const h = Math.max(1, space.height || space.monitor.height);
+    const monitorScale = getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors);
     resizeCacheActors(cache, w, h);
+    updateCacheMonitorScale(cache, monitorScale);
 
     if (cache.monitorIndex !== space.monitor.index) {
         const oldSource = cache.sourceBg;

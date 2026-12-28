@@ -40,11 +40,14 @@ import {
 import {
     destroyAllDesktopBackdrops,
     destroyAllFloatingBackdrops,
+    destroyAllRestBackdrops,
     disableDesktop,
     enableDesktop,
     hasAnyDesktopBackdrops,
     hideAllTiledBackdrops,
     redrawBackdropsForSpace,
+    resyncDesktopBackdrop,
+    syncRestBackdrop,
     updateDesktopCornerConfigs,
 } from './blur/blurDesktop.js';
 
@@ -64,7 +67,10 @@ let gsettingsSignalIds = [];
 let overviewShowingId = 0;
 let overviewHiddenId = 0;
 let extensionStateChangedId = 0;
+let windowEnteredMonitorId = 0;
 let pendingTripLaterId = 0;
+let pendingDesktopResyncLaterId = 0;
+let pendingDesktopResyncWindows = null;
 let settingCompatFromTrip = false;
 
 function sendNotification(title, body) {
@@ -78,6 +84,63 @@ function notifyLevel1Fallback(pipelineId, _reason) {
         sendNotification(LEVEL1_NOTIFY_TITLE, LEVEL1_NOTIFY_BODY);
 }
 
+function cancelPendingDesktopResync() {
+    if (pendingDesktopResyncLaterId) {
+        global.compositor.get_laters().remove(pendingDesktopResyncLaterId);
+        pendingDesktopResyncLaterId = 0;
+    }
+    pendingDesktopResyncWindows?.clear();
+}
+
+function flushPendingDesktopResync() {
+    pendingDesktopResyncLaterId = 0;
+    const queued = pendingDesktopResyncWindows ? [...pendingDesktopResyncWindows] : [];
+    pendingDesktopResyncWindows?.clear();
+    if (!isEnabled() || Main.overview.visible)
+        return GLib.SOURCE_REMOVE;
+
+    for (const metaWindow of queued) {
+        if (!isEnabled())
+            break;
+        resyncDesktopBackdrop(metaWindow);
+    }
+    return GLib.SOURCE_REMOVE;
+}
+
+function scheduleDesktopResync(metaWindow) {
+    if (!isEnabled() || !metaWindow || !pendingDesktopResyncWindows)
+        return;
+    pendingDesktopResyncWindows.add(metaWindow);
+    if (!pendingDesktopResyncLaterId) {
+        pendingDesktopResyncLaterId = global.compositor.get_laters().add(
+            Meta.LaterType.BEFORE_REDRAW,
+            () => flushPendingDesktopResync()
+        );
+    }
+}
+
+function handleSuppressedActorDestroyed(metaWindow) {
+    if (!isEnabled() || !metaWindow)
+        return;
+    if (Main.overview.visible)
+        scheduleOverviewSync(null, true);
+    else
+        scheduleDesktopResync(metaWindow);
+}
+
+function syncAllVisibleRestBackdrops() {
+    if (!isEnabled() || Main.overview.visible || !host)
+        return;
+    const count = Main.layoutManager.monitors.length;
+    for (let i = 0; i < count; i++) {
+        const space = host.getActiveSpaceForMonitor(i);
+        if (!space)
+            continue;
+        for (const w of space.getWindows())
+            syncRestBackdrop(w);
+    }
+}
+
 function cancelDeferredWork() {
     if (pendingTripLaterId) {
         global.compositor.get_laters().remove(pendingTripLaterId);
@@ -85,6 +148,7 @@ function cancelDeferredWork() {
     }
     cancelPendingLevel1Fallbacks();
     cancelPendingOverviewSync();
+    cancelPendingDesktopResync();
 }
 
 function destroyAllBackdrops() {
@@ -99,7 +163,9 @@ function updateAllCornerConfigs() {
 }
 
 function deactivateAllForOverview() {
+    cancelPendingDesktopResync();
     hideAllTiledBackdrops();
+    destroyAllRestBackdrops({ restoreBms: false });
     destroyAllFloatingBackdrops();
     destroyAllOverviewBackdrops({ restoreBms: false });
     clearOverviewEdgeFades();
@@ -177,6 +243,8 @@ export function enable(extension) {
     fallbackTracker.resetAll();
     settingCompatFromTrip = false;
     pendingTripLaterId = 0;
+    pendingDesktopResyncLaterId = 0;
+    pendingDesktopResyncWindows = new Set();
 
     const isTripped = () => fallbackTracker.isTripped();
     const isActive = () => gsettings !== null && !fallbackTracker.isTripped();
@@ -186,6 +254,7 @@ export function enable(extension) {
         isEnabled,
         isTripped,
         onTrip,
+        onSuppressedActorDestroyed: handleSuppressedActorDestroyed,
     });
     enableCacheManager({
         isActive,
@@ -220,6 +289,17 @@ export function enable(extension) {
             }
         }
     );
+    windowEnteredMonitorId = global.display.connect(
+        'window-entered-monitor',
+        (_display, _monitorIndex, metaWindow) => {
+            if (!isEnabled() || !metaWindow)
+                return;
+            if (Main.overview.visible)
+                scheduleOverviewSync(null, true);
+            else
+                scheduleDesktopResync(metaWindow);
+        }
+    );
 
     gsettingsSignalIds = [
         gsettings.connect('changed::blur-my-shell-compat', () => {
@@ -238,6 +318,8 @@ export function enable(extension) {
                     gsettings.set_boolean('blur-my-shell-compat-failed', false);
                 if (Main.overview.visible)
                     scheduleOverviewSync(null, true);
+                else
+                    syncAllVisibleRestBackdrops();
             }
         }),
         gsettings.connect('changed::blur-my-shell-auto-corner-radius', () => {
@@ -273,11 +355,16 @@ export function disable() {
         Main.extensionManager.disconnect(extensionStateChangedId);
         extensionStateChangedId = 0;
     }
+    if (windowEnteredMonitorId) {
+        global.display.disconnect(windowEnteredMonitorId);
+        windowEnteredMonitorId = 0;
+    }
 
     disableOverview();
     disableDesktop();
     disableCacheManager();
     disableBmsAdapter();
+    pendingDesktopResyncWindows = null;
     clearSnippets();
     clearSharedGeometry();
     fallbackTracker.resetAll();
@@ -322,4 +409,5 @@ export {
     restoreResizeSnapshot,
     syncBackdropSize,
     syncOverlayBackdropSize,
+    syncRestBackdrop,
 } from './blur/blurDesktop.js';

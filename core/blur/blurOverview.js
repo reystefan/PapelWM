@@ -12,6 +12,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { getMonitorScaleFactor } from '../../shared/lib.js';
 import {
     computeOverviewBackdropBox,
     normalizeEdgeFadeParams,
@@ -40,6 +41,7 @@ import {
     getCacheSample,
     invalidateCacheActors,
     resizeCacheActors,
+    updateCacheMonitorScale,
 } from './blurCacheManager.js';
 
 let overviewBackdrops = null;
@@ -129,6 +131,7 @@ function ensureOverviewCache(
 
     const w = Math.max(1, monitor.width);
     const h = Math.max(1, monitor.height);
+    const monitorScale = getMonitorScaleFactor(monitor, Main.layoutManager.monitors);
     let cache = overviewCaches.get(monitorIndex);
 
     if (!cache) {
@@ -169,6 +172,7 @@ function ensureOverviewCache(
             delegatedSlots: new Map(),
             failedPipelineIds: new Map(),
             monitorIndex,
+            monitorScale,
             destroyId: 0,
         };
         cache.destroyId = holder.connect('destroy', () => {
@@ -181,13 +185,17 @@ function ensureOverviewCache(
         overviewCaches.set(monitorIndex, cache);
     } else {
         let changed = false;
-        if (cache.holder.x !== monitor.x || cache.holder.y !== monitor.y)
+        if (cache.holder.x !== monitor.x || cache.holder.y !== monitor.y) {
             cache.holder.set_position(monitor.x, monitor.y);
+            changed = true;
+        }
         if (cache.holder.width !== w || cache.holder.height !== h) {
             resizeCacheActors(cache, w, h);
             cache.sourceBg.set_size(w, h);
             changed = true;
         }
+        if (updateCacheMonitorScale(cache, monitorScale))
+            changed = true;
         if (cache.sourceBg.content.background !== sourceMetaBackground) {
             cache.sourceBg.content.set({ background: sourceMetaBackground });
             changed = true;
@@ -302,6 +310,7 @@ function computeOverviewSampleRect(entry, backdrop, w, h) {
         spaceW: bgActor.width,
         spaceH: bgActor.height,
         cornerScale: box.cornerScale,
+        monitorScale: getMonitorScaleFactor(entry.monitorIndex, Main.layoutManager.monitors),
     };
 }
 
@@ -505,6 +514,8 @@ function needsOverviewSync(workspace, slots) {
     const cache = overviewCaches?.get(workspace.monitorIndex) ?? null;
     const expectedBg = getWorkspaceMetaBackground(workspace);
     const cacheBgMismatch = Boolean(cache && expectedBg && cache.sourceBg.content.background !== expectedBg);
+    const expectedScale = getMonitorScaleFactor(workspace.monitorIndex, Main.layoutManager.monitors);
+    const cacheScaleMismatch = Boolean(cache && cache.monitorScale !== expectedScale);
 
     const previews = [];
     if (Array.isArray(slots)) {
@@ -543,6 +554,7 @@ function needsOverviewSync(workspace, slots) {
             blurActorSuppressed: getSuppressedBlurActor(metaWindow) === blurInfo.blurActor,
             hasCache: Boolean(cache),
             cacheBgMismatch,
+            cacheScaleMismatch,
         }))
             return true;
     }

@@ -884,12 +884,26 @@ function registerDragOverrides() {
         if (!workspaceStates)
             return orig.call(this, clone, time);
 
+        const state = workspaceStates.get(this);
+        if (state) {
+            state.stopScroll();
+            state.stopZoom();
+            state.clearFollowWindow();
+            state._userScrolled = false;
+            state.scrollInitialized = true;
+        }
+
+        const spaces = host?.getSpaces();
+        const cardSpace = this.metaWorkspace ? spaces?.spaceOf(this.metaWorkspace) : null;
+        if (cardSpace)
+            WindowState.clearOverviewFocusOverride(cardSpace);
+
         const metaWindow = clone?.metaWindow;
-        const space = metaWindow ? host?.getSpaces()?.spaceOfWindow(metaWindow) : null;
-        if (space && !host?.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
+        const space = metaWindow ? spaces?.spaceOfWindow(metaWindow) : null;
+        if (space && space !== cardSpace)
             WindowState.clearOverviewFocusOverride(space);
-            const state = workspaceStates.get(this);
-            state?.stopZoom();
+
+        if (space && !host?.isScratchWindow(metaWindow) && space.indexOf(metaWindow) >= 0) {
             if (state && state.zoomFactor >= 0.999) {
                 const desiredTargetX = -Math.round(state.scrollX);
                 space.targetX = desiredTargetX;

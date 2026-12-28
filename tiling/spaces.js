@@ -900,7 +900,8 @@ export const Spaces = class Spaces extends Map {
         if (inGrab && inGrab.window) {
             if (inGrab.dispatcher && !inGrab.dnd)
                 inGrab.beginDnD();
-            inGrab.window.change_workspace(toSpace.workspace);
+            if (!isScratch(inGrab.window) && !inGrab.window.is_on_all_workspaces())
+                inGrab.window.change_workspace(toSpace.workspace);
         }
 
         for (let metaWindow of toSpace.getWindows()) {

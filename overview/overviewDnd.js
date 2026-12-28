@@ -23,6 +23,7 @@ import {
 import {
     COLUMN_PREVIEW_GAP_PX,
     STACK_PREVIEW_GAP_PX,
+    isMismatchedMonitorWorkspaceCard,
     isSameWorkspaceDrop,
     resolveDropTarget as resolveDropTargetPure,
 } from './dropTarget.js';
@@ -178,11 +179,6 @@ function restoreWindowPreviewToContainer(workspace, source, actor) {
     preview.opacity = 255;
     preview.reactive = true;
     preview.show();
-
-    if ('inDrag' in preview)
-        preview.inDrag = false;
-    if ('_inDrag' in preview)
-        preview._inDrag = false;
 }
 
 function clearAllDragStates(immediate = false) {
@@ -589,6 +585,15 @@ function registerLayoutOverrides() {
     }
 }
 
+function isMismatchedSameSpaceThumbnailDrop(thumbnail, metaWindow) {
+    if (!thumbnail?.metaWorkspace || !metaWindow || host?.isScratchWindow(metaWindow))
+        return false;
+    const targetSpace = host?.getSpaces()?.spaceOf(thumbnail.metaWorkspace);
+    if (!targetSpace || targetSpace.monitor?.index === thumbnail.monitorIndex)
+        return false;
+    return targetSpace.indexOf(metaWindow) >= 0 || targetSpace.isFloating(metaWindow);
+}
+
 function registerDragOverrides() {
     installPrototypeOverride(WindowPreview.WindowPreview, '_onDragBegin', savedOrig => function(...args) {
         const orig = host?.getSavedPrototype(WindowPreview.WindowPreview, '_onDragBegin') ?? savedOrig;
@@ -645,14 +650,20 @@ function registerDragOverrides() {
 
     installPrototypeOverride(Workspace.Workspace, 'handleDragOver', savedOrig => function(source, actor, x, y, time) {
         const orig = host?.getSavedPrototype(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
-        if (!workspaceStates)
+        if (!workspaceStates || !source?.metaWindow)
             return orig.call(this, source, actor, x, y, time);
 
-        if (!source?.metaWindow || !isPaperStripWorkspace(this))
-            return orig.call(this, source, actor, x, y, time);
+        const targetSpace = this.metaWorkspace ? host?.getSpaces()?.spaceOf(this.metaWorkspace) : null;
+        if (isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: Boolean(targetSpace),
+            targetSpaceMonitorIndex: targetSpace?.monitor?.index,
+            cardMonitorIndex: this.monitorIndex,
+            onlyScratchInOverview: Boolean(extSettings?.get_boolean('only-scratch-in-overview')),
+        })) {
+            return DND.DragMotionResult.NO_DROP;
+        }
 
-        const targetSpace = host?.getSpaces()?.spaceOf(this.metaWorkspace);
-        if (!targetSpace || targetSpace.monitor?.index !== this.monitorIndex)
+        if (!isPaperStripWorkspace(this) || !targetSpace)
             return orig.call(this, source, actor, x, y, time);
 
         const metaWindow = source.metaWindow;
@@ -685,14 +696,20 @@ function registerDragOverrides() {
 
     installPrototypeOverride(Workspace.Workspace, 'acceptDrop', savedOrig => function(source, actor, x, y, time) {
         const orig = host?.getSavedPrototype(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
-        if (!workspaceStates)
+        if (!workspaceStates || !source?.metaWindow)
             return orig.call(this, source, actor, x, y, time);
 
-        if (!source?.metaWindow || !isPaperStripWorkspace(this))
-            return orig.call(this, source, actor, x, y, time);
+        const targetSpace = this.metaWorkspace ? host?.getSpaces()?.spaceOf(this.metaWorkspace) : null;
+        if (isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: Boolean(targetSpace),
+            targetSpaceMonitorIndex: targetSpace?.monitor?.index,
+            cardMonitorIndex: this.monitorIndex,
+            onlyScratchInOverview: Boolean(extSettings?.get_boolean('only-scratch-in-overview')),
+        })) {
+            return false;
+        }
 
-        const targetSpace = host?.getSpaces()?.spaceOf(this.metaWorkspace);
-        if (!targetSpace || targetSpace.monitor?.index !== this.monitorIndex)
+        if (!isPaperStripWorkspace(this) || !targetSpace)
             return orig.call(this, source, actor, x, y, time);
 
         const metaWindow = source.metaWindow;
@@ -745,10 +762,34 @@ function registerDragOverrides() {
             state._zoomFrozenValue = null;
             state.syncMinimapInteractivity();
 
-            if (isScratch)
+            let previewDestroyed = false;
+            let previewDestroyId = 0;
+            if (preview) {
+                previewDestroyId = preview.connect('destroy', () => {
+                    previewDestroyed = true;
+                    previewDestroyId = 0;
+                });
+            }
+
+            if (isScratch) {
                 host?.unmakeScratch(metaWindow);
+                if (targetSpace.workspace && metaWindow.get_workspace() !== targetSpace.workspace)
+                    metaWindow.change_workspace(targetSpace.workspace);
+                if (targetSpace.monitor && metaWindow.get_monitor() !== targetSpace.monitor.index)
+                    metaWindow.move_to_monitor(targetSpace.monitor.index);
+            }
 
             targetSpace.moveWindowInOverview(metaWindow, dropTarget);
+
+            if (previewDestroyId !== 0) {
+                preview.disconnect(previewDestroyId);
+                previewDestroyId = 0;
+            }
+            const previewDetached = previewDestroyed || !preview || preview.get_parent() !== this._container;
+            if (isScratch && !this.containsMetaWindow(metaWindow))
+                this._doAddWindow(metaWindow);
+            if (previewDetached)
+                Main.overview.endWindowDrag(metaWindow);
 
             state.requestEnsureWindow(metaWindow);
             if (!shouldAnimate())
@@ -790,6 +831,20 @@ function registerDragOverrides() {
         return accepted;
     });
 
+    installPrototypeOverride(WorkspaceThumbnail.WorkspaceThumbnail, 'handleDragOverInternal',
+        savedOrig => function(source, actor, time) {
+            const orig = host?.getSavedPrototype(
+                WorkspaceThumbnail.WorkspaceThumbnail, 'handleDragOverInternal'
+            ) ?? savedOrig;
+            if (workspaceStates &&
+                source?.metaWindow &&
+                this.state <= WorkspaceThumbnail.ThumbnailState.NORMAL &&
+                isMismatchedSameSpaceThumbnailDrop(this, source.metaWindow)) {
+                return DND.DragMotionResult.NO_DROP;
+            }
+            return orig.call(this, source, actor, time);
+        });
+
     installPrototypeOverride(WorkspaceThumbnail.WorkspaceThumbnail, 'acceptDropInternal',
         savedOrig => function(source, actor, time) {
             const orig = host?.getSavedPrototype(
@@ -797,11 +852,14 @@ function registerDragOverrides() {
             ) ?? savedOrig;
             if (workspaceStates &&
                 source?.metaWindow &&
-                host?.isScratchWindow(source.metaWindow) &&
                 this.state <= WorkspaceThumbnail.ThumbnailState.NORMAL) {
-                const winActor = source.metaWindow.get_compositor_private();
-                if (winActor && !this._isMyWindow(winActor))
-                    host.unmakeScratch(source.metaWindow);
+                if (isMismatchedSameSpaceThumbnailDrop(this, source.metaWindow))
+                    return false;
+                if (host?.isScratchWindow(source.metaWindow)) {
+                    const winActor = source.metaWindow.get_compositor_private();
+                    if (winActor && !this._isMyWindow(winActor))
+                        host.unmakeScratch(source.metaWindow);
+                }
             }
             return orig.call(this, source, actor, time);
         });

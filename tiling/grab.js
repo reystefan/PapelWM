@@ -251,6 +251,12 @@ function scheduleMutterGrabCancel(metaWindow, {
     });
 }
 
+function resetGrabActor(actor) {
+    actor.opacity = 255;
+    actor.set_scale(1, 1);
+    actor.set_pivot_point(0, 0);
+}
+
 export function enable() {
 
 }
@@ -261,6 +267,7 @@ export function disable() {
     for (const actor of [...activeEndEases]) {
         activeEndEases.delete(actor);
         Easer.removeEase(actor);
+        resetGrabActor(actor);
     }
     activeEndEases.clear();
     for (const id of activeLaterIds) {
@@ -380,6 +387,9 @@ export class MoveGrab {
 
         this.initialY = clone.targetY;
         Easer.removeEase(clone);
+        clone.opacity = 255;
+        if (actor && !actor.is_destroyed())
+            actor.opacity = 255;
         let [gx, gy] = Utils.getPointerCoords();
 
         const clampPivot = v => Math.max(0, Math.min(1, v));
@@ -498,7 +508,6 @@ export class MoveGrab {
             params.y = gy;
         }
 
-        clone.__oldOpacity = clone.opacity;
         Easer.addEase(clone, params);
 
         this.signals.connect(global.stage, "button-press-event", this.end.bind(this));
@@ -689,15 +698,11 @@ export class MoveGrab {
             const clone = metaWindow.clone;
             if (clone) {
                 Easer.removeEase(clone);
-                clone.opacity = clone.__oldOpacity ?? 255;
-                clone.set_scale(1, 1);
-                clone.set_pivot_point(0, 0);
+                resetGrabActor(clone);
             }
             if (actor && !actor.is_destroyed()) {
                 Easer.removeEase(actor);
-                actor.opacity = 255;
-                actor.set_scale(1, 1);
-                actor.set_pivot_point(0, 0);
+                resetGrabActor(actor);
             }
 
             if (this.dnd && !WindowState.isUnmanaging(metaWindow) &&
@@ -785,7 +790,7 @@ export class MoveGrab {
             time: Settings.prefs.animation_time,
             scale_x: 1,
             scale_y: 1,
-            opacity: clone?.__oldOpacity ?? 255,
+            opacity: 255,
         };
 
         if (clone && this.dnd) {
@@ -831,17 +836,15 @@ export class MoveGrab {
                 let newScale = clone.scale_x / space.actor.scale_x;
                 clone.set_scale(newScale, newScale);
 
-                if (actor && !actor.is_destroyed()) {
-                    actor.set_scale(1, 1);
-                    actor.set_pivot_point(0, 0);
-                }
+                if (actor && !actor.is_destroyed())
+                    resetGrabActor(actor);
                 Tiling.animateWindow(metaWindow);
 
                 activeEndEases.add(clone);
                 params.onStopped = () => {
                     if (!activeEndEases.delete(clone) || metaWindow.clone !== clone)
                         return;
-                    clone.set_pivot_point(0, 0);
+                    resetGrabActor(clone);
                     // Defer moveDone() out of transition::stopped so sibling
                     // transitions (scale-y/opacity) are already cleared.
                     const doneLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
@@ -886,6 +889,9 @@ export class MoveGrab {
                 // Keep real actor hidden behind the clone until both the scale
                 // ease and Mutter's Escape revert have completed.
                 Tiling.animateWindow(metaWindow);
+                // Clear window before activating dropSpace so switchWorkspace()
+                // does not call change_workspace() on the newly sticky window.
+                this.window = null;
                 if (dropSpace && dropSpace !== Tiling.spaces?.activeSpace)
                     dropSpace.activate(false, false);
 
@@ -893,9 +899,7 @@ export class MoveGrab {
 
                 if (actor && !actor.is_destroyed()) {
                     Easer.removeEase(actor);
-                    actor.set_scale(1, 1);
-                    actor.set_pivot_point(0, 0);
-                    actor.opacity = 255;
+                    resetGrabActor(actor);
                 }
 
                 let floatingEaseDone = false;
@@ -904,12 +908,13 @@ export class MoveGrab {
                     if (floatingFinished || !floatingEaseDone || WindowState.isEndingGrab(metaWindow))
                         return;
                     floatingFinished = true;
-                    clone.opacity = clone.__oldOpacity ?? 255;
-                    clone.set_scale(1, 1);
-                    clone.set_pivot_point(0, 0);
+                    resetGrabActor(clone);
                     Utils.actor_remove_parent(clone);
-                    if (!WindowState.isUnmanaging(metaWindow) && metaWindow.get_compositor_private())
+                    const currentActor = metaWindow.get_compositor_private();
+                    if (!WindowState.isUnmanaging(metaWindow) && currentActor && !currentActor.is_destroyed()) {
+                        currentActor.opacity = 255;
                         Tiling.showWindow(metaWindow);
+                    }
                 };
                 onFloatingSettled = finishFloatingDrop;
 
@@ -932,17 +937,15 @@ export class MoveGrab {
             targetSpace = space;
             space.targetX = space.cloneContainer.x;
 
-            if (actor && !actor.is_destroyed()) {
-                actor.set_scale(1, 1);
-                actor.set_pivot_point(0, 0);
-            }
+            if (actor && !actor.is_destroyed())
+                resetGrabActor(actor);
 
             Tiling.animateWindow(metaWindow);
             activeEndEases.add(clone);
             params.onStopped = () => {
                 if (!activeEndEases.delete(clone) || metaWindow.clone !== clone)
                     return;
-                clone.set_pivot_point(0, 0);
+                resetGrabActor(clone);
                 // Defer moveDone() out of transition::stopped so sibling
                 // transitions (scale-y/opacity) are already cleared.
                 const doneLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
@@ -958,6 +961,13 @@ export class MoveGrab {
 
             Tiling.ensureViewport(metaWindow, space);
             Navigator.getNavigator().accept();
+        } else {
+            if (clone) {
+                Easer.removeEase(clone);
+                resetGrabActor(clone);
+            }
+            if (actor && !actor.is_destroyed())
+                resetGrabActor(actor);
         }
 
         // Reset window before releasing inGrab so subsequent window-added signals

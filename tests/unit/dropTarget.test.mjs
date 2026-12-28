@@ -14,6 +14,7 @@ import {
     stripToWorkspaceRect,
     resolveDropTarget,
     computeNeighborShifts,
+    isMismatchedMonitorWorkspaceCard,
     isSameWorkspaceDrop,
 } from '../../overview/dropTarget.js';
 import { computeEmptyStripGeometry } from '../../overview/overviewScrollMath.js';
@@ -393,6 +394,55 @@ describe('isSameWorkspaceDrop', () => {
             windowMonitorMatches: false,
             sameSourceWorkspace: false,
             isActiveWorkspace: true,
+        }), false);
+    });
+});
+
+describe('isMismatchedMonitorWorkspaceCard', () => {
+    it('flags cards whose Space belongs to a different monitor', () => {
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: 0,
+            cardMonitorIndex: 1,
+        }), true);
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: 1,
+            cardMonitorIndex: 0,
+        }), true);
+    });
+
+    it('allows matching monitors, missing Spaces, only-scratch mode, and non-numeric indices', () => {
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: 0,
+            cardMonitorIndex: 0,
+        }), false);
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: 1,
+            cardMonitorIndex: 1,
+        }), false);
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: 0,
+            cardMonitorIndex: 1,
+            onlyScratchInOverview: true,
+        }), false);
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: false,
+            targetSpaceMonitorIndex: 0,
+            cardMonitorIndex: 1,
+        }), false);
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: undefined,
+            cardMonitorIndex: 1,
+        }), false);
+        assert.equal(isMismatchedMonitorWorkspaceCard({
+            hasTargetSpace: true,
+            targetSpaceMonitorIndex: 0,
+            cardMonitorIndex: null,
         }), false);
     });
 });

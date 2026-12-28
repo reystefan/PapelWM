@@ -306,3 +306,21 @@ export function isSameWorkspaceDrop({
         return Boolean(sameSourceWorkspace || (windowMonitorMatches && isActiveWorkspace));
     return Boolean(sameWorkspace && inTargetSpace);
 }
+
+/**
+ * Returns true when an Overview Workspace card belongs to a workspace owned by
+ * a Space on a different monitor, where native acceptDrop would conflict with
+ * PaperWM's `_isMyWindow()` Space-monitor ownership.
+ */
+export function isMismatchedMonitorWorkspaceCard({
+    hasTargetSpace,
+    targetSpaceMonitorIndex,
+    cardMonitorIndex,
+    onlyScratchInOverview = false,
+}) {
+    if (onlyScratchInOverview || !hasTargetSpace)
+        return false;
+    if (typeof targetSpaceMonitorIndex !== 'number' || typeof cardMonitorIndex !== 'number')
+        return false;
+    return targetSpaceMonitorIndex !== cardMonitorIndex;
+}

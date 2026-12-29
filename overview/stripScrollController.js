@@ -188,7 +188,7 @@ export class StripScrollController {
         this.animateZoomTo(nextZoom, anchor);
     }
 
-    handleScrollEvent(event) {
+    handleScrollEvent(event, { treatWheelVerticalAsHorizontal = false } = {}) {
         if (!Main.overview.visible ||
             Main.overview.closing ||
             this._host.isDragActive() ||
@@ -203,7 +203,8 @@ export class StripScrollController {
         const source = SCROLL_SOURCES[event.get_scroll_source()] ?? 'unknown';
         const mods = event.get_state();
         const ctrlHeld = (mods & Clutter.ModifierType.CONTROL_MASK) !== 0;
-        const shiftHeld = (mods & Clutter.ModifierType.SHIFT_MASK) !== 0;
+        const shiftHeld = (mods & Clutter.ModifierType.SHIFT_MASK) !== 0 ||
+            (treatWheelVerticalAsHorizontal && !ctrlHeld && source === 'wheel');
         const [dx, dy] = direction === 'smooth' ? event.get_scroll_delta() : [0, 0];
         const pointerEmulated = (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED) !== 0;
         const finishFlags = direction === 'smooth' ? event.get_scroll_finish_flags() : 0;

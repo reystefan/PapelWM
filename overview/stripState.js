@@ -229,8 +229,8 @@ export class WorkspaceStripState {
         this.rightChromeInset = 0;
     }
 
-    handleScrollEvent(event) {
-        return this.scrollController.handleScrollEvent(event);
+    handleScrollEvent(event, options) {
+        return this.scrollController.handleScrollEvent(event, options);
     }
 
     animateScrollTo(target, options) {
@@ -432,6 +432,7 @@ export class WorkspaceStripState {
         this.stopZoom();
         this.setScrollImmediate(this._scrollTarget);
         this.dragFeedback.settleMotionNow();
+        this.minimap.settleMotionNow();
         this.syncEdgeFades();
         this.syncMinimap();
     }

@@ -82,31 +82,125 @@ DEFAULT STYLES ARE PROVIDED BELOW FOR REFERENCE:
 }
 
 .papelwm-overview-minimap {
-    background-color: rgba(20, 20, 24, 0.65);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 999px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    background-color: rgba(24, 24, 28, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 16px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+    transition-duration: 180ms;
 }
 
 .papelwm-overview-minimap:hover,
+.papelwm-overview-minimap.expanded {
+    background-color: st-transparentize(st-mix(-st-accent-color, #2a2a2f, 6%), 0.10);
+    border-color: st-transparentize(st-mix(-st-accent-color, #ffffff, 65%), 0.62);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44);
+}
+
 .papelwm-overview-minimap:active {
-    background-color: rgba(26, 26, 32, 0.82);
-    border-color: rgba(255, 255, 255, 0.28);
+    background-color: st-transparentize(st-mix(-st-accent-color, #2e2e34, 9%), 0.06);
+    border-color: st-transparentize(st-mix(-st-accent-color, #ffffff, 55%), 0.42);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.50);
 }
 
 .papelwm-overview-minimap-window {
-    background-color: rgba(255, 255, 255, 0.28);
-    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    transition-duration: 140ms;
+}
+
+.papelwm-overview-minimap.expanded .papelwm-overview-minimap-window {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.papelwm-overview-minimap-window-visible {
+    background-color: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+.papelwm-overview-minimap.expanded .papelwm-overview-minimap-window-visible {
+    background-color: rgba(255, 255, 255, 0.17);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+.papelwm-overview-minimap-window-hovered {
+    background-color: st-transparentize(-st-accent-color, 0.68);
+    border-color: st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.28);
+}
+
+.papelwm-overview-minimap.expanded .papelwm-overview-minimap-window-hovered {
+    background-color: st-transparentize(-st-accent-color, 0.66);
+    border-color: st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.24);
 }
 
 .papelwm-overview-minimap-window-selected {
-    background-color: rgba(53, 132, 228, 0.85);
+    background-color: st-transparentize(-st-accent-color, 0.22);
+    border-color: st-transparentize(st-mix(-st-accent-color, #ffffff, 62%), 0.22);
+}
+
+.papelwm-overview-minimap.expanded .papelwm-overview-minimap-window-selected {
+    background-color: st-transparentize(-st-accent-color, 0.48);
+    border-color: st-mix(-st-accent-color, #ffffff, 62%);
+    box-shadow: inset 0 1px 0 st-transparentize(#ffffff, 0.76);
+}
+
+.papelwm-overview-minimap.expanded .papelwm-overview-minimap-window-selected.papelwm-overview-minimap-window-hovered {
+    background-color: st-transparentize(-st-accent-color, 0.38);
+    border-color: st-mix(-st-accent-color, #ffffff, 48%);
 }
 
 .papelwm-overview-minimap-viewport {
-    border: 1.5px solid rgba(255, 255, 255, 0.85);
-    background-color: rgba(255, 255, 255, 0.14);
-    border-radius: 4px;
+    border: 1.5px solid st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.20);
+    background-color: st-transparentize(-st-accent-color, 0.80);
+    border-radius: 10px;
+    box-shadow: 0 0 8px st-transparentize(-st-accent-color, 0.72);
+    transition-duration: 160ms;
+}
+
+.papelwm-overview-minimap.expanded .papelwm-overview-minimap-viewport {
+    border: 2px solid st-mix(-st-accent-color, #ffffff, 68%);
+    background-color: st-transparentize(-st-accent-color, 0.90);
+    box-shadow: 0 0 12px st-transparentize(-st-accent-color, 0.64);
+}
+
+.papelwm-overview-minimap:active .papelwm-overview-minimap-viewport {
+    border: 2px solid st-mix(-st-accent-color, #ffffff, 48%);
+    background-color: st-transparentize(-st-accent-color, 0.82);
+    box-shadow: 0 0 14px st-transparentize(-st-accent-color, 0.50);
+}
+
+.papelwm-overview-minimap-handle {
+    background-color: st-transparentize(st-mix(-st-accent-color, #ffffff, 52%), 0.18);
+    border-radius: 999px;
+    transition-duration: 140ms;
+}
+
+.papelwm-overview-minimap:active .papelwm-overview-minimap-handle {
+    background-color: -st-accent-fg-color;
+}
+
+.papelwm-overview-minimap-tooltip {
+    background-color: rgba(24, 24, 28, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 4px 10px;
+    spacing: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+.papelwm-overview-minimap-tooltip-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: -st-accent-color;
+}
+
+.papelwm-overview-minimap-tooltip-label {
+    color: #fafafb;
+    font-size: 0.9em;
+    font-weight: 600;
 }
 
 */

@@ -9,6 +9,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
+import * as WorkspacesView from 'resource:///org/gnome/shell/ui/workspacesView.js';
 import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
@@ -54,6 +55,7 @@ export function enable(extension) {
     }
     setupRuntimeDisables();
     setupActions();
+    syncOverviewThumbnails();
 
     signals.connect(global.window_manager, 'map', (_wm, actor) => {
         const metaWindow = actor?.get_meta_window();
@@ -78,6 +80,7 @@ export function enable(extension) {
 export function disable() {
     disableOverrides();
     restoreRuntimeDisables();
+    syncOverviewThumbnails({ restoreOnly: true });
     runtimeDisables = [];
     actions.forEach(a => global.stage.add_action(a));
     actions = null;
@@ -460,6 +463,18 @@ export function setupOverrides() {
             this.notify('should-show');
         });
 
+    const origUpdateWorkspacesViews =
+        WorkspacesView.WorkspacesDisplay.prototype._updateWorkspacesViews;
+    registerOverridePrototype(WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews',
+        function () {
+            const saved = getSavedPrototype(
+                WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews'
+            ) ?? origUpdateWorkspacesViews;
+            saved.call(this);
+            if (savedProps && Main.overview.visible && !Main.overview.closing)
+                syncOverviewThumbnails();
+        });
+
     /**
      * Provides ability to set AltTab window preview sizes (which is a little harder in 45+).
      * https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/altTab.js#L1002
@@ -641,6 +656,64 @@ export function setupOverrides() {
         const saved = getSavedPrototype(WindowManager.WindowManager, '_shouldAnimateActor');
         return saved.call(this, actor, types);
     });
+}
+
+function syncOverviewThumbnails({ restoreOnly = false } = {}) {
+    const controls = Main.overview._overview?._controls;
+    if (!controls)
+        return;
+
+    // Only populate thumbnails once 'showing' has already been emitted; during normal
+    // _animateVisible(), _updateWorkspacesViews() runs before 'showing' and Topbar
+    // restores panelBox/workArea on 'showing'.
+    const overviewShown =
+        Main.overview.visible &&
+        !Main.overview.closing &&
+        Main.overview._shownState !== 'HIDDEN';
+
+    const syncBox = tb => {
+        if (!restoreOnly && overviewShown && tb._thumbnails.length === 0)
+            tb._createThumbnails();
+        else
+            tb._updateShouldShow();
+    };
+
+    const primaryThumbnails = controls._thumbnailsBox;
+    if (primaryThumbnails)
+        syncBox(primaryThumbnails);
+
+    for (const view of controls._workspacesDisplay._workspacesViews) {
+        const tb = view._thumbnails;
+        if (!tb)
+            continue;
+        syncBox(tb);
+        if (restoreOnly)
+            continue;
+
+        // SecondaryMonitorDisplay._updateThumbnailVisibility() returns early when
+        // tb.visible already matches while an earlier expand-fraction hide ease is
+        // still in flight; cancel mismatched or initial hide transitions so the
+        // secondary thumbnails box cannot vanish after enable() or workspace creation.
+        const expectedVisible =
+            tb.should_show && !view._settings.get_boolean('workspaces-only-on-primary');
+        const targetExpand = expectedVisible ? 1 : 0;
+        const transition = tb.get_transition('expand-fraction');
+        const transitionFinal = transition
+            ? transition.get_interval().peek_final_value()
+            : null;
+        const hasStaleTransition = Boolean(
+            transition && (transitionFinal !== targetExpand || !expectedVisible)
+        );
+        if (hasStaleTransition ||
+            (!transition && (tb.visible !== expectedVisible || tb.expandFraction !== targetExpand))) {
+            tb.remove_transition('expand-fraction');
+            tb.visible = expectedVisible;
+            tb.expandFraction = targetExpand;
+            if (expectedVisible)
+                view._updateThumbnailParams();
+            view.queue_relayout();
+        }
+    }
 }
 
 /**

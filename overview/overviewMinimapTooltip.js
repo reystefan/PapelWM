@@ -9,7 +9,10 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import { clamp } from './dropTarget.js';
-import { computeTooltipPosition } from './overviewMinimapMath.js';
+import {
+    alignLocalPointToPhysicalGrid,
+    computeTooltipPosition,
+} from './overviewMinimapMath.js';
 
 /**
  * Floating Libadwaita window-title pill anchored above the hovered Overview minimap tile.
@@ -21,6 +24,7 @@ export class MinimapTooltip {
         this._dotStyle = null;
         this._labelStyle = null;
         this._labelColor = null;
+        this._labelFont = null;
         this._actor = new St.BoxLayout({
             style_class: 'papelwm-overview-minimap-tooltip',
             reactive: false,
@@ -55,6 +59,7 @@ export class MinimapTooltip {
             this._dotStyle = null;
             this._labelStyle = null;
             this._labelColor = null;
+            this._labelFont = null;
         });
         parentLayer.add_child(this._actor);
     }
@@ -67,6 +72,8 @@ export class MinimapTooltip {
             parts.push(`max-width: ${this._maxLabelPx}px;`);
         if (this._labelColor)
             parts.push(`color: ${this._labelColor};`);
+        if (this._labelFont)
+            parts.push(this._labelFont);
         const nextStyle = parts.length > 0 ? parts.join(' ') : null;
         if (this._labelStyle !== nextStyle) {
             this._labelStyle = nextStyle;
@@ -89,6 +96,7 @@ export class MinimapTooltip {
             this._dot.set_style(nextDot);
         }
         this._labelColor = tip?.labelColor ?? null;
+        this._labelFont = tip?.labelFont ?? null;
         this._syncLabelStyle();
     }
 
@@ -97,7 +105,16 @@ export class MinimapTooltip {
             this._actor.hide();
     }
 
-    update({ item, layout, expandProgress, areaY, scaleFactor, palette = null }) {
+    update({
+        item,
+        layout,
+        expandProgress,
+        areaY,
+        scaleFactor,
+        physicalScale = 1,
+        layerStageOrigin = null,
+        palette = null,
+    }) {
         if (!this._actor || !this._label || !this._dot)
             return;
         if (!item || expandProgress <= 0.35) {
@@ -134,8 +151,8 @@ export class MinimapTooltip {
         this._label.ensure_style();
         const [, natW] = this._actor.get_preferred_width(-1);
         const [, natH] = this._actor.get_preferred_height(natW);
-        const tooltipW = Math.max(1, Math.round(natW));
-        const tooltipH = Math.max(1, Math.round(natH));
+        const tooltipW = Math.max(1, Math.ceil(natW));
+        const tooltipH = Math.max(1, Math.ceil(natH));
         const anchorCenterX = layout.trackX + item.rectX + item.rectW / 2;
 
         const { x, y } = computeTooltipPosition({
@@ -148,8 +165,17 @@ export class MinimapTooltip {
             scaleFactor,
             areaY,
         });
+        const pos = layerStageOrigin
+            ? alignLocalPointToPhysicalGrid({
+                localX: x,
+                localY: y,
+                parentStageX: layerStageOrigin.x,
+                parentStageY: layerStageOrigin.y,
+                physicalScale,
+            })
+            : { x, y };
 
-        this._actor.set_position(x, y);
+        this._actor.set_position(pos.x, pos.y);
         this._actor.set_size(tooltipW, tooltipH);
         const fade = clamp((expandProgress - 0.35) / 0.45, 0, 1);
         this._actor.opacity = Math.round(fade * 255);
@@ -167,6 +193,7 @@ export class MinimapTooltip {
         this._dotStyle = null;
         this._labelStyle = null;
         this._labelColor = null;
+        this._labelFont = null;
         if (this._destroyId !== 0) {
             const id = this._destroyId;
             this._destroyId = 0;

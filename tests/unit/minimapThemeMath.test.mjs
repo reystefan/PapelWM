@@ -8,6 +8,7 @@ import {
     deriveMinimapThemePalette,
     detectUserMinimapOverrides,
     ensureAccentContrast,
+    formatSystemFontCss,
     mergeMinimapOverrides,
     pickContrastingColor,
     relativeLuminance,
@@ -340,12 +341,14 @@ describe('deriveMinimapThemePalette', () => {
             window: false,
             viewport: true,
             tooltip: true,
+            tooltipFont: false,
         });
         assert.deepEqual(mergeMinimapOverrides(null), {
             track: false,
             window: false,
             viewport: false,
             tooltip: false,
+            tooltipFont: false,
         });
 
         const palette = deriveMinimapThemePalette({
@@ -380,6 +383,93 @@ describe('deriveMinimapThemePalette', () => {
             window: false,
             viewport: false,
             tooltip: false,
+            tooltipFont: false,
         });
+    });
+
+    it('formats system font CSS, includes it in palette signature, and respects tooltipFont overrides', () => {
+        const adwaitaCss = formatSystemFontCss({
+            family: 'Adwaita Sans',
+            size: 11,
+            isAbsolute: false,
+            weight: 400,
+            style: 'normal',
+        });
+        assert.equal(
+            adwaitaCss,
+            'font-family: "Adwaita Sans"; font-size: 11pt; font-weight: 400; font-style: normal;'
+        );
+
+        const absoluteMultiCss = formatSystemFontCss({
+            family: 'Inter, sans-serif',
+            size: 14,
+            isAbsolute: true,
+            weight: 600,
+            style: 'italic',
+        });
+        assert.equal(
+            absoluteMultiCss,
+            'font-family: "Inter", sans-serif; font-size: 14px; font-weight: 600; font-style: italic;'
+        );
+        assert.equal(formatSystemFontCss(null), null);
+
+        const p1 = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            systemFont: { family: 'Adwaita Sans', size: 11, isAbsolute: false, weight: 400, style: 'normal' },
+        });
+        const p2 = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            systemFont: { family: 'Cantarell', size: 11, isAbsolute: false, weight: 400, style: 'normal' },
+        });
+        assert.equal(p1.styles.tooltip.labelFont, adwaitaCss);
+        assert.notEqual(p1.signature, p2.signature);
+
+        // External tooltip font override clears labelFont while keeping dynamic tooltip colors
+        const fontOnlyOverrides = detectUserMinimapOverrides(`
+            .papelwm-overview-minimap-tooltip-label { font-family: "Inter"; font-size: 12px; }
+        `);
+        assert.deepEqual(fontOnlyOverrides, {
+            track: false,
+            window: false,
+            viewport: false,
+            tooltip: false,
+            tooltipFont: true,
+        });
+        const pFontOverride = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            systemFont: { family: 'Adwaita Sans', size: 11, isAbsolute: false, weight: 400, style: 'normal' },
+            userOverrides: fontOnlyOverrides,
+        });
+        assert.equal(pFontOverride.styles.tooltip.labelFont, null);
+        assert.notEqual(pFontOverride.styles.tooltip.box, null);
+        assert.notEqual(pFontOverride.styles.tooltip.labelColor, null);
+        assert.notEqual(p1.signature, pFontOverride.signature);
+
+        // Color-only tooltip override keeps system font when systemFont is provided
+        const colorOnlyOverrides = detectUserMinimapOverrides(`
+            .papelwm-overview-minimap-tooltip { background-color: #202020; }
+        `);
+        const pColorOverride = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            systemFont: { family: 'Adwaita Sans', size: 11, isAbsolute: false, weight: 400, style: 'normal' },
+            userOverrides: colorOnlyOverrides,
+        });
+        assert.equal(pColorOverride.styles.tooltip.box, null);
+        assert.equal(pColorOverride.styles.tooltip.dot, null);
+        assert.equal(pColorOverride.styles.tooltip.labelColor, null);
+        assert.equal(pColorOverride.styles.tooltip.labelFont, adwaitaCss);
+
+        // Both tooltip color and font overridden -> tooltip style is completely null
+        const bothOverrides = detectUserMinimapOverrides(`
+            .papelwm-overview-minimap-tooltip-label { color: #fff; font-weight: 700; }
+        `);
+        assert.equal(bothOverrides.tooltip, true);
+        assert.equal(bothOverrides.tooltipFont, true);
+        const pBoth = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            systemFont: { family: 'Adwaita Sans', size: 11, isAbsolute: false, weight: 400, style: 'normal' },
+            userOverrides: bothOverrides,
+        });
+        assert.equal(pBoth.styles.tooltip, null);
     });
 });

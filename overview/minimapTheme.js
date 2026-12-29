@@ -3,6 +3,7 @@
  * Copyright (C) 2026 PapelWM contributors
  */
 
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {
@@ -25,6 +26,26 @@ let highContrastChangedId = 0;
 let ownStylesheetFile = null;
 let onThemeChangedCallback = null;
 let cachedPalette = null;
+
+function readSystemFont(ctx) {
+    const fontDesc = ctx.get_font();
+    if (!fontDesc)
+        return null;
+    const rawSize = fontDesc.get_size();
+    const pangoStyle = fontDesc.get_style();
+    let style = 'normal';
+    if (pangoStyle === Pango.Style.ITALIC)
+        style = 'italic';
+    else if (pangoStyle === Pango.Style.OBLIQUE)
+        style = 'oblique';
+    return {
+        family: fontDesc.get_family(),
+        size: rawSize > 0 ? rawSize / Pango.SCALE : null,
+        isAbsolute: fontDesc.get_size_is_absolute(),
+        weight: fontDesc.get_weight(),
+        style,
+    };
+}
 
 function readNodeSurfaceColor(node) {
     const [gradType, gradStart, gradEnd] = node.get_background_gradient();
@@ -63,8 +84,10 @@ function readExternalMinimapOverrides(theme) {
             if (!ok || !bytes || bytes.length === 0)
                 continue;
             const overrides = detectUserMinimapOverrides(TEXT_DECODER.decode(bytes));
-            if (overrides.track || overrides.window || overrides.viewport || overrides.tooltip)
+            if (overrides.track || overrides.window || overrides.viewport ||
+                overrides.tooltip || overrides.tooltipFont) {
                 detected.push(overrides);
+            }
         } catch {
             continue;
         }
@@ -138,6 +161,7 @@ export function sampleMinimapThemePalette() {
         workspaceIndicatorBorder: wsThumbIndicatorNode.get_border_color(St.Side.TOP),
         quickToggleBg: readNodeSurfaceColor(quickToggleNode),
         systemAccent,
+        systemFont: readSystemFont(ctx),
         highContrast,
         userOverrides: readExternalMinimapOverrides(theme),
     });

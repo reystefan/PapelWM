@@ -11,11 +11,13 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
+import { getMonitorScaleFactor } from '../shared/lib.js';
 import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
 import { clamp } from './dropTarget.js';
 import {
     MINIMAP_EXPAND_SCALE,
     MINIMAP_EXPAND_SPRING,
+    alignLocalPointToPhysicalGrid,
     buildMinimapTopologyKey,
     computeMinimapContentBounds,
     computeMinimapLayout,
@@ -64,6 +66,8 @@ export class OverviewMinimap {
         this._hoveredItem = null;
         this._lastPointerStage = null;
         this._lastMetrics = null;
+        this._lastTrackPosX = NaN;
+        this._lastTrackPosY = NaN;
         this._minimapLayout = createEmptyMinimapLayout();
     }
 
@@ -117,6 +121,7 @@ export class OverviewMinimap {
             isExpanded: this._isExpanded || Boolean(this._minimapTrack?.hover),
             isActive: this._minimapDragging,
         }, this._host.getMinimapPalette());
+        this._syncTooltip();
     }
 
     _syncTrackStyle() {
@@ -235,6 +240,19 @@ export class OverviewMinimap {
         this._setHoveredItem(findHoveredMinimapItem(this._windowItems, localX, localY));
     }
 
+    _resolveLayerStageOrigin() {
+        const ws = this._state.workspace;
+        const layer = this._minimapLayer;
+        if (!ws || !layer)
+            return null;
+        if (Math.abs(ws.scale_x - 1) >= 1e-3 || Math.abs(ws.scale_y - 1) >= 1e-3)
+            return null;
+        const [stageX, stageY] = layer.get_transformed_position();
+        if (!Number.isFinite(stageX) || !Number.isFinite(stageY))
+            return null;
+        return { x: stageX, y: stageY };
+    }
+
     _syncTooltip() {
         if (!this._tooltip)
             return;
@@ -245,7 +263,10 @@ export class OverviewMinimap {
         this._tooltip.update({
             item: this._hoveredItem, layout: this._minimapLayout,
             expandProgress: this._expandProgress, areaY: this._lastMetrics.area.y,
-            scaleFactor: this._lastMetrics.scaleFactor, palette: this._host.getMinimapPalette(),
+            scaleFactor: this._lastMetrics.scaleFactor,
+            physicalScale: this._lastMetrics.physicalScale,
+            layerStageOrigin: this._resolveLayerStageOrigin(),
+            palette: this._host.getMinimapPalette(),
         });
     }
 
@@ -296,6 +317,8 @@ export class OverviewMinimap {
                 this._windowItems = [];
                 this._hoveredItem = null;
                 this._lastPointerStage = null;
+                this._lastTrackPosX = NaN;
+                this._lastTrackPosY = NaN;
                 this._themeApplier.reset();
             }),
             track.connect(
@@ -444,7 +467,7 @@ export class OverviewMinimap {
         }
     }
 
-    _rebuildWindowItems({ spanMin, totalSpan, stripTop, workH, selectedWin, scaleFactor }) {
+    _rebuildWindowItems({ spanMin, totalSpan, stripTop, workH, selectedWin, scaleFactor, expandedLayout }) {
         if (!this._minimapColumnsBox)
             return;
 
@@ -454,12 +477,7 @@ export class OverviewMinimap {
         this._windowItems = buildMinimapWindowItems({
             columnsBox: this._minimapColumnsBox,
             virtualColumns: this._state.virtualColumns,
-            spanMin,
-            totalSpan,
-            stripTop,
-            workH,
-            selectedWin,
-            scaleFactor,
+            spanMin, totalSpan, stripTop, workH, selectedWin, scaleFactor, expandedLayout,
             themeApplier: this._themeApplier,
             palette: this._host.getMinimapPalette(),
             isExpanded: this._isExpanded,
@@ -472,35 +490,41 @@ export class OverviewMinimap {
         if (!track || !metrics || !this._minimapColumnsBox || !this._minimapViewport)
             return;
 
-        const { area, scaleFactor, visibleStripWidth, viewportSpan } = metrics;
+        const { area, scaleFactor, physicalScale, visibleStripWidth, viewportSpan } = metrics;
         const layout = computeMinimapLayout({
-            area,
-            scaleFactor,
-            expandProgress: this._expandProgress,
-            scrollX: this._state.scrollX,
-            minScrollX: this._state.minScrollX,
-            maxScrollX: this._state.maxScrollX,
-            visibleStripWidth,
-            totalSpan: viewportSpan,
+            area, scaleFactor, expandProgress: this._expandProgress,
+            scrollX: this._state.scrollX, minScrollX: this._state.minScrollX,
+            maxScrollX: this._state.maxScrollX, visibleStripWidth, totalSpan: viewportSpan,
         });
 
+        const layerStageOrigin = this._resolveLayerStageOrigin();
+        const alignedTrack = layerStageOrigin
+            ? alignLocalPointToPhysicalGrid({
+                localX: layout.trackX, localY: layout.trackY,
+                parentStageX: layerStageOrigin.x, parentStageY: layerStageOrigin.y,
+                physicalScale,
+            })
+            : { x: layout.trackX, y: layout.trackY };
+        if (this._lastTrackPosX !== alignedTrack.x || this._lastTrackPosY !== alignedTrack.y) {
+            this._lastTrackPosX = alignedTrack.x;
+            this._lastTrackPosY = alignedTrack.y;
+            track.set_position(alignedTrack.x, alignedTrack.y);
+        }
+
         const prev = this._minimapLayout;
-        if (prev.trackX !== layout.trackX || prev.trackY !== layout.trackY)
-            track.set_position(layout.trackX, layout.trackY);
         if (prev.trackW !== layout.trackW || prev.trackH !== layout.trackH) {
             track.set_size(layout.trackW, layout.trackH);
             this._minimapColumnsBox.set_position(0, 0);
             this._minimapColumnsBox.set_size(layout.trackW, layout.trackH);
         }
 
+        const trackStageOrigin = layerStageOrigin
+            ? { x: layerStageOrigin.x + alignedTrack.x, y: layerStageOrigin.y + alignedTrack.y }
+            : null;
         layoutMinimapWindowItems({
-            items: this._windowItems,
-            layout,
-            scaleFactor,
-            expandProgress: this._expandProgress,
-            isExpanded: this._isExpanded,
-            themeApplier: this._themeApplier,
-            palette: this._host.getMinimapPalette(),
+            items: this._windowItems, layout, scaleFactor, physicalScale, trackStageOrigin,
+            expandProgress: this._expandProgress, isExpanded: this._isExpanded,
+            themeApplier: this._themeApplier, palette: this._host.getMinimapPalette(),
         });
 
         this._minimapViewport.set_position(Math.round(layout.thumbLeft), layout.thumbTop);
@@ -560,6 +584,7 @@ export class OverviewMinimap {
         }
 
         const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const physicalScale = getMonitorScaleFactor(this._state.monitorIndex, Main.layoutManager.monitors);
         const visibleStripWidth = this._state.getVisibleStripWidth();
         const cols = this._state.virtualColumns;
         const { spanMin, contentSpan, stripTop, workH } = computeMinimapContentBounds({
@@ -576,6 +601,7 @@ export class OverviewMinimap {
         this._lastMetrics = {
             area: { x: area.x, y: area.y, width: area.width, height: area.height },
             scaleFactor,
+            physicalScale,
             visibleStripWidth,
             viewportSpan,
         };
@@ -587,8 +613,12 @@ export class OverviewMinimap {
         });
 
         if (topoKey !== this._minimapTopologyKey) {
+            const expandedLayout = computeMinimapLayout({
+                area, scaleFactor, expandProgress: 1, visibleStripWidth, totalSpan: viewportSpan,
+            });
             this._rebuildWindowItems({
-                spanMin, totalSpan: contentSpan, stripTop, workH, selectedWin, scaleFactor,
+                spanMin, totalSpan: contentSpan, stripTop, workH, selectedWin,
+                scaleFactor, expandedLayout,
             });
             this._minimapTopologyKey = topoKey;
         }
@@ -611,6 +641,8 @@ export class OverviewMinimap {
         this._hoveredItem = null;
         this._lastPointerStage = null;
         this._lastMetrics = null;
+        this._lastTrackPosX = NaN;
+        this._lastTrackPosY = NaN;
 
         if (this._tooltip) {
             const tooltip = this._tooltip;

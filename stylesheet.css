@@ -165,8 +165,3 @@ NOTE: please update `./config/user.css` with any new styles added here.
     height: 6px;
     border-radius: 999px;
 }
-
-.papelwm-overview-minimap-tooltip-label {
-    font-size: 0.9em;
-    font-weight: 600;
-}

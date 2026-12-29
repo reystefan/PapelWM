@@ -303,12 +303,56 @@ export function stripCssComments(cssText) {
 const BACKGROUND_COLOR_PROP_RE = /(?:^|;)\s*background(?:-color|-gradient-(?:start|end))?\s*:/i;
 const BORDER_COLOR_PROP_RE = /(?:^|;)\s*border(?:-(?:top|right|bottom|left))?(?:-color)?\s*:/i;
 const FOREGROUND_COLOR_PROP_RE = /(?:^|;)\s*color\s*:/i;
+const FONT_PROP_RE = /(?:^|;)\s*font(?:-(?:family|size|weight|style))?\s*:/i;
+const GENERIC_FONT_FAMILIES = new Set([
+    'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
+]);
 
 /**
- * Detect uncommented CSS color overrides for individual minimap components by inspecting
- * the subject (rightmost compound selector) and declaration block of each CSS rule so
- * ancestor selectors like `.papelwm-overview-minimap.expanded .papelwm-overview-minimap-window`
- * only flag `window` and geometry-only rules (e.g. `border-radius`) keep dynamic theming.
+ * Format a normalized system font descriptor into inline St CSS font declarations.
+ */
+export function formatSystemFontCss(systemFont) {
+    if (!systemFont || typeof systemFont !== 'object')
+        return null;
+
+    const parts = [];
+    if (typeof systemFont.family === 'string') {
+        const families = systemFont.family
+            .split(',')
+            .map(part => part.trim().replace(/^["']|["']$/g, '').trim())
+            .filter(Boolean)
+            .map(name => {
+                const lower = name.toLowerCase();
+                if (GENERIC_FONT_FAMILIES.has(lower))
+                    return lower;
+                const escaped = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                return `"${escaped}"`;
+            });
+        if (families.length > 0)
+            parts.push(`font-family: ${families.join(', ')};`);
+    }
+
+    if (Number.isFinite(systemFont.size) && systemFont.size > 0) {
+        const unit = systemFont.isAbsolute ? 'px' : 'pt';
+        const sizeStr = Number(systemFont.size.toFixed(2)).toString();
+        parts.push(`font-size: ${sizeStr}${unit};`);
+    }
+
+    if (Number.isFinite(systemFont.weight) && systemFont.weight > 0) {
+        const weight = Math.round(clamp(systemFont.weight, 100, 900) / 100) * 100;
+        parts.push(`font-weight: ${weight};`);
+    }
+
+    if (systemFont.style === 'italic' || systemFont.style === 'oblique' || systemFont.style === 'normal')
+        parts.push(`font-style: ${systemFont.style};`);
+
+    return parts.length > 0 ? parts.join(' ') : null;
+}
+
+/**
+ * Detect uncommented CSS color and tooltip font overrides for individual minimap
+ * components by inspecting the subject (rightmost compound selector) and declaration
+ * block of each CSS rule so ancestor selectors only flag their target component.
  */
 export function detectUserMinimapOverrides(cssText) {
     const overrides = {
@@ -316,6 +360,7 @@ export function detectUserMinimapOverrides(cssText) {
         window: false,
         viewport: false,
         tooltip: false,
+        tooltipFont: false,
     };
     const activeCss = stripCssComments(cssText);
     if (!activeCss.includes('.papelwm-overview-minimap'))
@@ -328,7 +373,8 @@ export function detectUserMinimapOverrides(cssText) {
         const hasBg = BACKGROUND_COLOR_PROP_RE.test(body);
         const hasBorderColor = BORDER_COLOR_PROP_RE.test(body);
         const hasFg = FOREGROUND_COLOR_PROP_RE.test(body);
-        if (!hasBg && !hasBorderColor && !hasFg)
+        const hasFont = FONT_PROP_RE.test(body);
+        if (!hasBg && !hasBorderColor && !hasFg && !hasFont)
             continue;
 
         const selectors = match[1].split(',');
@@ -346,6 +392,8 @@ export function detectUserMinimapOverrides(cssText) {
                 overrides.viewport = true;
             if ((hasBg || hasFg) && /\.papelwm-overview-minimap-tooltip(?![a-zA-Z0-9_])/.test(subject))
                 overrides.tooltip = true;
+            if (hasFont && /\.papelwm-overview-minimap-tooltip(?![a-zA-Z0-9_])/.test(subject))
+                overrides.tooltipFont = true;
         }
     }
     return overrides;
@@ -360,6 +408,7 @@ export function mergeMinimapOverrides(overrideList) {
         window: false,
         viewport: false,
         tooltip: false,
+        tooltipFont: false,
     };
     if (!Array.isArray(overrideList))
         return merged;
@@ -374,6 +423,8 @@ export function mergeMinimapOverrides(overrideList) {
             merged.viewport = true;
         if (item.tooltip)
             merged.tooltip = true;
+        if (item.tooltipFont)
+            merged.tooltipFont = true;
     }
     return merged;
 }
@@ -397,6 +448,7 @@ export function deriveMinimapThemePalette({
     workspaceIndicatorBorder = null,
     quickToggleBg = null,
     systemAccent = null,
+    systemFont = null,
     highContrast = false,
     userOverrides = null,
 } = {}) {
@@ -405,6 +457,7 @@ export function deriveMinimapThemePalette({
         window: Boolean(userOverrides?.window),
         viewport: Boolean(userOverrides?.viewport),
         tooltip: Boolean(userOverrides?.tooltip),
+        tooltipFont: Boolean(userOverrides?.tooltipFont),
     };
 
     const rawSurface = pickFirstVisibleColor(
@@ -518,6 +571,16 @@ export function deriveMinimapThemePalette({
         tooltipDot: rgbaToCss(tooltipAccent, 1),
     };
 
+    const labelFont = overrides.tooltipFont ? null : formatSystemFontCss(systemFont);
+    const tooltipStyle = (overrides.tooltip && !labelFont)
+        ? null
+        : {
+            box: overrides.tooltip ? null : `background-color: ${colors.tooltipBg};`,
+            dot: overrides.tooltip ? null : `background-color: ${colors.tooltipDot};`,
+            labelColor: overrides.tooltip ? null : colors.tooltipFg,
+            labelFont,
+        };
+
     const styles = {
         track: overrides.track ? null : {
             rest: `background-color: ${colors.trackRest};`,
@@ -542,11 +605,7 @@ export function deriveMinimapThemePalette({
             },
         },
         viewport: overrides.viewport ? null : `border-color: ${colors.accent};`,
-        tooltip: overrides.tooltip ? null : {
-            box: `background-color: ${colors.tooltipBg};`,
-            dot: `background-color: ${colors.tooltipDot};`,
-            labelColor: colors.tooltipFg,
-        },
+        tooltip: tooltipStyle,
     };
 
     const signature = [
@@ -560,9 +619,10 @@ export function deriveMinimapThemePalette({
         colors.tooltipBg,
         colors.tooltipFg,
         colors.tooltipDot,
+        labelFont ?? '',
         highContrast ? 'hc1' : 'hc0',
         `${overrides.track ? 1 : 0}${overrides.window ? 1 : 0}`,
-        `${overrides.viewport ? 1 : 0}${overrides.tooltip ? 1 : 0}`,
+        `${overrides.viewport ? 1 : 0}${overrides.tooltip ? 1 : 0}${overrides.tooltipFont ? 1 : 0}`,
     ].join('|');
 
     return {

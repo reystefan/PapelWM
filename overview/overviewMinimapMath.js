@@ -12,8 +12,32 @@ export const MINIMAP_EXPAND_SPRING = Object.freeze({
     epsilon: 0.0005,
 });
 
+export const MINIMAP_MIN_ICON_SIZE = 12;
 export const MINIMAP_BASE_ICON_SIZE = 28;
 export const MINIMAP_EXPAND_SCALE = 100.0;
+
+/**
+ * Adjust a local point so that its stage position `(parentStage + local)` lands
+ * exactly on the monitor's physical pixel grid (`1 / physicalScale` logical steps).
+ */
+export function alignLocalPointToPhysicalGrid({
+    localX,
+    localY,
+    parentStageX,
+    parentStageY,
+    physicalScale = 1,
+}) {
+    if (!Number.isFinite(physicalScale) || physicalScale <= 0)
+        return { x: localX, y: localY };
+
+    const x = (Number.isFinite(localX) && Number.isFinite(parentStageX))
+        ? Math.round((parentStageX + localX) * physicalScale) / physicalScale - parentStageX
+        : localX;
+    const y = (Number.isFinite(localY) && Number.isFinite(parentStageY))
+        ? Math.round((parentStageY + localY) * physicalScale) / physicalScale - parentStageY
+        : localY;
+    return { x, y };
+}
 
 export function createEmptyMinimapLayout() {
     return {
@@ -26,6 +50,9 @@ export function createEmptyMinimapLayout() {
         padBottom: 4,
         innerW: 0,
         innerH: 0,
+        expandedPad: 6,
+        expandedInnerW: 0,
+        expandedInnerH: 0,
         thumbInset: 1,
         thumbTrackW: 0,
         thumbLeft: 0,
@@ -138,6 +165,9 @@ export function computeMinimapLayout({
     const padBottom = pad;
     const innerW = Math.max(8, trackW - 2 * padX);
     const innerH = Math.max(4, trackH - padTop - padBottom);
+    const expandedPad = Math.round(6 * s);
+    const expandedInnerW = Math.max(8, trackW - 2 * expandedPad);
+    const expandedInnerH = Math.max(4, expandedH - 2 * expandedPad);
 
     const thumbInset = Math.max(1, Math.round((1 + 1 * t) * s));
     const thumbTop = thumbInset;
@@ -180,6 +210,9 @@ export function computeMinimapLayout({
         padBottom,
         innerW,
         innerH,
+        expandedPad,
+        expandedInnerW,
+        expandedInnerH,
         thumbInset,
         thumbTrackW,
         thumbLeft,
@@ -259,20 +292,39 @@ export function computeMinimapTileRect({
 }
 
 /**
+ * Compute a clean even logical icon size (in unscaled theme px, clamped to [12, 28])
+ * that fits comfortably inside a settled expanded tile so icons render 1:1 at rest.
+ */
+export function computeMinimapSettledIconLogicalSize({
+    tileW,
+    tileH,
+    scaleFactor = 1,
+}) {
+    const s = Math.max(0.5, scaleFactor);
+    const availLogical = Math.min(tileW / s - 4, tileH / s - 4);
+    const rawLogical = clamp(availLogical * 0.68, MINIMAP_MIN_ICON_SIZE, MINIMAP_BASE_ICON_SIZE);
+    const snapped = Math.round(rawLogical / 2) * 2;
+    return clamp(snapped, MINIMAP_MIN_ICON_SIZE, MINIMAP_BASE_ICON_SIZE);
+}
+
+/**
  * Compute centered app-icon transform and fade state inside a minimap window tile.
+ * Returns exact `scale = 1` once settled (`expandProgress >= 0.999`) so icons stay sharp.
  */
 export function computeMinimapIconState({
     tileW,
     tileH,
     expandProgress = 0,
     scaleFactor = 1,
+    iconPx = null,
     baseIconPx = MINIMAP_BASE_ICON_SIZE,
 }) {
     const s = Math.max(0.5, scaleFactor);
+    const nativeIconPx = (Number.isFinite(iconPx) && iconPx > 0) ? iconPx : baseIconPx;
     const t = clamp(expandProgress, 0, 1);
     const fade = clamp((t - 0.25) / 0.60, 0, 1);
 
-    if (fade <= 0 || baseIconPx <= 0 || tileW < 16 * s || tileH < 14 * s) {
+    if (fade <= 0 || nativeIconPx <= 0 || tileW < 16 * s || tileH < 14 * s) {
         return {
             visible: false,
             x: 0,
@@ -282,15 +334,18 @@ export function computeMinimapIconState({
         };
     }
 
-    const avail = Math.min(tileW - 4 * s, tileH - 4 * s);
-    const targetPx = clamp(avail * 0.68, 12 * s, 28 * s);
-    const popScale = 0.78 + 0.22 * fade;
-    const scale = (targetPx / baseIconPx) * popScale;
+    let scale = 1;
+    if (t < 0.999) {
+        const fitAvail = Math.max(0, Math.min(tileW, tileH) - 2 * s);
+        const fitScale = Math.min(1, fitAvail / nativeIconPx);
+        const popScale = 0.78 + 0.22 * fade;
+        scale = fitScale * popScale;
+    }
 
     return {
         visible: true,
-        x: Math.round((tileW - baseIconPx) / 2),
-        y: Math.round((tileH - baseIconPx) / 2),
+        x: Math.round((tileW - nativeIconPx) / 2),
+        y: Math.round((tileH - nativeIconPx) / 2),
         scale,
         opacity: Math.round(fade * 255),
     };

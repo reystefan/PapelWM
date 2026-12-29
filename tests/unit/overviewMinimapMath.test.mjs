@@ -4,10 +4,13 @@ import { describe, it } from 'node:test';
 import {
     MINIMAP_BASE_ICON_SIZE,
     MINIMAP_EXPAND_SPRING,
+    MINIMAP_MIN_ICON_SIZE,
+    alignLocalPointToPhysicalGrid,
     buildMinimapTopologyKey,
     computeMinimapContentBounds,
     computeMinimapIconState,
     computeMinimapLayout,
+    computeMinimapSettledIconLogicalSize,
     computeMinimapTileRect,
     computePointerScrollTarget,
     computeTooltipPosition,
@@ -293,9 +296,115 @@ describe('computeMinimapIconState', () => {
         assert.equal(full.visible, true);
         assert.ok(mid.opacity > 0 && mid.opacity < 255);
         assert.equal(full.opacity, 255);
-        assert.ok(full.scale > mid.scale);
+        assert.equal(full.scale, 1);
+        assert.ok(mid.scale > 0 && mid.scale < 1);
         assert.equal(full.x, Math.round((140 - MINIMAP_BASE_ICON_SIZE) / 2));
         assert.equal(full.y, Math.round((44 - MINIMAP_BASE_ICON_SIZE) / 2));
+    });
+
+    it('returns exact scale=1 at expandProgress=1 for settled native icon sizes (single-row and stacked)', () => {
+        // 1366x768 single row (tileH=34) -> 20px icon, exact scale 1 at rest
+        const logical768 = computeMinimapSettledIconLogicalSize({ tileW: 180, tileH: 34, scaleFactor: 1 });
+        assert.equal(logical768, 20);
+        const state768 = computeMinimapIconState({
+            tileW: 180, tileH: 34, expandProgress: 1, scaleFactor: 1, iconPx: logical768,
+        });
+        assert.equal(state768.visible, true);
+        assert.equal(state768.scale, 1);
+        assert.equal(state768.opacity, 255);
+        assert.equal(state768.y, 7);
+
+        // 1080p/1440p stacked row (tileH=18) -> clamped min even 12px icon, exact scale 1 at rest
+        const logicalStacked = computeMinimapSettledIconLogicalSize({ tileW: 160, tileH: 18, scaleFactor: 1 });
+        assert.equal(logicalStacked, MINIMAP_MIN_ICON_SIZE);
+        const stateStacked = computeMinimapIconState({
+            tileW: 160, tileH: 18, expandProgress: 1, scaleFactor: 1, iconPx: logicalStacked,
+        });
+        assert.equal(stateStacked.visible, true);
+        assert.equal(stateStacked.scale, 1);
+        assert.equal(stateStacked.y, 3);
+
+        // HiDPI 2x theme scaleFactor produces the same logical icon size as 1x
+        const logical2x = computeMinimapSettledIconLogicalSize({ tileW: 360, tileH: 68, scaleFactor: 2 });
+        assert.equal(logical2x, 20);
+        const state2x = computeMinimapIconState({
+            tileW: 360, tileH: 68, expandProgress: 1, scaleFactor: 2, iconPx: logical2x * 2,
+        });
+        assert.equal(state2x.scale, 1);
+        assert.equal(state2x.y, 14);
+
+        // Very large tile clamps cleanly at MINIMAP_BASE_ICON_SIZE (28)
+        assert.equal(
+            computeMinimapSettledIconLogicalSize({ tileW: 400, tileH: 100, scaleFactor: 1 }),
+            MINIMAP_BASE_ICON_SIZE
+        );
+    });
+});
+
+describe('alignLocalPointToPhysicalGrid', () => {
+    it('snaps fractional ancestor stage origins to physical pixels at 1x, 1.25x, 1.5x, and 2x', () => {
+        // 1080p @ 1x with GNOME WorkspacesDisplay thumbnails fractional Y = 160.3984375
+        const p1 = alignLocalPointToPhysicalGrid({
+            localX: 340,
+            localY: 676,
+            parentStageX: 0,
+            parentStageY: 160.3984375,
+            physicalScale: 1,
+        });
+        assert.equal(p1.x, 340);
+        assert.ok(Math.abs((160.3984375 + p1.y) - 836) < 1e-6);
+
+        // 1.25x fractional scale: stage * 1.25 must be an exact integer
+        const p125 = alignLocalPointToPhysicalGrid({
+            localX: 101,
+            localY: 500,
+            parentStageX: 12.2,
+            parentStageY: 138.80078125,
+            physicalScale: 1.25,
+        });
+        const stageX125 = (12.2 + p125.x) * 1.25;
+        const stageY125 = (138.80078125 + p125.y) * 1.25;
+        assert.ok(Math.abs(stageX125 - Math.round(stageX125)) < 1e-6);
+        assert.ok(Math.abs(stageY125 - Math.round(stageY125)) < 1e-6);
+
+        // 1.5x fractional scale: odd local X snaps onto 1/1.5 physical pixel grid
+        const p15 = alignLocalPointToPhysicalGrid({
+            localX: 101,
+            localY: 676,
+            parentStageX: 0,
+            parentStageY: 160.3984375,
+            physicalScale: 1.5,
+        });
+        const stageX15 = (0 + p15.x) * 1.5;
+        const stageY15 = (160.3984375 + p15.y) * 1.5;
+        assert.ok(Math.abs(stageX15 - Math.round(stageX15)) < 1e-6);
+        assert.ok(Math.abs(stageY15 - Math.round(stageY15)) < 1e-6);
+
+        // 2x HiDPI scale: stage * 2 must be an exact integer
+        const p2 = alignLocalPointToPhysicalGrid({
+            localX: 340,
+            localY: 676,
+            parentStageX: 0,
+            parentStageY: 160.3984375,
+            physicalScale: 2,
+        });
+        const stageY2 = (160.3984375 + p2.y) * 2;
+        assert.ok(Math.abs(stageY2 - Math.round(stageY2)) < 1e-6);
+    });
+
+    it('falls back safely to input local coordinates on invalid scale or non-finite values', () => {
+        assert.deepEqual(
+            alignLocalPointToPhysicalGrid({
+                localX: 15, localY: 25, parentStageX: 10.4, parentStageY: 20.6, physicalScale: 0,
+            }),
+            { x: 15, y: 25 }
+        );
+        assert.deepEqual(
+            alignLocalPointToPhysicalGrid({
+                localX: 15, localY: 25, parentStageX: NaN, parentStageY: 20.6, physicalScale: 1,
+            }),
+            { x: 15, y: 25.4 }
+        );
     });
 });
 

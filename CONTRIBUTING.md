@@ -10,19 +10,22 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
 - **`shared/`**: Data/GSettings helpers shared by both `extension.js` and `prefs.js` (must not import Shell/Clutter/Meta/St or Gtk/Adw):
   - `shared/schema.js` — pure-JS centralized extension slug, GSettings schema IDs, DConf paths, config dir name, and shared GSettings key names (`PREFS_SELECTED_WORKSPACE_KEY`).
   - `shared/settings.js`, `shared/workspace.js`, `shared/acceleratorparse.js`, `shared/lib.js`.
-- **`core/`**: Pure-JS state/signal primitives, window lifecycle helpers, and modular Blur my Shell compatibility:
-  - `core/windowState.js`, `core/signals.js`, `core/utils.js`, `core/windowStabilizer.js`.
+- **`core/`**: Pure-JS state/signal/multimonitor helpers, window lifecycle helpers, and modular Blur my Shell compatibility:
+  - `core/windowState.js` (pure JS), `core/signals.js` (pure JS), `core/displayConfigController.js` (pure JS), `core/pointerWarpGuard.js` (pure JS), `core/sessionSnapshot.js` (pure JS), `core/windowStabilizerGuards.js` (pure JS), `core/utils.js`, `core/windowStabilizer.js`.
   - `core/blurCompatParams.js` (pure JS), `core/bmsPipelineDelegate.js`, `core/blurCompat.js` (facade/orchestrator).
   - `core/blur/` (strict DAG, 0 cycles): `blurShaders.js`, `blurEffects.js`, `bmsAdapter.js`, `blurCacheManager.js`, `blurOverview.js`, `blurDesktop.js`.
 - **`niri/`**: Analytical spring motion engine, GPU shaders, and modular manual resize transitions:
   - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
-- **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, interactive mini-minimap, resize transitions, and DnD:
-  - `overview/dropTarget.js` (pure JS), `overview/overviewMotionMath.js` (pure JS), `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`, `overview/stripState.js`, `overview/overviewSlotMotion.js`, `overview/overviewResize.js`, `overview/overviewDnd.js`, `overview/overviewLayout.js`.
-- **`tiling/`**: Core scrollable tiling engine split into a facade and focused submodules (`tiling/tiling.js`, `tiling/constants.js` pure JS, `tiling/windowPredicates.js`, `tiling/viewport.js`, `tiling/resizeCommands.js`, `tiling/windowCommands.js`, `tiling/windowLifecycle.js`, `tiling/spaceLayout.js`, `tiling/space.js`, `tiling/spaces.js`), plus `tiling/scratch.js`, `tiling/grab.js`, `tiling/navigator.js`, and `tiling/app.js`.
+- **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, interactive mini-minimap, resize transitions, and window/app DnD (strict DAG, 0 cycles):
+  - Pure-JS math/state: `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`.
+  - Layout strategies: `overview/unalignedLayout.js`, `overview/overviewLayout.js`.
+  - Strip state & visual controllers: `overview/stripScrollController.js`, `overview/stripState.js`, `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`.
+  - Motion, resize & DnD orchestration: `overview/overviewSlotMotion.js`, `overview/overviewResize.js`, `overview/overviewAppDnd.js`, `overview/overviewWindowDnd.js`, `overview/overviewDnd.js` (facade/orchestrator).
+- **`tiling/`**: Core scrollable tiling engine split into a facade and focused submodules (`tiling/tiling.js`, `tiling/constants.js` pure JS, `tiling/windowPredicates.js`, `tiling/viewport.js`, `tiling/resizeCommands.js`, `tiling/windowCommands.js`, `tiling/windowLifecycle.js`, `tiling/spaceLayout.js`, `tiling/space.js`, `tiling/spaces.js`), plus `tiling/scratch.js`, `tiling/grabMath.js` (pure JS), `tiling/grab.js`, `tiling/navigator.js`, and `tiling/app.js`.
 - **`ui/`**: Topbar menu/workspace pill, tiling minimap, edge stack overlays, live Alt-Tab, and workspace backgrounds.
 - **`shell/`**: Reversible Shell/Mutter monkey patches (`shell/patches.js` with scope tracking), keybindings, gestures, and local pointer watcher.
 - **`prefs/`**: GTK4/Adwaita preferences panes and `.ui` templates.
-- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`niri/math.js`, `niri/resizeMath.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `tiling/constants.js`, `shared/schema.js`).
+- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`, `tiling/constants.js`, `tiling/grabMath.js`).
 - **`scripts/`**: Static verification (`scripts/check.sh`, `scripts/check-graph.mjs`).
 
 ## Development & Verification Workflow
@@ -65,7 +68,7 @@ make release
 - Keep `disable()` **100% synchronous** (`async disable()` is rejected by GNOME Shell).
 - Never create timers, signals, `Gio.Settings` instances, actors, or `global.*` hooks at module top-level or in `Extension`/`ExtensionPreferences` constructors.
 - Clean up every `GLib.timeout_add`/`idle_add`, `Meta.Later` (`later_add`), signal handler, Clutter timeline/effect, and prototype override in `disable()`.
-- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `tiling/constants.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
+- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`, `tiling/constants.js`, `tiling/grabMath.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
 
 ## Extension Identity & GType Invariants
 

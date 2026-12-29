@@ -25,6 +25,7 @@ export class OverviewMinimap {
         this._minimapColumnsBox = null;
         this._minimapViewport = null;
         this._minimapPanGesture = null;
+        this._minimapPanGestureSignalIds = [];
         this._minimapDragging = false;
         this._minimapDragOffsetX = 0;
         this._minimapTopologyKey = '';
@@ -98,6 +99,7 @@ export class OverviewMinimap {
             this._minimapColumnsBox = null;
             this._minimapViewport = null;
             this._minimapPanGesture = null;
+            this._minimapPanGestureSignalIds = [];
             this._minimapTrackDestroyId = 0;
             this._minimapScrollId = 0;
             this._minimapTopologyKey = '';
@@ -123,43 +125,45 @@ export class OverviewMinimap {
             begin_threshold: 0,
             required_button: Clutter.BUTTON_PRIMARY,
         });
-        gesture.connect('may-recognize', () => {
-            return Boolean(
-                Main.overview.visible &&
-                !this._host.isDragActive() &&
-                this._state.canScroll() &&
-                this._minimapTrack?.visible &&
-                this._host.isPaperStripLayout(this._state.workspace?._container?.layout_manager)
-            );
-        });
-        gesture.connect('recognize', () => {
-            this._state.markUserScrolled();
-            this._minimapDragging = true;
-            this._minimapTrack?.add_style_pseudo_class('active');
-            const coords = gesture.get_centroid();
-            const x = coords?.x ?? 0;
-            const { thumbLeft, thumbW } = this._minimapLayout;
-            if (x >= thumbLeft - 4 && x <= thumbLeft + thumbW + 4) {
-                this._state.stopScroll();
-                this._minimapDragOffsetX = clamp(x - thumbLeft, 0, thumbW);
-            } else {
-                this._minimapDragOffsetX = thumbW / 2;
-                this._applyPointerX(x, true);
-            }
-        });
-        gesture.connect('pan-update', () => {
-            if (!this._minimapDragging)
-                return;
-            const coords = gesture.get_centroid();
-            if (coords)
-                this._applyPointerX(coords.x, false);
-        });
         const endPan = () => {
             this._minimapDragging = false;
             this._minimapTrack?.remove_style_pseudo_class('active');
         };
-        gesture.connect('end', endPan);
-        gesture.connect('cancel', endPan);
+        this._minimapPanGestureSignalIds = [
+            gesture.connect('may-recognize', () => {
+                return Boolean(
+                    Main.overview.visible &&
+                    !this._host.isDragActive() &&
+                    this._state.canScroll() &&
+                    this._minimapTrack?.visible &&
+                    this._host.isPaperStripLayout(this._state.workspace?._container?.layout_manager)
+                );
+            }),
+            gesture.connect('recognize', () => {
+                this._state.markUserScrolled();
+                this._minimapDragging = true;
+                this._minimapTrack?.add_style_pseudo_class('active');
+                const coords = gesture.get_centroid();
+                const x = coords?.x ?? 0;
+                const { thumbLeft, thumbW } = this._minimapLayout;
+                if (x >= thumbLeft - 4 && x <= thumbLeft + thumbW + 4) {
+                    this._state.stopScroll();
+                    this._minimapDragOffsetX = clamp(x - thumbLeft, 0, thumbW);
+                } else {
+                    this._minimapDragOffsetX = thumbW / 2;
+                    this._applyPointerX(x, true);
+                }
+            }),
+            gesture.connect('pan-update', () => {
+                if (!this._minimapDragging)
+                    return;
+                const coords = gesture.get_centroid();
+                if (coords)
+                    this._applyPointerX(coords.x, false);
+            }),
+            gesture.connect('end', endPan),
+            gesture.connect('cancel', endPan),
+        ];
         track.add_action(gesture);
         this._minimapPanGesture = gesture;
 
@@ -354,6 +358,9 @@ export class OverviewMinimap {
             if (this._minimapPanGesture) {
                 const gesture = this._minimapPanGesture;
                 this._minimapPanGesture = null;
+                for (const id of this._minimapPanGestureSignalIds)
+                    gesture.disconnect(id);
+                this._minimapPanGestureSignalIds = [];
                 if (gesture.get_actor() === track)
                     track.remove_action(gesture);
             }

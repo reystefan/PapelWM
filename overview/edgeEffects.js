@@ -260,6 +260,25 @@ export class StripEdgeEffects {
             this.clearEdgeFadeForPreview(preview);
     }
 
+    _syncChromeActorFade(preview, kind, actor, slotLeft, slotWidth, extraParams, edgeContext) {
+        const fade = actor && actor.visible
+            ? computeChromeEdgeFadeParams({
+                kind,
+                slotLeft,
+                slotWidth,
+                actorWidth: resolveChromeActorWidth(actor, slotWidth),
+                ...extraParams,
+                ...edgeContext,
+            })
+            : null;
+        if (fade) {
+            this._applyActorEffect(preview, kind, actor, fade);
+            return true;
+        }
+        this._clearActorEffect(preview, kind);
+        return false;
+    }
+
     syncEdgeFades(slots = null) {
         const lm = this._state.workspace?._container?.layout_manager;
         if (Settings.prefs?.overview_edge_fade === false ||
@@ -318,6 +337,14 @@ export class StripEdgeEffects {
 
         const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const fadePx = clamp(this._state.area.width * 0.08, 40 * scaleFactor, 110 * scaleFactor);
+        const edgeContext = {
+            cardLeft,
+            cardRight,
+            fadePx,
+            hasLeftOverflow,
+            hasRightOverflow,
+            strength: fadeStrength,
+        };
         const activeDrag = this._host.getActiveDrag();
         const trackedPreviews = new Set();
         const activePreviews = new Set();
@@ -342,18 +369,11 @@ export class StripEdgeEffects {
                 let hasAnyFade = false;
 
                 const windowTarget = preview.window_container ?? preview;
-                const windowFade = windowTarget
-                    ? computeHorizontalEdgeFadeParams({
-                        left: slotLeft,
-                        width: slotW,
-                        cardLeft,
-                        cardRight,
-                        fadePx,
-                        hasLeftOverflow,
-                        hasRightOverflow,
-                        strength: fadeStrength,
-                    })
-                    : null;
+                const windowFade = computeHorizontalEdgeFadeParams({
+                    left: slotLeft,
+                    width: slotW,
+                    ...edgeContext,
+                });
                 if (windowFade) {
                     this._applyActorEffect(preview, 'window', windowTarget, windowFade);
                     hasAnyFade = true;
@@ -362,72 +382,32 @@ export class StripEdgeEffects {
                 }
 
                 const iconActor = preview._icon;
-                const iconFade = iconActor && iconActor.visible
-                    ? computeChromeEdgeFadeParams({
-                        kind: 'icon',
-                        slotLeft,
-                        slotWidth: slotW,
-                        actorWidth: resolveChromeActorWidth(iconActor, slotW),
-                        scaleX: iconActor.scale_x,
-                        cardLeft,
-                        cardRight,
-                        fadePx,
-                        hasLeftOverflow,
-                        hasRightOverflow,
-                        strength: fadeStrength,
-                    })
-                    : null;
-                if (iconFade) {
-                    this._applyActorEffect(preview, 'icon', iconActor, iconFade);
+                if (this._syncChromeActorFade(
+                    preview, 'icon', iconActor, slotLeft, slotW,
+                    iconActor ? { scaleX: iconActor.scale_x } : null,
+                    edgeContext
+                )) {
                     hasAnyFade = true;
-                } else {
-                    this._clearActorEffect(preview, 'icon');
                 }
 
                 const closeActor = preview._closeButton;
-                const closeFade = closeActor && closeActor.visible
-                    ? computeChromeEdgeFadeParams({
-                        kind: 'closeButton',
-                        slotLeft,
-                        slotWidth: slotW,
-                        actorWidth: resolveChromeActorWidth(closeActor, slotW),
-                        closeButtonSide: preview._closeButtonSide === St.Side.LEFT ? 'left' : 'right',
-                        translationX: closeActor.translation_x,
-                        cardLeft,
-                        cardRight,
-                        fadePx,
-                        hasLeftOverflow,
-                        hasRightOverflow,
-                        strength: fadeStrength,
-                    })
-                    : null;
-                if (closeFade) {
-                    this._applyActorEffect(preview, 'closeButton', closeActor, closeFade);
+                if (this._syncChromeActorFade(
+                    preview, 'closeButton', closeActor, slotLeft, slotW,
+                    closeActor
+                        ? {
+                            closeButtonSide: preview._closeButtonSide === St.Side.LEFT ? 'left' : 'right',
+                            translationX: closeActor.translation_x,
+                        }
+                        : null,
+                    edgeContext
+                )) {
                     hasAnyFade = true;
-                } else {
-                    this._clearActorEffect(preview, 'closeButton');
                 }
 
-                const titleActor = preview._title;
-                const titleFade = titleActor && titleActor.visible
-                    ? computeChromeEdgeFadeParams({
-                        kind: 'title',
-                        slotLeft,
-                        slotWidth: slotW,
-                        actorWidth: resolveChromeActorWidth(titleActor, slotW),
-                        cardLeft,
-                        cardRight,
-                        fadePx,
-                        hasLeftOverflow,
-                        hasRightOverflow,
-                        strength: fadeStrength,
-                    })
-                    : null;
-                if (titleFade) {
-                    this._applyActorEffect(preview, 'title', titleActor, titleFade);
+                if (this._syncChromeActorFade(
+                    preview, 'title', preview._title, slotLeft, slotW, null, edgeContext
+                )) {
                     hasAnyFade = true;
-                } else {
-                    this._clearActorEffect(preview, 'title');
                 }
 
                 if (hasAnyFade)

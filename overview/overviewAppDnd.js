@@ -20,7 +20,7 @@ let activeAppDrag = null;
 let host = null;
 
 function isFeatureEnabled() {
-    return Boolean(queue && extSettings && extSettings.get_boolean(SETTING_KEY));
+    return Boolean(host && queue && extSettings && extSettings.get_boolean(SETTING_KEY));
 }
 
 function getLaunchableApp(source) {
@@ -31,12 +31,44 @@ function getLaunchableApp(source) {
 }
 
 function clearWorkspaceFeedback(workspace, immediate) {
-    const state = host?.getWorkspaceStates()?.get(workspace);
+    if (!host)
+        return;
+    const state = host.getWorkspaceStates()?.get(workspace);
     if (!state)
         return;
-    state._zoomFrozenValue = null;
+    state.unfreezeZoom();
     state.clearDragFeedback(immediate);
     state.syncMinimapInteractivity();
+}
+
+function resolveAppDropContext(workspace, source, { clearOnReject = false } = {}) {
+    if (!isFeatureEnabled())
+        return null;
+    const app = getLaunchableApp(source);
+    if (!app)
+        return null;
+
+    const targetSpace = workspace.metaWorkspace
+        ? host.getSpaces()?.spaceOf(workspace.metaWorkspace)
+        : null;
+    if (!canHandleOverviewAppDrop({
+        enabled: true,
+        hasTargetSpace: Boolean(targetSpace),
+        targetSpaceMonitorIndex: targetSpace?.monitor?.index,
+        cardMonitorIndex: workspace.monitorIndex,
+        isPaperStripCard: host.isPaperStripWorkspace(workspace),
+        onlyScratchInOverview: host.isOnlyScratchInOverview(),
+    })) {
+        if (clearOnReject && activeAppDrag?.currentWorkspace)
+            onDragMotionTargetChanged(null);
+        return null;
+    }
+
+    const state = host.getOrCreateWorkspaceState(workspace);
+    if (!state)
+        return null;
+
+    return { app, targetSpace, state };
 }
 
 function isTargetSpaceValid(entry, spaces) {
@@ -139,31 +171,10 @@ export function onDragMotionTargetChanged(hoveredWorkspace) {
 }
 
 export function handleDragOver(workspace, source, _actor, _x, _y, _time) {
-    if (!isFeatureEnabled())
+    const ctx = resolveAppDropContext(workspace, source, { clearOnReject: true });
+    if (!ctx)
         return null;
-    const app = getLaunchableApp(source);
-    if (!app)
-        return null;
-
-    const targetSpace = workspace.metaWorkspace
-        ? host?.getSpaces()?.spaceOf(workspace.metaWorkspace)
-        : null;
-    if (!canHandleOverviewAppDrop({
-        enabled: true,
-        hasTargetSpace: Boolean(targetSpace),
-        targetSpaceMonitorIndex: targetSpace?.monitor?.index,
-        cardMonitorIndex: workspace.monitorIndex,
-        isPaperStripCard: Boolean(host?.isPaperStripWorkspace(workspace)),
-        onlyScratchInOverview: Boolean(host?.isOnlyScratchInOverview()),
-    })) {
-        if (activeAppDrag?.currentWorkspace)
-            onDragMotionTargetChanged(null);
-        return null;
-    }
-
-    const state = host.getOrCreateWorkspaceState(workspace);
-    if (!state)
-        return null;
+    const { app, targetSpace, state } = ctx;
 
     // Lazy-init supports third-party docks (e.g. Dash to Dock) that skip item-drag-begin.
     if (activeAppDrag?.currentWorkspace && activeAppDrag.currentWorkspace !== workspace)
@@ -179,8 +190,7 @@ export function handleDragOver(workspace, source, _actor, _x, _y, _time) {
         activeAppDrag.currentWorkspace = workspace;
     }
 
-    if (state._zoomFrozenValue === null)
-        state._zoomFrozenValue = state.zoomFactor;
+    state.freezeZoom();
     state.syncMinimapInteractivity();
 
     const container = workspace._container;
@@ -201,29 +211,10 @@ export function handleDragOver(workspace, source, _actor, _x, _y, _time) {
 }
 
 export function acceptDrop(workspace, source, actor, x, y, time, origAcceptDrop) {
-    if (!isFeatureEnabled())
+    const ctx = resolveAppDropContext(workspace, source);
+    if (!ctx)
         return null;
-    const app = getLaunchableApp(source);
-    if (!app)
-        return null;
-
-    const targetSpace = workspace.metaWorkspace
-        ? host?.getSpaces()?.spaceOf(workspace.metaWorkspace)
-        : null;
-    if (!canHandleOverviewAppDrop({
-        enabled: true,
-        hasTargetSpace: Boolean(targetSpace),
-        targetSpaceMonitorIndex: targetSpace?.monitor?.index,
-        cardMonitorIndex: workspace.monitorIndex,
-        isPaperStripCard: Boolean(host?.isPaperStripWorkspace(workspace)),
-        onlyScratchInOverview: Boolean(host?.isOnlyScratchInOverview()),
-    })) {
-        return null;
-    }
-
-    const state = host.getOrCreateWorkspaceState(workspace);
-    if (!state)
-        return null;
+    const { app, targetSpace, state } = ctx;
 
     state.syncEmptyCardGeometry(targetSpace);
     let resolvedTarget = state.dropTarget;
@@ -242,7 +233,7 @@ export function acceptDrop(workspace, source, actor, x, y, time, origAcceptDrop)
     if (activeAppDrag?.currentWorkspace && activeAppDrag.currentWorkspace !== workspace)
         clearWorkspaceFeedback(activeAppDrag.currentWorkspace, true);
     activeAppDrag = null;
-    state._zoomFrozenValue = null;
+    state.unfreezeZoom();
     state.clearDragFeedback(true);
     state.syncMinimapInteractivity();
 

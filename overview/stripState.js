@@ -1,12 +1,10 @@
-import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
-import { NIRI_PRESETS } from '../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
+import { animationsAllowed } from '../niri/driver.js';
 import {
     clamp,
     workspaceToStrip as stripFromWorkspaceCoords,
@@ -15,42 +13,21 @@ import {
 import { OverviewMinimap } from './overviewMinimap.js';
 import { StripEdgeEffects } from './edgeEffects.js';
 import { StripDragFeedback } from './dragFeedback.js';
+import { StripScrollController } from './stripScrollController.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
 import {
     MAX_ZOOM,
-    USER_MIN_ZOOM,
-    classifyOverviewScrollEvent,
-    computeAnchoredZoomScroll,
     computeEmptyStripGeometry,
     computeEnsureWindowScroll,
-    computeStripScrollBounds,
-    createScrollClassifierState,
-    resetScrollClassifierState,
 } from './overviewScrollMath.js';
 
-const OVERVIEW_SCROLL_PROP = '_niri_overview_scroll';
-const OVERVIEW_ZOOM_PROP = '_niri_overview_zoom';
 const FOLLOW_RESIZE_WINDOW_MS = 500;
 
-const SCROLL_DIRECTIONS = {
-    [Clutter.ScrollDirection.UP]: 'up',
-    [Clutter.ScrollDirection.DOWN]: 'down',
-    [Clutter.ScrollDirection.LEFT]: 'left',
-    [Clutter.ScrollDirection.RIGHT]: 'right',
-    [Clutter.ScrollDirection.SMOOTH]: 'smooth',
-};
-
-const SCROLL_SOURCES = {
-    [Clutter.ScrollSource.WHEEL]: 'wheel',
-    [Clutter.ScrollSource.FINGER]: 'finger',
-    [Clutter.ScrollSource.CONTINUOUS]: 'continuous',
-};
-
 /**
- * Per-Workspace Overview strip state managing coordinates, scroll/zoom springs,
- * Clutter input controllers, and composition of minimap, edge effects, and DnD feedback.
+ * Per-Workspace Overview strip state managing geometry, coordinates, window-visibility
+ * tracking, and composition of scroll/zoom input, minimap, edge effects, and DnD feedback.
  */
 export class WorkspaceStripState {
     constructor(workspace, host) {
@@ -90,25 +67,21 @@ export class WorkspaceStripState {
         this.dragFeedback = new StripDragFeedback(this, host);
         this.edgeEffects = new StripEdgeEffects(this, host);
         this.minimap = new OverviewMinimap(this, host);
+        this.scrollController = new StripScrollController(this, host);
 
         this._pendingEnsureWindow = null;
         this._followWindow = null;
         this._followUntilUs = 0;
         this._userScrolled = false;
 
-        // Scroll state driven by NiriMotionDriver
+        // Scroll state driven by StripScrollController
         this.scrollX = 0;
         this._scrollTarget = 0;
-        this._panStartScrollX = 0;
-        this._scrollClassifier = createScrollClassifierState();
 
-        // Clutter 51 input controllers and signal handles
-        this._workspaceDestroyed = false;
+        // Signal handles owned by WorkspaceStripState
         this._container = null;
         this._containerDestroyId = 0;
         this._stateAdj = null;
-        this._scrollEventId = 0;
-        this._panGesture = null;
         this._destroyId = 0;
         this._stateValueId = 0;
         this._allocationId = 0;
@@ -131,55 +104,27 @@ export class WorkspaceStripState {
         return this.dragFeedback.getIndicatorLayer();
     }
 
+    freezeZoom() {
+        if (this._zoomFrozenValue === null)
+            this._zoomFrozenValue = this.zoomFactor;
+    }
+
+    unfreezeZoom() {
+        this._zoomFrozenValue = null;
+    }
+
+    isZoomFrozen() {
+        return this._zoomFrozenValue !== null;
+    }
+
     _attachControllers() {
         const wsActor = this.workspace;
         if (!wsActor)
             return;
 
-        // Attach to Workspace._container (reactive) because Workspace itself has reactive: false.
-        const container = this._container;
-        if (container) {
-            this._scrollEventId = container.connect(
-                'scroll-event',
-                (_actor, event) => this.handleScrollEvent(event)
-            );
-
-            this._panGesture = new Clutter.PanGesture({
-                pan_axis: Clutter.PanAxis.X,
-                begin_threshold: 4,
-                required_button: Clutter.BUTTON_SECONDARY,
-            });
-            this._panGesture.connect('may-recognize', () => {
-                return Boolean(
-                    Main.overview.visible &&
-                    !Main.overview.closing &&
-                    !this._host.isDragActive() &&
-                    this.canScroll() &&
-                    this._host.isPaperStripLayout(container.layout_manager)
-                );
-            });
-            this._panGesture.connect('recognize', () => {
-                this.markUserScrolled();
-                this.stopScroll();
-                this._panStartScrollX = this.scrollX;
-            });
-            this._panGesture.connect('pan-update', gesture => {
-                const delta = gesture.get_accumulated_delta();
-                if (!delta)
-                    return;
-                const stripDelta = -delta.get_x() / Math.max(0.1, this.scale);
-                this.setScrollImmediate(this._panStartScrollX + stripDelta);
-            });
-            // CAPTURE phase beats WindowPreview's St.DndStartGesture/ClickGesture on secondary button.
-            container.add_action_full(
-                'papelwm-overview-pan',
-                Clutter.EventPhase.CAPTURE,
-                this._panGesture
-            );
-        }
+        this.scrollController.attachToContainer(this._container);
 
         this._destroyId = wsActor.connect('destroy', () => {
-            this._workspaceDestroyed = true;
             this._destroyId = 0;
             this.destroy();
             this._host.onWorkspaceDestroyed(wsActor);
@@ -199,7 +144,7 @@ export class WorkspaceStripState {
             this._containerDestroyId = 0;
             this._allocationId = 0;
             this._hasClipId = 0;
-            this._scrollEventId = 0;
+            this.scrollController.onContainerDestroyed();
         });
 
         if (stateAdj) {
@@ -273,17 +218,8 @@ export class WorkspaceStripState {
         return null;
     }
 
-    _scrollByStripDelta(scrollDelta) {
-        const container = this.workspace?._container;
-        const baseTarget = NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)
-            ? this._scrollTarget
-            : this.scrollX;
-        const nextTarget = clamp(baseTarget + scrollDelta, this.minScrollX, this.maxScrollX);
-        this.animateScrollTo(nextTarget);
-    }
-
     resetScrollGestureState() {
-        resetScrollClassifierState(this._scrollClassifier);
+        this.scrollController.resetScrollGestureState();
     }
 
     resetZoomBounds() {
@@ -292,278 +228,36 @@ export class WorkspaceStripState {
         this.rightChromeInset = 0;
     }
 
-    _applyZoomDelta(zoomDelta) {
-        if (Math.abs(zoomDelta) <= 0.0001)
-            return;
-
-        const maxZoom = clamp(this.maxZoom ?? MAX_ZOOM, USER_MIN_ZOOM, MAX_ZOOM);
-        const baseZoom = clamp(this._zoomTarget ?? this.zoomFactor, USER_MIN_ZOOM, maxZoom);
-        const nextZoom = clamp(baseZoom + zoomDelta, USER_MIN_ZOOM, maxZoom);
-        if (Math.abs(nextZoom - baseZoom) <= 0.0001 && Math.abs(nextZoom - this.zoomFactor) <= 0.0001)
-            return;
-
-        let anchor = null;
-        const container = this.workspace?._container;
-        if (container && this.area.width > 0) {
-            const [stageX, stageY] = this._host.getPointerCoordsAndMods();
-            const [ok, xWs] = container.transform_stage_point(stageX, stageY);
-            if (ok) {
-                const fracX = clamp((xWs - this.area.x) / this.area.width, 0, 1);
-                const deskW = this.workAreaWidth || (this.area.width / Math.max(0.1, this.baseScale));
-                const { anchorStripX } = computeAnchoredZoomScroll({
-                    currentScrollX: this.scrollX,
-                    workAreaWidth: deskW,
-                    workAreaOffsetX: this.workAreaOffsetX ?? 0,
-                    currentZoom: this.zoomFactor,
-                    nextZoom,
-                    fracX,
-                });
-                anchor = { stripX: anchorStripX, fracX };
-            }
-        }
-        this._userZoom = nextZoom;
-        if (anchor) {
-            this.markUserScrolled();
-            this.stopScroll();
-        }
-        this.animateZoomTo(nextZoom, anchor);
-    }
-
     handleScrollEvent(event) {
-        if (!Main.overview.visible ||
-            Main.overview.closing ||
-            this._host.isDragActive() ||
-            !this._host.isPaperStripLayout(this.workspace?._container?.layout_manager)) {
-            return Clutter.EVENT_PROPAGATE;
-        }
-
-        const direction = SCROLL_DIRECTIONS[event.get_scroll_direction()];
-        if (!direction)
-            return Clutter.EVENT_PROPAGATE;
-
-        const source = SCROLL_SOURCES[event.get_scroll_source()] ?? 'unknown';
-        const mods = event.get_state();
-        const ctrlHeld = (mods & Clutter.ModifierType.CONTROL_MASK) !== 0;
-        const shiftHeld = (mods & Clutter.ModifierType.SHIFT_MASK) !== 0;
-        const [dx, dy] = direction === 'smooth' ? event.get_scroll_delta() : [0, 0];
-        const pointerEmulated = (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED) !== 0;
-        const finishFlags = direction === 'smooth' ? event.get_scroll_finish_flags() : 0;
-
-        const result = classifyOverviewScrollEvent(this._scrollClassifier, {
-            direction,
-            source,
-            dx,
-            dy,
-            ctrlHeld,
-            shiftHeld,
-            pointerEmulated,
-            finishFlags,
-            timeMs: event.get_time(),
-            canScroll: this.canScroll(),
-        });
-
-        switch (result.action) {
-        case 'zoom':
-            this._applyZoomDelta(result.delta);
-            return Clutter.EVENT_STOP;
-        case 'scroll':
-            this.markUserScrolled();
-            this._scrollByStripDelta(result.delta);
-            return Clutter.EVENT_STOP;
-        case 'stop':
-            return Clutter.EVENT_STOP;
-        default:
-            return Clutter.EVENT_PROPAGATE;
-        }
+        return this.scrollController.handleScrollEvent(event);
     }
 
-    animateScrollTo(target, { initialVelocity } = {}) {
-        const container = this.workspace?._container;
-        if (!container)
-            return;
-
-        const clamped = clamp(target, this.minScrollX, this.maxScrollX);
-        this._scrollTarget = clamped;
-
-        NiriDriver.animateSpring(
-            container,
-            OVERVIEW_SCROLL_PROP,
-            clamped,
-            NIRI_PRESETS.horizontalViewMovement,
-            {
-                from: this.scrollX,
-                initialVelocity,
-                onUpdate: val => {
-                    if (!this.workspace)
-                        return;
-                    this.scrollX = clamp(val, this.minScrollX, this.maxScrollX);
-                    this._host.invalidateStripSlots(this.workspace);
-                    if (this.dropTarget && this._host.getActiveDrag()?.currentWorkspace === this.workspace)
-                        this.dragFeedback.updateIndicatorGeometry(true);
-                },
-                onComplete: () => {
-                    if (!this.workspace)
-                        return;
-                    this.scrollX = clamp(this._scrollTarget, this.minScrollX, this.maxScrollX);
-                    this._host.invalidateStripSlots(this.workspace);
-                    if (this.dropTarget && this._host.getActiveDrag()?.currentWorkspace === this.workspace)
-                        this.dragFeedback.updateIndicatorGeometry(true);
-                },
-            }
-        );
+    animateScrollTo(target, options) {
+        this.scrollController.animateScrollTo(target, options);
     }
 
     stopScroll() {
-        const container = this.workspace?._container;
-        if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
-        this._scrollTarget = this.scrollX;
+        this.scrollController.stopScroll();
     }
 
     syncZoomFactor(targetAutoZoom, maxZoom = MAX_ZOOM) {
-        const effectiveMax = clamp(maxZoom, USER_MIN_ZOOM, MAX_ZOOM);
-        this.maxZoom = effectiveMax;
-        if (this._host.isDragActive() && this._zoomFrozenValue !== null)
-            return this._zoomFrozenValue;
-
-        this._autoZoom = clamp(targetAutoZoom, USER_MIN_ZOOM, effectiveMax);
-        if (this._userZoom !== null)
-            this._userZoom = clamp(this._userZoom, USER_MIN_ZOOM, effectiveMax);
-        const desired = this._userZoom !== null ? this._userZoom : this._autoZoom;
-        const container = this.workspace?._container;
-
-        if (!this._zoomInitialized || Main.overview.animationInProgress || !animationsAllowed() || !container) {
-            if (container)
-                NiriDriver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
-            this.zoomFactor = desired;
-            this._zoomTarget = desired;
-            if (!Main.overview.animationInProgress)
-                this._zoomInitialized = true;
-            return this.zoomFactor;
-        }
-
-        if (Math.abs(desired - this._zoomTarget) > 0.002)
-            this.animateZoomTo(desired);
-
-        return this.zoomFactor;
+        return this.scrollController.syncZoomFactor(targetAutoZoom, maxZoom);
     }
 
     animateZoomTo(targetZoom, anchor = null) {
-        const container = this.workspace?._container;
-        if (!container)
-            return;
-
-        const maxZoom = clamp(this.maxZoom ?? MAX_ZOOM, USER_MIN_ZOOM, MAX_ZOOM);
-        const clamped = clamp(targetZoom, USER_MIN_ZOOM, maxZoom);
-        this._zoomTarget = clamped;
-
-        const applyZoomStep = z => {
-            if (!this.workspace)
-                return;
-            const stepMax = clamp(this.maxZoom ?? MAX_ZOOM, USER_MIN_ZOOM, MAX_ZOOM);
-            this.zoomFactor = clamp(z, USER_MIN_ZOOM, stepMax);
-            if (this.baseScale > 0)
-                this.scale = this.baseScale * this.zoomFactor;
-
-            const deskW = this.workAreaWidth || (this.area.width / Math.max(0.1, this.baseScale));
-            const offsetX = this.workAreaOffsetX ?? 0;
-            const space = this._host.getSpaceForWorkspace(this.metaWorkspace);
-            const { minScrollX, maxScrollX } = computeStripScrollBounds({
-                totalStripWidth: this.totalStripWidth,
-                workAreaWidth: deskW,
-                workAreaOffsetX: offsetX,
-                zoomFactor: this.zoomFactor,
-                currentSpaceScrollX: -(space?.targetX ?? 0),
-                userScrolled: this._userScrolled,
-                centerFocusMode: this.centerFocusMode,
-                firstCol: this.virtualColumns[0] ?? null,
-                lastCol: this.virtualColumns[this.virtualColumns.length - 1] ?? null,
-                scale: this.scale,
-                leftChromeInset: this.leftChromeInset,
-                rightChromeInset: this.rightChromeInset,
-            });
-            this.minScrollX = minScrollX;
-            this.maxScrollX = maxScrollX;
-
-            if (anchor) {
-                const { scrollX } = computeAnchoredZoomScroll({
-                    currentScrollX: this.scrollX,
-                    workAreaWidth: deskW,
-                    workAreaOffsetX: offsetX,
-                    currentZoom: this.zoomFactor,
-                    nextZoom: this.zoomFactor,
-                    fracX: anchor.fracX,
-                    anchorStripX: anchor.stripX,
-                });
-                this.scrollX = clamp(scrollX, minScrollX, maxScrollX);
-                this._scrollTarget = this.scrollX;
-            } else {
-                this.scrollX = clamp(this.scrollX, minScrollX, maxScrollX);
-                this._scrollTarget = clamp(this._scrollTarget, minScrollX, maxScrollX);
-            }
-            this._host.invalidateStripSlots(this.workspace, false);
-            if (this.dropTarget && this._host.getActiveDrag()?.currentWorkspace === this.workspace)
-                this.dragFeedback.updateIndicatorGeometry(true);
-        };
-
-        NiriDriver.animateSpring(
-            container,
-            OVERVIEW_ZOOM_PROP,
-            clamped,
-            NIRI_PRESETS.overviewOpenClose,
-            {
-                from: this.zoomFactor,
-                onUpdate: val => applyZoomStep(val),
-                onComplete: () => applyZoomStep(this._zoomTarget),
-            }
-        );
+        this.scrollController.animateZoomTo(targetZoom, anchor);
     }
 
     stopZoom() {
-        const container = this.workspace?._container;
-        if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
-        this._zoomTarget = this.zoomFactor;
+        this.scrollController.stopZoom();
     }
 
     setScrollImmediate(x) {
-        const clamped = clamp(x, this.minScrollX, this.maxScrollX);
-        const container = this.workspace?._container;
-        if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
-        this.scrollX = clamped;
-        this._scrollTarget = clamped;
-        if (this.workspace) {
-            this._host.invalidateStripSlots(this.workspace);
-            if (this.dropTarget && this._host.getActiveDrag()?.currentWorkspace === this.workspace)
-                this.dragFeedback.updateIndicatorGeometry(true);
-        }
+        this.scrollController.setScrollImmediate(x);
     }
 
     clampScrollBounds() {
-        const container = this.workspace?._container;
-        this.scrollX = clamp(this.scrollX, this.minScrollX, this.maxScrollX);
-        const clampedTarget = clamp(this._scrollTarget, this.minScrollX, this.maxScrollX);
-        const targetOutOfBounds = Math.abs(clampedTarget - this._scrollTarget) > 0.5;
-        this._scrollTarget = clampedTarget;
-
-        if (!container)
-            return;
-        if (!this.canScroll()) {
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
-            return;
-        }
-        if (NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)) {
-            const activeTarget = NiriDriver.getTarget(container, OVERVIEW_SCROLL_PROP);
-            const activeOutOfBounds = activeTarget !== undefined &&
-                (activeTarget < this.minScrollX - 0.5 || activeTarget > this.maxScrollX + 0.5);
-            if (targetOutOfBounds || activeOutOfBounds) {
-                if (animationsAllowed() && Math.abs(clampedTarget - this.scrollX) > 0.5)
-                    this.animateScrollTo(clampedTarget);
-                else
-                    NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
-            }
-        }
+        this.scrollController.clampScrollBounds();
     }
 
     syncEmptyCardGeometry(space) {
@@ -634,9 +328,7 @@ export class WorkspaceStripState {
         const initialX = clamp(desiredX, this.minScrollX, this.maxScrollX);
         if (!Main.overview.animationInProgress)
             this.scrollInitialized = true;
-        const container = this.workspace?._container;
-        if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+        this.stopScroll();
         this.scrollX = initialX;
         this._scrollTarget = initialX;
     }
@@ -646,10 +338,7 @@ export class WorkspaceStripState {
         if (!span)
             return false;
 
-        const container = this.workspace?._container;
-        const isAnimating = Boolean(
-            container && NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)
-        );
+        const isAnimating = this.scrollController.isScrollAnimating();
         const currentRef = isAnimating ? this._scrollTarget : this.scrollX;
 
         const leftChromeStrip = this.scale > 0 ? this.leftChromeInset / this.scale : 0;
@@ -757,7 +446,7 @@ export class WorkspaceStripState {
     }
 
     syncPreviewSizeListeners(slots = null) {
-        if (!this.workspace || this._workspaceDestroyed)
+        if (!this.workspace)
             return;
 
         const activePreviews = new Set();
@@ -825,7 +514,7 @@ export class WorkspaceStripState {
     }
 
     _onPreviewSizeChanged(preview) {
-        if (!this.workspace || this._workspaceDestroyed || !Main.overview.visible || Main.overview.closing)
+        if (!this.workspace || !Main.overview.visible || Main.overview.closing)
             return;
         if (this._host.getActiveDrag()?.preview === preview)
             return;
@@ -889,15 +578,10 @@ export class WorkspaceStripState {
         }
         this._stateAdj = null;
 
+        this.scrollController.detachFromContainer(container);
+
         if (container) {
             this._container = null;
-            if (this._scrollEventId !== 0) {
-                const id = this._scrollEventId;
-                this._scrollEventId = 0;
-                container.disconnect(id);
-            }
-            if (this._panGesture && this._panGesture.get_actor() === container)
-                container.remove_action(this._panGesture);
             if (this._containerDestroyId !== 0) {
                 const id = this._containerDestroyId;
                 this._containerDestroyId = 0;
@@ -913,18 +597,12 @@ export class WorkspaceStripState {
                 this._hasClipId = 0;
                 container.disconnect(id);
             }
-        } else {
-            this._scrollEventId = 0;
         }
 
-        if (this.workspace && !this._workspaceDestroyed) {
-            if (this._destroyId !== 0) {
-                const id = this._destroyId;
-                this._destroyId = 0;
-                this.workspace.disconnect(id);
-            }
-        } else {
+        if (this.workspace && this._destroyId !== 0) {
+            const id = this._destroyId;
             this._destroyId = 0;
+            this.workspace.disconnect(id);
         }
 
         return lm;
@@ -935,23 +613,20 @@ export class WorkspaceStripState {
             OverviewResize.finishForWorkspace(this.workspace, { fromDisable: true });
             OverviewSlotMotion.finishForWorkspace(this.workspace);
         }
-        this.stopScroll();
-        this.stopZoom();
+        this.scrollController.destroy();
         this.dragFeedback.destroy();
         this.edgeEffects.destroy();
         this.minimap.destroy();
 
         const lm = this._detachSignalsAndActions();
 
-        if (retriggerNativeLayout && !this._workspaceDestroyed && lm && this._host.isPaperStripLayout(lm)) {
+        if (retriggerNativeLayout && lm && this._host.isPaperStripLayout(lm)) {
             lm._layout = null;
             lm._needsLayout = true;
             lm._lastBox = null;
             lm.layout_changed();
         }
 
-        this._panGesture = null;
-        resetScrollClassifierState(this._scrollClassifier);
         this.windowOffsets.clear();
         this.virtualColumns = [];
         this.floatingEntries = [];

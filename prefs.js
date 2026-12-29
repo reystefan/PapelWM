@@ -237,6 +237,7 @@ class SettingsWidget {
         percentValueChanged('overview_min_zoom_spin', 'overview-min-zoom');
         booleanStateChanged('overview-edge-fade');
         booleanStateChanged('overview-show-minimap');
+        booleanStateChanged('overview-app-drop-positioning');
         intValueChanged('minimap_shade_opacity_spin', 'minimap-shade-opacity');
 
         // tiling edge preview settings

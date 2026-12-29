@@ -784,6 +784,12 @@
         <summary>Show interactive strip minimap in GNOME Overview when scrollable</summary>
     </key>
 
+    <key type="b" name="overview-app-drop-positioning">
+        <default>true</default>
+        <summary>Choose window position when dragging apps from the dock in Overview</summary>
+        <description>Shows column and vertical stack drop targets when dragging an application icon from the dock onto a workspace card in GNOME Overview.</description>
+    </key>
+
     <key type="as" name="winprops">
         <default><![CDATA[[]]]></default>
         <summary>Array of winprops as (JSON) string objects</summary>

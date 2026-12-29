@@ -78,6 +78,7 @@ export function enable(extension) {
         'overview-min-zoom',
         'overview-edge-fade',
         'overview-show-minimap',
+        'overview-app-drop-positioning',
         'blur-my-shell-compat',
         'blur-my-shell-compat-failed',
         'blur-my-shell-auto-corner-radius',

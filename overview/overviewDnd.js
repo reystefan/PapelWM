@@ -14,6 +14,7 @@ import * as BlurCompat from '../core/blurCompat.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
+import * as OverviewAppDnd from './overviewAppDnd.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 import {
@@ -63,8 +64,8 @@ const stripHost = {
     getSpaceForWorkspace: metaWorkspace => host?.getSpaces()?.spaceOf(metaWorkspace) ?? null,
     laterAdd: (laterType, cb) => Utils.later_add(laterType, cb),
     isPaperStripLayout: layoutManager => isPaperStripLayout(layoutManager),
-    isDragActive: () => Boolean(activeDrag),
-    getActiveDrag: () => activeDrag,
+    isDragActive: () => Boolean(activeDrag || OverviewAppDnd.isAppDragActive()),
+    getActiveDrag: () => activeDrag ?? OverviewAppDnd.getActiveAppDrag(),
     getPointerCoordsAndMods: () => getPointerCoordsAndMods(),
     onWorkspaceDestroyed: ws => workspaceStates?.delete(ws),
 };
@@ -182,6 +183,7 @@ function restoreWindowPreviewToContainer(workspace, source, actor) {
 }
 
 function clearAllDragStates(immediate = false) {
+    OverviewAppDnd.clearActiveDrag(immediate);
     const prevSourceWs = activeDrag?.sourceWorkspace ?? null;
     let hasStateToClear = Boolean(activeDrag);
     if (!hasStateToClear && workspaceStates) {
@@ -272,12 +274,17 @@ export function consumePendingInterDrop(metaWindow, targetSpace) {
     return null;
 }
 
+export function consumePendingAppDrop(metaWindow, spaces) {
+    return OverviewAppDnd.consumePendingAppDrop(metaWindow, spaces);
+}
+
 export function notifySpaceTopologyChanged(space, metaWindow = null) {
     if (!workspaceStates || !space || Main.overview.closing)
         return;
+    const currentDrag = activeDrag ?? OverviewAppDnd.getActiveAppDrag();
     for (const [ws, state] of workspaceStates) {
         if (state.metaWorkspace === space.workspace && state.monitorIndex === space.monitor?.index) {
-            if (!activeDrag || activeDrag.currentWorkspace !== ws) {
+            if (!currentDrag || currentDrag.currentWorkspace !== ws) {
                 if (metaWindow)
                     state.requestEnsureWindow(metaWindow);
                 if (!shouldAnimate())
@@ -361,7 +368,8 @@ export function syncWindowAddedToOverview(space, metaWindow) {
             const lm = ws._container?.layout_manager;
             if (workspaceStates && lm && (isPaperStripLayout(lm) || !lm._layoutStrategy)) {
                 const state = getOrCreateWorkspaceState(ws);
-                if (state && (!activeDrag || activeDrag.currentWorkspace !== ws)) {
+                const currentDrag = activeDrag ?? OverviewAppDnd.getActiveAppDrag();
+                if (state && (!currentDrag || currentDrag.currentWorkspace !== ws)) {
                     state.requestEnsureWindow(metaWindow);
                     if (!shouldAnimate())
                         state.scrollInitialized = false;
@@ -398,7 +406,8 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
             lm.layout_frozen = false;
         }
         if (isPaperStripLayout(lm) && lm._workarea) {
-            if (!activeDrag && Main.overview.visible && !Main.overview.closing &&
+            if (!activeDrag && !OverviewAppDnd.isAppDragActive() &&
+                Main.overview.visible && !Main.overview.closing &&
                 !Main.overview.animationInProgress && shouldAnimate()) {
                 OverviewSlotMotion.captureWorkspaceSnapshot(workspace);
             }
@@ -474,14 +483,15 @@ function registerDragMonitor() {
     // Global DND monitor: clears local card feedback when pointer leaves the card (e.g. onto ThumbnailsBox)
     dragMonitor = {
         dragMotion: dragEvent => {
-            if (!activeDrag)
-                return DND.DragMotionResult.CONTINUE;
-
             const hoveredWs = findAncestorWorkspace(dragEvent.targetActor);
-            if (activeDrag.currentWorkspace && activeDrag.currentWorkspace !== hoveredWs) {
-                const prevState = workspaceStates.get(activeDrag.currentWorkspace);
-                prevState?.clearDragFeedback(false);
-                activeDrag.currentWorkspace = hoveredWs;
+            if (activeDrag) {
+                if (activeDrag.currentWorkspace && activeDrag.currentWorkspace !== hoveredWs) {
+                    const prevState = workspaceStates.get(activeDrag.currentWorkspace);
+                    prevState?.clearDragFeedback(false);
+                    activeDrag.currentWorkspace = hoveredWs;
+                }
+            } else if (OverviewAppDnd.isAppDragActive()) {
+                OverviewAppDnd.onDragMotionTargetChanged(hoveredWs);
             }
             return DND.DragMotionResult.CONTINUE;
         },
@@ -650,8 +660,14 @@ function registerDragOverrides() {
 
     installPrototypeOverride(Workspace.Workspace, 'handleDragOver', savedOrig => function(source, actor, x, y, time) {
         const orig = host?.getSavedPrototype(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
-        if (!workspaceStates || !source?.metaWindow)
+        if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
+        if (!source?.metaWindow) {
+            const appResult = OverviewAppDnd.handleDragOver(this, source, actor, x, y, time);
+            if (appResult !== null)
+                return appResult;
+            return orig.call(this, source, actor, x, y, time);
+        }
 
         const targetSpace = this.metaWorkspace ? host?.getSpaces()?.spaceOf(this.metaWorkspace) : null;
         if (isMismatchedMonitorWorkspaceCard({
@@ -696,8 +712,14 @@ function registerDragOverrides() {
 
     installPrototypeOverride(Workspace.Workspace, 'acceptDrop', savedOrig => function(source, actor, x, y, time) {
         const orig = host?.getSavedPrototype(Workspace.Workspace, 'acceptDrop') ?? savedOrig;
-        if (!workspaceStates || !source?.metaWindow)
+        if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
+        if (!source?.metaWindow) {
+            const appAccepted = OverviewAppDnd.acceptDrop(this, source, actor, x, y, time, orig);
+            if (appAccepted !== null)
+                return appAccepted;
+            return orig.call(this, source, actor, x, y, time);
+        }
 
         const targetSpace = this.metaWorkspace ? host?.getSpaces()?.spaceOf(this.metaWorkspace) : null;
         if (isMismatchedMonitorWorkspaceCard({
@@ -1035,6 +1057,16 @@ export function enable(_extension) {
         clampTargetRect: (mw, w, h) => host?.clampTargetRect(mw, w, h) ?? [Math.round(w), Math.round(h)],
     });
     OverviewResize.enable();
+    OverviewAppDnd.enable(_extension, {
+        getSpaces: () => host?.getSpaces() ?? null,
+        getOrCreateWorkspaceState,
+        getWorkspaceStates: () => workspaceStates,
+        isPaperStripWorkspace,
+        getPointerCoordsAndMods,
+        resolveDropTarget,
+        invalidateStripSlots,
+        isOnlyScratchInOverview: () => Boolean(extSettings?.get_boolean('only-scratch-in-overview')),
+    });
 
     connectSettingsSignals(_extension);
     registerDragMonitor();
@@ -1048,6 +1080,7 @@ export function enable(_extension) {
  * NiriAnimator tracks and Clutter.Timelines, destroys indicators, and unregisters overrides.
  */
 export function disable() {
+    OverviewAppDnd.disable();
     OverviewResize.disable();
     OverviewSlotMotion.disable();
     clearAllDragStates(true);

@@ -236,14 +236,41 @@ function startStabilizingWindow(metaWindow, actor) {
             });
         }),
     ]);
+    // Inactive workspaces in Mutter 51 may omit first-frame; fall back to
+    // committed frame/buffer geometry from size-changed/damaged signals.
+    const maybeStartHiddenFirstFrame = () => {
+        if (rec.firstFrameSeen || rec.revealing || rec.laterId)
+            return;
+        const space = resolveSpaceForWindow(metaWindow);
+        if (!space || Tiling.spaces?.isSpaceVisible(space))
+            return;
+        const frame = metaWindow.get_frame_rect();
+        const buffer = metaWindow.get_buffer_rect();
+        if (!hasCommittedWindowGeometry(frame.width, frame.height, buffer.width, buffer.height))
+            return;
+        rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            rec.laterId = 0;
+            if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)
+                onFirstFrame(rec);
+            return GLib.SOURCE_REMOVE;
+        });
+    };
+
     rec.signalIds.push([
         metaWindow,
-        metaWindow.connect('size-changed', () => checkConvergence(rec)),
+        metaWindow.connect('size-changed', () => {
+            maybeStartHiddenFirstFrame();
+            checkConvergence(rec);
+        }),
     ]);
     rec.signalIds.push([
         actor,
-        actor.connect('damaged', () => checkConvergence(rec)),
+        actor.connect('damaged', () => {
+            maybeStartHiddenFirstFrame();
+            checkConvergence(rec);
+        }),
     ]);
+    maybeStartHiddenFirstFrame();
 
     setStabilizeTimeout(rec, PRE_FIRST_FRAME_WATCHDOG_MS, () => {
         if (!rec.firstFrameSeen)
@@ -529,6 +556,16 @@ function scheduleTwoStageReveal(rec) {
         rec.laterId = 0;
     }
 
+    const space = resolveSpaceForWindow(rec.metaWindow);
+    if (space && !Tiling.spaces?.isSpaceVisible(space)) {
+        rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            rec.laterId = 0;
+            revealWindow(rec);
+            return GLib.SOURCE_REMOVE;
+        });
+        return;
+    }
+
     rec.laterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
         rec.laterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
             rec.laterId = 0;
@@ -591,6 +628,27 @@ function revealWindow(rec) {
 
     if (isOverviewOpen()) {
         finalizeWindowForOverview(metaWindow);
+        return;
+    }
+
+    if (!Tiling.spaces?.isSpaceVisible(space)) {
+        actor.opacity = 255;
+        actor.set_scale(1.0, 1.0);
+        metaWindow.clone.opacity = 255;
+        delete metaWindow.preferredWidth;
+        if (onStabilized)
+            onStabilized();
+        else
+            Tiling.ensureViewport(metaWindow, space, { force: true, animate: false });
+        space.layout(false, { ensure: false, skipMoveDone: true });
+        if (space._isAnimating) {
+            Main.layoutManager.untrackChrome(space.background);
+            space._isAnimating = false;
+        }
+        space.syncWindowFrames();
+        Tiling.animateWindow(metaWindow);
+        if (!space._visible && metaWindow.clone?.cloneActor)
+            metaWindow.clone.cloneActor.source = null;
         return;
     }
 

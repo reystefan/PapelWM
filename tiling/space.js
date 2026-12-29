@@ -43,6 +43,7 @@ import {
     layoutColumnSimple,
     layoutSpace,
     moveWindowInOverview,
+    insertNewWindowAtDropTarget,
     findBestVisibleWindow,
     syncWindowFrames,
     moveDoneSpace,
@@ -506,6 +507,10 @@ export class Space extends Array {
 
     moveWindowInOverview(metaWindow, target) {
         return moveWindowInOverview(this, metaWindow, target);
+    }
+
+    insertNewWindowAtDropTarget(metaWindow, target, options = {}) {
+        return insertNewWindowAtDropTarget(this, metaWindow, target, options);
     }
 
     queueLayout(animate = true, options = {}) {

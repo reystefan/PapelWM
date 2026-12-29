@@ -475,18 +475,9 @@ export function layoutSpace(space, animate = true, options = {}) {
     space.emit('layout', space);
 }
 
-/**
- * Atomically moves or vertically stacks a MetaWindow within `space` from the Overview.
- * Uses anchor windows (beforeWindow / anchorWindow) so hidden/skip-taskbar columns never shift indices.
- * @param {object} space
- * @param {Meta.Window} metaWindow
- * @param {{ kind: 'column' | 'stack', col: number, row?: number,
- *           beforeWindow?: Meta.Window | null, anchorWindow?: Meta.Window | null }} target
- * @returns {boolean}
- */
-export function moveWindowInOverview(space, metaWindow, target) {
+function placeWindowAtDropTarget(space, metaWindow, target) {
     if (!metaWindow || !target)
-        return false;
+        return null;
 
     if (space.isFloating(metaWindow))
         space.removeFloating(metaWindow);
@@ -558,17 +549,59 @@ export function moveWindowInOverview(space, metaWindow, target) {
     if (metaWindow.clone && metaWindow.clone.get_parent() !== space.cloneContainer)
         Utils.actor_reparent(metaWindow.clone, space.cloneContainer);
 
+    return { finalCol, customAllocators };
+}
+
+/**
+ * Atomically moves or vertically stacks a MetaWindow within `space` from the Overview.
+ * Uses anchor windows (beforeWindow / anchorWindow) so hidden/skip-taskbar columns never shift indices.
+ * @param {object} space
+ * @param {Meta.Window} metaWindow
+ * @param {{ kind: 'column' | 'stack', col: number, row?: number,
+ *           beforeWindow?: Meta.Window | null, anchorWindow?: Meta.Window | null }} target
+ * @returns {boolean}
+ */
+export function moveWindowInOverview(space, metaWindow, target) {
+    const placed = placeWindowAtDropTarget(space, metaWindow, target);
+    if (!placed)
+        return false;
+
     space.selectedWindow = metaWindow;
     WindowState.setOverviewFocusOverride(space, metaWindow);
 
-    const hasCustom = Object.keys(customAllocators).length > 0;
-    space.layout(false, hasCustom ? { customAllocators } : undefined);
+    const hasCustom = Object.keys(placed.customAllocators).length > 0;
+    space.layout(false, hasCustom ? { customAllocators: placed.customAllocators } : undefined);
 
     ensureViewport(metaWindow, space, { force: true, animate: false });
     space.syncWindowFrames();
     space.updateWindowPositionBar();
 
     return true;
+}
+
+/**
+ * Inserts a newly opened window into a column or vertical stack chosen in Overview.
+ * Populates `_targetWidth`, `_targetHeight`, and clone targets for WindowStabilizer.
+ */
+export function insertNewWindowAtDropTarget(space, metaWindow, target, {
+    animate = false,
+    skipMoveDone = false,
+} = {}) {
+    const placed = placeWindowAtDropTarget(space, metaWindow, target);
+    if (!placed)
+        return null;
+
+    const layoutOptions = {
+        consumePreferredWidth: false,
+        clampTargetX: false,
+        ensure: false,
+        skipMoveDone,
+    };
+    if (Object.keys(placed.customAllocators).length > 0)
+        layoutOptions.customAllocators = placed.customAllocators;
+
+    space.layout(animate, layoutOptions);
+    return placed;
 }
 
 export function findBestVisibleWindow(space) {

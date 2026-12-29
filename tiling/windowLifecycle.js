@@ -12,6 +12,7 @@ import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { driver as NiriDriver } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
+import { shouldConsumePendingAppDrop } from '../overview/appDropQueue.js';
 import { SlurpInsertPosition, computeMonitorSafeResizeOrigin } from './constants.js';
 import {
     isTiled,
@@ -689,13 +690,29 @@ export function insertWindow(metaWindow, options = {}) {
     if (!spaces || !spaces.isInitialized)
         return;
 
+    const actor = metaWindow.get_compositor_private();
+    if (!actor)
+        return;
+
     const display = global.display;
     const existing = options?.existing ?? false;
     const dropping = options?.dropping ?? false;
     const dropCallback = options?.dropCallback ?? function() {};
 
+    let pendingAppDrop = null;
+    if (shouldConsumePendingAppDrop({
+        existing,
+        hasOverviewDropTarget: Boolean(options?.overviewDropTarget),
+        passesAddFilter: add_filter(metaWindow),
+        isSkipTaskbar: metaWindow.is_skip_taskbar(),
+        isScratchWinprop: Boolean(Settings.find_winprop(metaWindow)?.scratch_layer),
+    })) {
+        pendingAppDrop = OverviewDnd.consumePendingAppDrop(metaWindow, spaces);
+    }
+
     // Add newly created windows to the space being previewed
     if (!existing &&
+        !pendingAppDrop &&
         !Main.overview.visible &&
         !metaWindow.is_on_all_workspaces() &&
         spaces.selectedSpace?.workspace &&
@@ -720,10 +737,6 @@ export function insertWindow(metaWindow, options = {}) {
 
         delete metaWindow.unmapped;
     };
-
-    const actor = metaWindow.get_compositor_private();
-    if (!actor)
-        return;
 
     let overwriteSpace;
     if (!existing) {
@@ -750,17 +763,19 @@ export function insertWindow(metaWindow, options = {}) {
                 addToScratch = true;
             }
 
-            // pass winprop properties to metaWindow
-            metaWindow.preferredWidth = winprop.preferredWidth;
+            if (pendingAppDrop?.dropTarget?.kind !== 'stack')
+                metaWindow.preferredWidth = winprop.preferredWidth;
 
-            overwriteSpace = winprop.spaceIndex;
-            if (overwriteSpace !== undefined) {
-                if (typeof overwriteSpace !== "number") {
-                    console.error("#winprops", `${overwriteSpace} is not a valid index. Ignoring.`);
-                    overwriteSpace = undefined;
+            if (!pendingAppDrop) {
+                overwriteSpace = winprop.spaceIndex;
+                if (overwriteSpace !== undefined) {
+                    if (typeof overwriteSpace !== "number") {
+                        console.error("#winprops", `${overwriteSpace} is not a valid index. Ignoring.`);
+                        overwriteSpace = undefined;
+                    }
+                    // save temporary as metaWindow property
+                    metaWindow.overwriteSpace = overwriteSpace;
                 }
-                // save temporary as metaWindow property
-                metaWindow.overwriteSpace = overwriteSpace;
             }
 
             if (winprop.focus) {
@@ -817,6 +832,22 @@ export function insertWindow(metaWindow, options = {}) {
         host.makeScratch(metaWindow);
         delete metaWindow.preferredWidth;
         return;
+    }
+
+    if (pendingAppDrop) {
+        const { targetSpace } = pendingAppDrop;
+        if (metaWindow.get_workspace() !== targetSpace.workspace) {
+            // Guard against synchronous re-entrant Workspace::window-added -> add_handler()
+            // when overviewPending was already cleared in _completePendingCreation().
+            const wasOverviewPending = WindowState.isOverviewPending(metaWindow);
+            if (!wasOverviewPending)
+                WindowState.setOverviewPending(metaWindow, true);
+            metaWindow.change_workspace(targetSpace.workspace);
+            if (!wasOverviewPending)
+                WindowState.setOverviewPending(metaWindow, false);
+        }
+        if (targetSpace.monitor && metaWindow.get_monitor() !== targetSpace.monitor.index)
+            metaWindow.move_to_monitor(targetSpace.monitor.index);
     }
 
     const space = spaces.spaceOfWindow(metaWindow);
@@ -899,6 +930,109 @@ Opening "${metaWindow?.title}" on current space.`);
         if (metaWindow === display.focus_window)
             focus_handler(metaWindow);
         OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
+        return;
+    }
+
+    if (pendingAppDrop) {
+        const { dropTarget } = pendingAppDrop;
+        metaWindow.unmake_above();
+        if (isMaximized(metaWindow)) {
+            unmaximize(metaWindow);
+            if (!WindowState.isStabilizing(metaWindow))
+                toggleMaximizeHorizontally(metaWindow);
+        }
+        if (dropTarget.kind === 'stack')
+            delete metaWindow.preferredWidth;
+
+        if (Main.overview.visible && !Main.overview.closing) {
+            space.moveWindowInOverview(metaWindow, dropTarget);
+            focus_handler(metaWindow);
+            connectSizeChanged(true);
+            delete metaWindow.preferredWidth;
+            WindowState.setOverviewFocusOverride(space, metaWindow);
+            space.setSpaceTopbarElementsVisible(true);
+            ensureViewport(metaWindow, space, { force: true, animate: false });
+            space.syncWindowFrames();
+            OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
+            return;
+        }
+
+        const isSpaceVisible = spaces.isSpaceVisible(space);
+        const placed = space.insertNewWindowAtDropTarget(metaWindow, dropTarget, {
+            animate: false,
+            skipMoveDone: !isSpaceVisible,
+        });
+        if (!placed)
+            return;
+
+        NiriDriver.cancelProperty(clone, 'x');
+        NiriDriver.cancelProperty(clone, 'y');
+        clone.x = clone.targetX;
+        clone.y = clone.targetY;
+
+        const hasCustom = Object.keys(placed.customAllocators).length > 0;
+        const isStabilizing = WindowState.isStabilizing(metaWindow);
+
+        if (isSpaceVisible) {
+            const isStabilizingSingle = isStabilizing && space.length === 1;
+            space.layout(
+                !Main.overview.visible && !isStabilizingSingle,
+                hasCustom ? { customAllocators: placed.customAllocators } : undefined
+            );
+        } else {
+            if (space._isAnimating) {
+                Main.layoutManager.untrackChrome(space.background);
+                space._isAnimating = false;
+            }
+            space.syncWindowFrames();
+        }
+
+        if (isStabilizing) {
+            if (isSpaceVisible && space.length === 1) {
+                NiriDriver.cancelProperty(space.cloneContainer, 'x');
+                space.cloneContainer.x = space.targetX;
+            }
+            connectSizeChanged(true);
+            WindowState.setOnStabilized(metaWindow, () => {
+                delete metaWindow.preferredWidth;
+                const currentSpaces = host?.getSpaces();
+                if (currentSpaces?.isSpaceVisible(space)) {
+                    focus_handler(metaWindow);
+                    Main.activateWindow(metaWindow);
+                    ensureViewport(metaWindow, space);
+                } else {
+                    space.selectedWindow = metaWindow;
+                    ensureViewport(metaWindow, space, { force: true, animate: false });
+                }
+                space.setSpaceTopbarElementsVisible(true);
+                space.updateWindowPositionBar();
+            });
+            return;
+        }
+
+        connectSizeChanged(true);
+        delete metaWindow.preferredWidth;
+        if (isSpaceVisible) {
+            focus_handler(metaWindow);
+            resizeHandler(metaWindow);
+            const onActorShown = () => {
+                Main.activateWindow(metaWindow);
+                ensureViewport(metaWindow, space);
+                space.setSpaceTopbarElementsVisible(true);
+                space.updateWindowPositionBar();
+            };
+            if (actor.visible)
+                onActorShown();
+            else
+                callbackOnActorShow(actor, onActorShown);
+        } else {
+            space.selectedWindow = metaWindow;
+            ensureViewport(metaWindow, space, { force: true, animate: false });
+            space.setSpaceTopbarElementsVisible(true);
+            space.updateWindowPositionBar();
+            if (!space._visible && metaWindow.clone?.cloneActor)
+                metaWindow.clone.cloneActor.source = null;
+        }
         return;
     }
 

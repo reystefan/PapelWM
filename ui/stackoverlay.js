@@ -7,6 +7,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
 import * as PointerWatcher from '../shell/pointerwatcher.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Grab from '../tiling/grab.js';
@@ -440,13 +441,39 @@ export class StackOverlay {
             return bail();
         }
 
-        let mru = global.display.get_tab_list(Meta.TabList.NORMAL_ALL,
-            space.workspace);
-        let column = space[index];
-        this.target = mru.filter(w => column.includes(w))[0];
+        const column = space[index];
+        const liveColumn = column
+            ? column.filter(w => !WindowState.isUnmanaging(w))
+            : [];
+        if (liveColumn.length === 0)
+            return bail();
+
+        if (liveColumn.length === 1) {
+            this.target = liveColumn[0];
+        } else if (WindowState.hasUnmanagingWindows()) {
+            // Avoid get_tab_list while any window is unmanaging: Mutter omits it
+            // from workspace.list_windows() early, but keeps it in mru_list
+            // until window-removed and asserts !window->unmanaging.
+            this.target = global.display.sort_windows_by_stacking(liveColumn).at(-1);
+        } else {
+            const mru = global.display.get_tab_list(Meta.TabList.NORMAL_ALL,
+                space.workspace);
+            this.target = mru.find(w => liveColumn.includes(w)) ?? null;
+        }
         let metaWindow = this.target;
         if (!metaWindow)
-            return;
+            return bail();
+
+        const neighbourOffset = this._direction === Meta.MotionDirection.LEFT ? 1 : -1;
+        const neighbourColumn = space[space.indexOf(metaWindow) + neighbourOffset];
+        const liveNeighbours = neighbourColumn
+            ? neighbourColumn.filter(w => !WindowState.isUnmanaging(w))
+            : [];
+        const neighbour = liveNeighbours.length > 0
+            ? global.display.sort_windows_by_stacking(liveNeighbours).at(-1)
+            : null;
+        if (!neighbour)
+            return bail(); // Should normally have a neighbour. Bail!
 
         let overlay = this.overlay;
         overlay.y = this.monitor.y + Main.layoutManager.panelBox.height + Settings.prefs.vertical_margin;
@@ -455,13 +482,6 @@ export class StackOverlay {
         const minResizeEdge = 8;
 
         if (this._direction === Meta.MotionDirection.LEFT) {
-            let column = space[space.indexOf(metaWindow) + 1];
-            let neighbour = column &&
-                global.display.sort_windows_by_stacking(column).reverse()[0];
-
-            if (!neighbour)
-                return bail(); // Should normally have a neighbour. Bail!
-
             let width = neighbour.clone.targetX + space.targetX - minResizeEdge;
             if (space.isPlaceable(metaWindow) || Utils.is_wayland_compositor())
                 width = Math.min(width, 1);
@@ -473,12 +493,6 @@ export class StackOverlay {
             else
                 Utils.actor_raise(overlay);
         } else {
-            let column = space[space.indexOf(metaWindow) - 1];
-            let neighbour = column &&
-                global.display.sort_windows_by_stacking(column).reverse()[0];
-            if (!neighbour)
-                return bail(); // Should normally have a neighbour. Bail!
-
             let frame = neighbour.get_frame_rect();
             frame.x = neighbour.clone.targetX + space.targetX;
             let width = this.monitor.width - (frame.x + frame.width) - minResizeEdge;

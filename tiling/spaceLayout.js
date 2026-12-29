@@ -874,7 +874,9 @@ export function fixOverlays(space, metaWindow) {
     clickOverlay.reset();
     for (let overlay = clickOverlay.right,
         n = index + 1; n < space.length; n++) {
-        let mw = space[n][0];
+        const mw = space[n].find(w => !WindowState.isUnmanaging(w));
+        if (!mw)
+            continue;
         let clone = mw.clone;
         let x = clone.targetX + target;
         if (!overlay.target && x + clone.width > space.width) {
@@ -885,7 +887,9 @@ export function fixOverlays(space, metaWindow) {
 
     for (let overlay = clickOverlay.left,
         n = index - 1; n >= 0; n--) {
-        let mw = space[n][0];
+        const mw = space[n].find(w => !WindowState.isUnmanaging(w));
+        if (!mw)
+            continue;
         let clone = mw.clone;
         let x = clone.targetX + target;
         if (!overlay.target && x < 0) {

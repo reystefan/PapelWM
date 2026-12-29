@@ -139,6 +139,7 @@ describe('core/windowState', () => {
 
         WindowState.markUnmanaging(win);
         assert.equal(WindowState.isUnmanaging(win), true);
+        assert.equal(WindowState.hasUnmanagingWindows(), true);
         assert.equal(WindowState.isStabilizing(win), false);
         assert.equal(WindowState.isResizing(win), false);
         assert.equal(WindowState.isEndingGrab(win), false);
@@ -154,6 +155,7 @@ describe('core/windowState', () => {
         WindowState.clearTransientFlags(win);
         assert.equal(WindowState.isResizing(win), false);
         assert.equal(WindowState.isUnmanaging(win), true);
+        assert.equal(WindowState.hasUnmanagingWindows(), true);
         assert.equal(WindowState.getTrackedWindowCount(), 1);
 
         // Duplicate markUnmanaging does not stack duplicate purges
@@ -163,17 +165,22 @@ describe('core/windowState', () => {
         // Running the deferred purge removes the entry
         scheduled[0].cb();
         assert.equal(WindowState.isUnmanaging(win), false);
+        assert.equal(WindowState.hasUnmanagingWindows(), false);
         assert.equal(WindowState.getTrackedWindowCount(), 0);
         assert.equal(WindowState.getPendingPurgeCount(), 0);
 
         // forgetWindow/clearWindow cancels any pending purge immediately
         const win2 = makeWindow(78);
+        WindowState.setResizing(makeWindow(79), true);
+        assert.equal(WindowState.hasUnmanagingWindows(), false);
         WindowState.markUnmanaging(win2);
+        assert.equal(WindowState.hasUnmanagingWindows(), true);
         assert.equal(WindowState.getPendingPurgeCount(), 1);
         WindowState.clearWindow(win2);
         assert.equal(cancelledCount, 1);
         assert.equal(WindowState.getPendingPurgeCount(), 0);
         assert.equal(WindowState.isUnmanaging(win2), false);
+        assert.equal(WindowState.hasUnmanagingWindows(), false);
     });
 
     it('enforces MAX_WINDOW_RECORDS cap without unbounded growth', () => {

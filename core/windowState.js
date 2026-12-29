@@ -157,6 +157,14 @@ export function isUnmanaging(metaWindow) {
     return id !== null ? Boolean(windowRecords.get(id)?.unmanaging) : false;
 }
 
+export function hasUnmanagingWindows() {
+    for (const rec of windowRecords.values()) {
+        if (rec.unmanaging)
+            return true;
+    }
+    return false;
+}
+
 /**
  * Mark a window as unmanaging, clear transient flags immediately, and keep
  * `unmanaging === true` until `forgetWindow()` or the deferred purge executes.

@@ -74,16 +74,41 @@ NOTE: please update `./config/user.css` with any new styles added here.
 }
 
 .papelwm-overview-drop-indicator {
-    border-radius: 10px;
-    border: 2px solid rgba(53, 132, 228, 0.95);
-    background-color: rgba(53, 132, 228, 0.30);
-    box-shadow: 0 0 12px rgba(53, 132, 228, 0.45);
+    border-radius: 12px;
+    border: 2px solid st-mix(-st-accent-color, #ffffff, 66%);
+    background-color: st-transparentize(st-mix(-st-accent-color, #1c1c22, 62%), 0.50);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42);
+    transition-duration: 120ms;
+}
+
+.papelwm-overview-drop-indicator.papelwm-overview-drop-empty {
+    border-radius: 16px;
+    background-color: st-transparentize(st-mix(-st-accent-color, #1c1c22, 54%), 0.62);
 }
 
 .papelwm-overview-drop-indicator.papelwm-overview-drop-stack {
-    border-color: rgba(46, 194, 126, 0.95);
-    background-color: rgba(46, 194, 126, 0.30);
-    box-shadow: 0 0 12px rgba(46, 194, 126, 0.45);
+    border-radius: 999px;
+    border-color: #57e389;
+    background-color: st-transparentize(st-mix(#2ec27e, #18181c, 22%), 0.14);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
+}
+
+.papelwm-overview-drop-indicator.papelwm-overview-drop-stack.papelwm-overview-drop-stack-alt {
+    border-color: #ffa348;
+    background-color: st-transparentize(st-mix(#e5a50a, #18181c, 22%), 0.14);
+}
+
+.papelwm-overview-drop-indicator-core {
+    border-radius: 999px;
+    background-color: st-transparentize(-st-accent-fg-color, 0.14);
+    width: 3px;
+    height: 40px;
+}
+
+.papelwm-overview-drop-indicator.papelwm-overview-drop-stack .papelwm-overview-drop-indicator-core {
+    background-color: rgba(255, 255, 255, 0.90);
+    width: 44px;
+    height: 3px;
 }
 
 .papelwm-overview-minimap {

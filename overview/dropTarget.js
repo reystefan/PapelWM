@@ -6,6 +6,10 @@ export const COL_EDGE_MIN_PX = 48;
 export const COL_EDGE_MAX_PX = 140;
 export const ZONE_HYSTERESIS_PX = 12;
 
+export const DROP_INDICATOR_MIN_THICKNESS_PX = 12;
+export const DROP_INDICATOR_EMPTY_MIN_WIDTH_PX = 80;
+export const DROP_INDICATOR_CORE_MIN_SPAN_PX = 64;
+
 /**
  * Clamp @v into the closed interval [@min, @max].
  * @param {number} v
@@ -323,4 +327,74 @@ export function isMismatchedMonitorWorkspaceCard({
     if (typeof targetSpaceMonitorIndex !== 'number' || typeof cardMonitorIndex !== 'number')
         return false;
     return targetSpaceMonitorIndex !== cardMonitorIndex;
+}
+
+/**
+ * Compute clamped display geometry, style classes, and inner-core visibility for
+ * the Overview drop indicator across column, empty-slot, and stack targets.
+ */
+export function resolveDropIndicatorPresentation({
+    kind,
+    rect,
+    area,
+    scaleFactor = 1,
+    useAltStackTone = false,
+}) {
+    const sf = Math.max(1, Number.isFinite(scaleFactor) ? scaleFactor : 1);
+    const pad = Math.round(2 * sf);
+    const minThickness = Math.round(DROP_INDICATOR_MIN_THICKNESS_PX * sf);
+    const maxW = Math.max(1, Math.round(area.width - pad * 2));
+    const maxH = Math.max(1, Math.round(area.height - pad * 2));
+
+    let x = rect.x;
+    let y = rect.y;
+    let width = Math.max(1, rect.width);
+    let height = Math.max(1, rect.height);
+
+    if (kind === 'stack' && height < minThickness) {
+        y = Math.round(y - (minThickness - height) / 2);
+        height = minThickness;
+    } else if (kind !== 'stack' && width < minThickness) {
+        x = Math.round(x - (minThickness - width) / 2);
+        width = minThickness;
+    }
+
+    width = Math.min(width, maxW);
+    height = Math.min(height, maxH);
+
+    const minX = area.x + pad;
+    const maxX = Math.max(minX, area.x + area.width - width - pad);
+    const minY = area.y + pad;
+    const maxY = Math.max(minY, area.y + area.height - height - pad);
+    x = clamp(x, minX, maxX);
+    y = clamp(y, minY, maxY);
+
+    if (kind === 'stack') {
+        const styleClass = useAltStackTone
+            ? 'papelwm-overview-drop-indicator papelwm-overview-drop-stack papelwm-overview-drop-stack-alt'
+            : 'papelwm-overview-drop-indicator papelwm-overview-drop-stack';
+        return {
+            x,
+            y,
+            width,
+            height,
+            isEmptySlot: false,
+            showCore: width >= Math.round(DROP_INDICATOR_CORE_MIN_SPAN_PX * sf),
+            styleClass,
+        };
+    }
+
+    const isEmptySlot = width >= Math.round(DROP_INDICATOR_EMPTY_MIN_WIDTH_PX * sf);
+    const styleClass = isEmptySlot
+        ? 'papelwm-overview-drop-indicator papelwm-overview-drop-column papelwm-overview-drop-empty'
+        : 'papelwm-overview-drop-indicator papelwm-overview-drop-column';
+    return {
+        x,
+        y,
+        width,
+        height,
+        isEmptySlot,
+        showCore: !isEmptySlot && height >= Math.round(DROP_INDICATOR_CORE_MIN_SPAN_PX * sf),
+        styleClass,
+    };
 }

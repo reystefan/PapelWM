@@ -12,6 +12,7 @@ import {
     sameDropTarget,
     resolveDropTarget,
     computeNeighborShifts,
+    resolveDropIndicatorPresentation,
 } from './dropTarget.js';
 
 const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
@@ -45,7 +46,10 @@ export class StripDragFeedback {
         this._indicatorLayer = null;
         this._indicatorLayerDestroyId = 0;
         this.dropIndicator = null;
+        this._indicatorCore = null;
         this._indicatorDestroyId = 0;
+        this._lastIndicatorKind = null;
+        this._accentColorId = 0;
 
         this._edgeTimeline = null;
         this._edgeFrameId = 0;
@@ -182,6 +186,12 @@ export class StripDragFeedback {
         this.setNeighborShiftTargets(computeNeighborShifts(this._state.virtualColumns, target));
     }
 
+    _usesAltStackTone() {
+        const accent = St.Settings.get().accent_color;
+        return accent === St.SystemAccentColor.GREEN ||
+            accent === St.SystemAccentColor.TEAL;
+    }
+
     _ensureDropIndicator() {
         if (this.dropIndicator)
             return this.dropIndicator;
@@ -189,6 +199,13 @@ export class StripDragFeedback {
         const ws = this._state.workspace;
         if (!ws)
             return null;
+
+        if (this._accentColorId === 0) {
+            this._accentColorId = St.Settings.get().connect('notify::accent-color', () => {
+                if (this.dropTarget && this.dropIndicator?.visible)
+                    this.updateIndicatorGeometry(true);
+            });
+        }
 
         // Sibling overlay inside Workspace (BinLayout) because WorkspaceLayout ignores non-slot children in _container
         if (!this._indicatorLayer) {
@@ -210,15 +227,25 @@ export class StripDragFeedback {
             ws.add_child(this._indicatorLayer);
         }
 
-        this.dropIndicator = new St.Widget({
+        this._indicatorCore = new St.Widget({
+            name: 'papelwm-overview-drop-indicator-core',
+            style_class: 'papelwm-overview-drop-indicator-core',
+            reactive: false,
+        });
+        this.dropIndicator = new St.Bin({
             name: 'papelwm-overview-drop-indicator',
             style_class: 'papelwm-overview-drop-indicator',
             reactive: false,
             visible: false,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: this._indicatorCore,
         });
         this._indicatorDestroyId = this.dropIndicator.connect('destroy', () => {
             this.dropIndicator = null;
+            this._indicatorCore = null;
             this._indicatorDestroyId = 0;
+            this._lastIndicatorKind = null;
         });
         this._indicatorLayer.add_child(this.dropIndicator);
         return this.dropIndicator;
@@ -233,36 +260,48 @@ export class StripDragFeedback {
         if (!indicator)
             return;
 
-        const rect = this._state.stripToWorkspaceRect(this.dropTarget.indicatorRect);
-        const area = this._state.area;
-        const minX = area.x + 2;
-        const maxX = Math.max(minX, area.x + area.width - rect.width - 2);
-        const minY = area.y + 2;
-        const maxY = Math.max(minY, area.y + area.height - rect.height - 2);
-        rect.x = clamp(rect.x, minX, maxX);
-        rect.y = clamp(rect.y, minY, maxY);
+        const rawRect = this._state.stripToWorkspaceRect(this.dropTarget.indicatorRect);
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const { x, y, width, height, styleClass, showCore } = resolveDropIndicatorPresentation({
+            kind: this.dropTarget.kind,
+            rect: rawRect,
+            area: this._state.area,
+            scaleFactor,
+            useAltStackTone: this._usesAltStackTone(),
+        });
 
-        indicator.set_style_class_name(
-            this.dropTarget.kind === 'stack'
-                ? 'papelwm-overview-drop-indicator papelwm-overview-drop-stack'
-                : 'papelwm-overview-drop-indicator papelwm-overview-drop-column'
-        );
+        const wasVisible = indicator.visible;
+        const kindChanged = this._lastIndicatorKind !== this.dropTarget.kind;
+        this._lastIndicatorKind = this.dropTarget.kind;
+
+        indicator.set_style_class_name(styleClass);
+        if (this._indicatorCore)
+            this._indicatorCore.visible = showCore;
 
         if (this._indicatorLayer && this._state.workspace)
             this._state.workspace.set_child_above_sibling(this._indicatorLayer, null);
 
-        if (!indicator.visible || immediate || !animationsAllowed()) {
+        if (!wasVisible || kindChanged || immediate || !animationsAllowed()) {
             indicator.remove_all_transitions();
-            indicator.set_position(rect.x, rect.y);
-            indicator.set_size(rect.width, rect.height);
-            indicator.opacity = 255;
+            indicator.set_position(x, y);
+            indicator.set_size(width, height);
             indicator.show();
+            if ((!wasVisible || kindChanged) && !immediate && animationsAllowed()) {
+                indicator.opacity = 0;
+                indicator.ease({
+                    opacity: 255,
+                    duration: 110,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            } else {
+                indicator.opacity = 255;
+            }
         } else {
             indicator.ease({
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
+                x,
+                y,
+                width,
+                height,
                 opacity: 255,
                 duration: 110,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
@@ -271,6 +310,7 @@ export class StripDragFeedback {
     }
 
     hideDropIndicator() {
+        this._lastIndicatorKind = null;
         if (!this.dropIndicator)
             return;
         this.dropIndicator.remove_all_transitions();
@@ -416,6 +456,15 @@ export class StripDragFeedback {
     destroy() {
         this.stopEdgeAutoScroll();
         this.cancelNeighborSprings();
+
+        if (this._accentColorId !== 0) {
+            const id = this._accentColorId;
+            this._accentColorId = 0;
+            St.Settings.get().disconnect(id);
+        }
+
+        this._indicatorCore = null;
+        this._lastIndicatorKind = null;
 
         if (this.dropIndicator) {
             const indicator = this.dropIndicator;

@@ -7,6 +7,9 @@ import {
     COL_EDGE_MIN_PX,
     COL_EDGE_MAX_PX,
     ZONE_HYSTERESIS_PX,
+    DROP_INDICATOR_MIN_THICKNESS_PX,
+    DROP_INDICATOR_EMPTY_MIN_WIDTH_PX,
+    DROP_INDICATOR_CORE_MIN_SPAN_PX,
     clamp,
     computeAdaptiveEdge,
     sameDropTarget,
@@ -16,6 +19,7 @@ import {
     computeNeighborShifts,
     isMismatchedMonitorWorkspaceCard,
     isSameWorkspaceDrop,
+    resolveDropIndicatorPresentation,
 } from '../../overview/dropTarget.js';
 import { computeEmptyStripGeometry } from '../../overview/overviewScrollMath.js';
 
@@ -444,5 +448,128 @@ describe('isMismatchedMonitorWorkspaceCard', () => {
             targetSpaceMonitorIndex: 0,
             cardMonitorIndex: null,
         }), false);
+    });
+});
+
+describe('resolveDropIndicatorPresentation', () => {
+    const area = { x: 20, y: 10, width: 1000, height: 600 };
+
+    it('preserves standard column bar geometry and shows inner core', () => {
+        const res = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 300, y: 20, width: 20, height: 560 },
+            area,
+        });
+        assert.deepEqual(res, {
+            x: 300,
+            y: 20,
+            width: 20,
+            height: 560,
+            isEmptySlot: false,
+            showCore: true,
+            styleClass: 'papelwm-overview-drop-indicator papelwm-overview-drop-column',
+        });
+    });
+
+    it('symmetrically expands zoomed-out narrow column bar to min thickness and clamps', () => {
+        const res = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 100, y: -10, width: 8, height: 700 },
+            area,
+        });
+        assert.equal(res.width, DROP_INDICATOR_MIN_THICKNESS_PX);
+        assert.equal(res.x, 98);
+        assert.equal(res.y, 12);
+        assert.equal(res.height, 596);
+        assert.equal(res.isEmptySlot, false);
+        assert.equal(res.showCore, true);
+
+        const clampedLeft = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 0, y: 20, width: 6, height: 200 },
+            area,
+        });
+        assert.equal(clampedLeft.x, 22);
+        assert.equal(clampedLeft.width, DROP_INDICATOR_MIN_THICKNESS_PX);
+    });
+
+    it('marks wide empty-workspace slot with empty class and hides core', () => {
+        const res = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 100, y: 30, width: 240, height: 520 },
+            area,
+        });
+        assert.equal(res.isEmptySlot, true);
+        assert.equal(res.showCore, false);
+        assert.equal(
+            res.styleClass,
+            'papelwm-overview-drop-indicator papelwm-overview-drop-column papelwm-overview-drop-empty'
+        );
+    });
+
+    it('floors stack bar height symmetrically and toggles core by width', () => {
+        const wide = resolveDropIndicatorPresentation({
+            kind: 'stack',
+            rect: { x: 200, y: 300, width: 320, height: 9 },
+            area,
+            useAltStackTone: false,
+        });
+        assert.equal(wide.height, DROP_INDICATOR_MIN_THICKNESS_PX);
+        assert.equal(wide.y, 299);
+        assert.equal(wide.isEmptySlot, false);
+        assert.equal(wide.showCore, true);
+        assert.equal(wide.styleClass, 'papelwm-overview-drop-indicator papelwm-overview-drop-stack');
+
+        const narrow = resolveDropIndicatorPresentation({
+            kind: 'stack',
+            rect: { x: 200, y: 300, width: DROP_INDICATOR_CORE_MIN_SPAN_PX - 1, height: 14 },
+            area,
+        });
+        assert.equal(narrow.showCore, false);
+    });
+
+    it('appends alternate stack tone class when requested for green/teal accents', () => {
+        const alt = resolveDropIndicatorPresentation({
+            kind: 'stack',
+            rect: { x: 200, y: 300, width: 200, height: 14 },
+            area,
+            useAltStackTone: true,
+        });
+        assert.equal(
+            alt.styleClass,
+            'papelwm-overview-drop-indicator papelwm-overview-drop-stack papelwm-overview-drop-stack-alt'
+        );
+    });
+
+    it('scales thresholds on HiDPI and handles tiny areas safely', () => {
+        const hidpiEmpty = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 100, y: 30, width: DROP_INDICATOR_EMPTY_MIN_WIDTH_PX, height: 200 },
+            area,
+            scaleFactor: 2,
+        });
+        assert.equal(hidpiEmpty.isEmptySlot, false);
+        assert.equal(hidpiEmpty.showCore, true);
+
+        const hidpiStack = resolveDropIndicatorPresentation({
+            kind: 'stack',
+            rect: { x: 100, y: 300, width: 120, height: 10 },
+            area,
+            scaleFactor: 2,
+        });
+        assert.equal(hidpiStack.height, DROP_INDICATOR_MIN_THICKNESS_PX * 2);
+        assert.equal(hidpiStack.showCore, false);
+
+        const tiny = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 0, y: 0, width: 20, height: 20 },
+            area: { x: 5, y: 5, width: 0, height: 0 },
+            scaleFactor: Number.NaN,
+        });
+        assert.equal(tiny.width, 1);
+        assert.equal(tiny.height, 1);
+        assert.equal(tiny.x, 7);
+        assert.equal(tiny.y, 7);
+        assert.ok(Number.isFinite(tiny.x) && Number.isFinite(tiny.y));
     });
 });

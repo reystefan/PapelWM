@@ -64,6 +64,9 @@ export class WorkspaceStripState {
         this.baseScale = 1.0;
         this.scale = 1.0;
         this.zoomFactor = 1.0;
+        this.maxZoom = MAX_ZOOM;
+        this.leftChromeInset = 0;
+        this.rightChromeInset = 0;
         this._zoomTarget = 1.0;
         this._autoZoom = 1.0;
         this._userZoom = null;
@@ -283,12 +286,19 @@ export class WorkspaceStripState {
         resetScrollClassifierState(this._scrollClassifier);
     }
 
+    resetZoomBounds() {
+        this.maxZoom = MAX_ZOOM;
+        this.leftChromeInset = 0;
+        this.rightChromeInset = 0;
+    }
+
     _applyZoomDelta(zoomDelta) {
         if (Math.abs(zoomDelta) <= 0.0001)
             return;
 
-        const baseZoom = this._zoomTarget ?? this.zoomFactor;
-        const nextZoom = clamp(baseZoom + zoomDelta, USER_MIN_ZOOM, MAX_ZOOM);
+        const maxZoom = clamp(this.maxZoom ?? MAX_ZOOM, USER_MIN_ZOOM, MAX_ZOOM);
+        const baseZoom = clamp(this._zoomTarget ?? this.zoomFactor, USER_MIN_ZOOM, maxZoom);
+        const nextZoom = clamp(baseZoom + zoomDelta, USER_MIN_ZOOM, maxZoom);
         if (Math.abs(nextZoom - baseZoom) <= 0.0001 && Math.abs(nextZoom - this.zoomFactor) <= 0.0001)
             return;
 
@@ -410,11 +420,15 @@ export class WorkspaceStripState {
         this._scrollTarget = this.scrollX;
     }
 
-    syncZoomFactor(targetAutoZoom) {
+    syncZoomFactor(targetAutoZoom, maxZoom = MAX_ZOOM) {
+        const effectiveMax = clamp(maxZoom, USER_MIN_ZOOM, MAX_ZOOM);
+        this.maxZoom = effectiveMax;
         if (this._host.isDragActive() && this._zoomFrozenValue !== null)
             return this._zoomFrozenValue;
 
-        this._autoZoom = clamp(targetAutoZoom, USER_MIN_ZOOM, MAX_ZOOM);
+        this._autoZoom = clamp(targetAutoZoom, USER_MIN_ZOOM, effectiveMax);
+        if (this._userZoom !== null)
+            this._userZoom = clamp(this._userZoom, USER_MIN_ZOOM, effectiveMax);
         const desired = this._userZoom !== null ? this._userZoom : this._autoZoom;
         const container = this.workspace?._container;
 
@@ -439,13 +453,15 @@ export class WorkspaceStripState {
         if (!container)
             return;
 
-        const clamped = clamp(targetZoom, USER_MIN_ZOOM, MAX_ZOOM);
+        const maxZoom = clamp(this.maxZoom ?? MAX_ZOOM, USER_MIN_ZOOM, MAX_ZOOM);
+        const clamped = clamp(targetZoom, USER_MIN_ZOOM, maxZoom);
         this._zoomTarget = clamped;
 
         const applyZoomStep = z => {
             if (!this.workspace)
                 return;
-            this.zoomFactor = clamp(z, USER_MIN_ZOOM, MAX_ZOOM);
+            const stepMax = clamp(this.maxZoom ?? MAX_ZOOM, USER_MIN_ZOOM, MAX_ZOOM);
+            this.zoomFactor = clamp(z, USER_MIN_ZOOM, stepMax);
             if (this.baseScale > 0)
                 this.scale = this.baseScale * this.zoomFactor;
 
@@ -462,6 +478,9 @@ export class WorkspaceStripState {
                 centerFocusMode: this.centerFocusMode,
                 firstCol: this.virtualColumns[0] ?? null,
                 lastCol: this.virtualColumns[this.virtualColumns.length - 1] ?? null,
+                scale: this.scale,
+                leftChromeInset: this.leftChromeInset,
+                rightChromeInset: this.rightChromeInset,
             });
             this.minScrollX = minScrollX;
             this.maxScrollX = maxScrollX;
@@ -587,6 +606,9 @@ export class WorkspaceStripState {
         this.baseScale = geom.baseScale;
         this.scale = geom.scale;
         this.zoomFactor = geom.zoomFactor;
+        this.maxZoom = geom.zoomFactor;
+        this.leftChromeInset = 0;
+        this.rightChromeInset = 0;
         this.originX = geom.originX;
         this.originY = geom.originY;
         this.workAreaWidth = geom.workAreaWidth;
@@ -630,6 +652,8 @@ export class WorkspaceStripState {
         );
         const currentRef = isAnimating ? this._scrollTarget : this.scrollX;
 
+        const leftChromeStrip = this.scale > 0 ? this.leftChromeInset / this.scale : 0;
+        const rightChromeStrip = this.scale > 0 ? this.rightChromeInset / this.scale : 0;
         const targetScroll = computeEnsureWindowScroll({
             span,
             gap: Settings.prefs?.window_gap ?? 16,
@@ -638,6 +662,8 @@ export class WorkspaceStripState {
             workAreaOffsetX: this.workAreaOffsetX ?? 0,
             minScrollX: this.minScrollX,
             maxScrollX: this.maxScrollX,
+            leftChromeStrip,
+            rightChromeStrip,
         });
 
         if (Math.abs(targetScroll - currentRef) > 0.5 ||

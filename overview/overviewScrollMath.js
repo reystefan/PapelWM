@@ -11,6 +11,87 @@ export const ZOOM_SCROLL_STEP = 0.10;
 export const WHEEL_SCROLL_STEP_PX = 180;
 export const TOUCHPAD_SCROLL_STEP_PX = 120;
 export const SCROLL_AXIS_LOCK_TIMEOUT_MS = 300;
+export const MINIMAP_RAMP_SPAN_PX = 40;
+
+/**
+ * Compute smooth bottom reserve for the Overview minimap so crossing the scroll
+ * threshold never snaps vertically.
+ */
+export function computeMinimapBottomReserve({
+    areaHeight,
+    showMinimap = true,
+    scrollSpan = 0,
+    scaleFactor = 1,
+}) {
+    if (!showMinimap || !(areaHeight > 0) || !(scrollSpan > 0))
+        return 0;
+    const minimapFactor = clamp(scrollSpan / MINIMAP_RAMP_SPAN_PX, 0, 1);
+    return minimapFactor * Math.min(areaHeight * 0.14, 30 * Math.max(0, scaleFactor));
+}
+
+/**
+ * Compute the safe effective maximum zoom inside an Overview Workspace card so
+ * WindowPreview chrome (close button, app icon, title tooltip) and the optional
+ * minimap fit without clipping or colliding with the Dash.
+ *
+ * When `scrollSpan` is omitted, overflow is evaluated at the static no-minimap
+ * ceiling to avoid feedback oscillation between `zoomFactor` and `scrollSpan`.
+ */
+export function computeEffectiveMaxZoom({
+    areaHeight,
+    workAreaHeight,
+    baseScale,
+    topOversize = 0,
+    bottomOversize = 0,
+    bottomOverlap = 0,
+    showMinimap = true,
+    scaleFactor = 1,
+    scrollSpan = null,
+    totalStripWidth = 0,
+    workAreaWidth = 0,
+    leftChromeInset = 0,
+    rightChromeInset = 0,
+}) {
+    const baseHeight = workAreaHeight * baseScale;
+    if (!(areaHeight > 0) || !(baseHeight > 0))
+        return MAX_ZOOM;
+
+    const topInset = Math.max(0, topOversize);
+    const baseBottomInset = Math.max(0, bottomOversize) + Math.max(0, bottomOverlap);
+    const noMinimapMaxZoom = clamp(
+        (areaHeight - topInset - baseBottomInset) / baseHeight,
+        USER_MIN_ZOOM,
+        MAX_ZOOM
+    );
+    if (!showMinimap)
+        return noMinimapMaxZoom;
+
+    let effectiveScrollSpan = 0;
+    if (Number.isFinite(scrollSpan)) {
+        effectiveScrollSpan = Math.max(0, scrollSpan);
+    } else if (totalStripWidth > 0 && workAreaWidth > 0) {
+        const refScale = baseScale * noMinimapMaxZoom;
+        const leftPadStrip = refScale > 0 ? Math.max(0, leftChromeInset) / refScale : 0;
+        const rightPadStrip = refScale > 0 ? Math.max(0, rightChromeInset) / refScale : 0;
+        const visibleAtCeiling = workAreaWidth / Math.max(0.1, noMinimapMaxZoom);
+        effectiveScrollSpan = Math.max(
+            0,
+            totalStripWidth + leftPadStrip + rightPadStrip - visibleAtCeiling
+        );
+    }
+
+    const minimapReserve = computeMinimapBottomReserve({
+        areaHeight,
+        showMinimap,
+        scrollSpan: effectiveScrollSpan,
+        scaleFactor,
+    });
+    return clamp(
+        (areaHeight - topInset - baseBottomInset - minimapReserve) / baseHeight,
+        USER_MIN_ZOOM,
+        MAX_ZOOM
+    );
+}
 
 /**
  * Compute Overview strip scroll bounds continuously across zoom levels so neither
@@ -26,10 +107,17 @@ export function computeStripScrollBounds({
     centerFocusMode,
     firstCol,
     lastCol,
+    scale = 0,
+    leftChromeInset = 0,
+    rightChromeInset = 0,
 }) {
     const visibleStripWidth = workAreaWidth / Math.max(0.1, zoomFactor);
+    const hasChromePad = totalStripWidth > 0 && scale > 0;
+    const leftPadStrip = hasChromePad ? Math.max(0, leftChromeInset) / scale : 0;
+    const rightPadStrip = hasChromePad ? Math.max(0, rightChromeInset) / scale : 0;
+    const paddedStripWidth = totalStripWidth + leftPadStrip + rightPadStrip;
 
-    if (totalStripWidth <= visibleStripWidth) {
+    if (paddedStripWidth <= visibleStripWidth) {
         if (totalStripWidth <= workAreaWidth) {
             const effectiveSpaceScrollX = centerFocusMode
                 ? currentSpaceScrollX
@@ -41,12 +129,14 @@ export function computeStripScrollBounds({
             const pinnedX = (effectiveSpaceScrollX - (visibleStripWidth - workAreaWidth) / 2) || 0;
             return { minScrollX: pinnedX, maxScrollX: pinnedX, visibleStripWidth };
         }
-        const centeredX = (totalStripWidth - visibleStripWidth) / 2 - workAreaOffsetX;
+        const centeredX =
+            (totalStripWidth + rightPadStrip - leftPadStrip - visibleStripWidth) / 2 -
+            workAreaOffsetX;
         return { minScrollX: centeredX, maxScrollX: centeredX, visibleStripWidth };
     }
 
-    let minScrollX = -workAreaOffsetX || 0;
-    let maxScrollX = (totalStripWidth - visibleStripWidth - workAreaOffsetX) || 0;
+    let minScrollX = (-workAreaOffsetX - leftPadStrip) || 0;
+    let maxScrollX = (totalStripWidth + rightPadStrip - visibleStripWidth - workAreaOffsetX) || 0;
 
     if (zoomFactor >= 0.999) {
         if (centerFocusMode && firstCol && lastCol) {
@@ -80,10 +170,14 @@ export function computeEnsureWindowScroll({
     workAreaOffsetX = 0,
     minScrollX,
     maxScrollX,
+    leftChromeStrip = 0,
+    rightChromeStrip = 0,
 }) {
     const padding = Math.max(0, gap);
-    const spanLeft = Math.max(0, span.x - padding);
-    const spanRight = span.x + span.width + padding;
+    const leftPad = Math.max(0, leftChromeStrip);
+    const rightPad = Math.max(0, rightChromeStrip);
+    const spanLeft = Math.max(-leftPad, span.x - padding - leftPad);
+    const spanRight = span.x + span.width + padding + rightPad;
     const spanWidth = spanRight - spanLeft;
     const visibleMin = currentScrollX + workAreaOffsetX;
     const visibleMax = visibleMin + visibleStripWidth;
@@ -92,7 +186,8 @@ export function computeEnsureWindowScroll({
     if (span.width >= visibleStripWidth)
         targetScroll = span.x - workAreaOffsetX;
     else if (spanWidth >= visibleStripWidth)
-        targetScroll = span.x + (span.width - visibleStripWidth) / 2 - workAreaOffsetX;
+        targetScroll =
+            span.x + (span.width + rightPad - leftPad - visibleStripWidth) / 2 - workAreaOffsetX;
     else if (spanLeft < visibleMin)
         targetScroll = spanLeft - workAreaOffsetX;
     else if (spanRight > visibleMax)
@@ -102,25 +197,36 @@ export function computeEnsureWindowScroll({
 }
 
 /**
- * Compute vertical origin inside the Overview card with a smooth minimap bottom
- * reserve ramp so crossing the minimap visibility threshold never snaps vertically.
+ * Compute vertical origin centered inside the asymmetric usable card band
+ * `[areaY + topInset, areaY + areaHeight - bottomInset]` with a smooth minimap
+ * reserve ramp so crossing the scroll threshold never snaps vertically.
  */
 export function computeOverviewOriginY({
     areaY,
     areaHeight,
     workAreaHeight,
     scale,
-    zoomFactor,
-    showMinimap,
-    scrollSpan,
-    scaleFactor,
+    topOversize = 0,
+    bottomOversize = 0,
+    bottomOverlap = 0,
+    showMinimap = true,
+    scrollSpan = 0,
+    scaleFactor = 1,
 }) {
-    if (zoomFactor >= 0.999)
-        return areaY;
+    const topInset = Math.max(0, topOversize);
+    const minimapReserve = computeMinimapBottomReserve({
+        areaHeight,
+        showMinimap,
+        scrollSpan,
+        scaleFactor,
+    });
+    const bottomInset = Math.max(0, bottomOversize) + Math.max(0, bottomOverlap) + minimapReserve;
+    const stripHeight = workAreaHeight * scale;
+    const usableHeight = areaHeight - topInset - bottomInset;
 
-    const minimapFactor = showMinimap ? clamp(scrollSpan / 40, 0, 1) : 0;
-    const bottomReserve = minimapFactor * Math.min(areaHeight * 0.14, 30 * scaleFactor);
-    return areaY + Math.max(0, (areaHeight - bottomReserve - workAreaHeight * scale) / 2);
+    if (usableHeight >= stripHeight)
+        return areaY + topInset + (usableHeight - stripHeight) / 2;
+    return areaY + Math.min(topInset, Math.max(0, areaHeight - stripHeight));
 }
 
 /**
@@ -154,7 +260,9 @@ export function computeEmptyStripGeometry({
         areaHeight,
         workAreaHeight,
         scale,
-        zoomFactor,
+        topOversize: 0,
+        bottomOversize: 0,
+        bottomOverlap: 0,
         showMinimap,
         scrollSpan: 0,
         scaleFactor,

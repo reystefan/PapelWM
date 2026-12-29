@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
     MAX_ZOOM,
+    MINIMAP_RAMP_SPAN_PX,
     SCROLL_AXIS_LOCK_TIMEOUT_MS,
     TOUCHPAD_SCROLL_STEP_PX,
     USER_MIN_ZOOM,
@@ -10,8 +11,10 @@ import {
     ZOOM_SCROLL_STEP,
     classifyOverviewScrollEvent,
     computeAnchoredZoomScroll,
+    computeEffectiveMaxZoom,
     computeEmptyStripGeometry,
     computeEnsureWindowScroll,
+    computeMinimapBottomReserve,
     computeOverviewOriginY,
     computeStripScrollBounds,
     createScrollClassifierState,
@@ -193,6 +196,141 @@ describe('computeStripScrollBounds', () => {
         assert.equal(centered.minScrollX, 250);
         assert.equal(centered.maxScrollX, 250);
     });
+
+    it('adds lateral chrome breathing room on overflowing strips for left and right close buttons', () => {
+        const workAreaWidth = 1920;
+        const areaWidth = 1220;
+        const baseScale = areaWidth / workAreaWidth;
+        const zoomFactor = 0.826;
+        const scale = baseScale * zoomFactor;
+        const totalStripWidth = 3200;
+
+        // Right-side close button
+        const rightBtn = computeStripScrollBounds({
+            totalStripWidth,
+            workAreaWidth,
+            workAreaOffsetX: 0,
+            zoomFactor,
+            currentSpaceScrollX: 0,
+            userScrolled: true,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 1000 },
+            lastCol: { x: 2184, width: 1000 },
+            scale,
+            leftChromeInset: 5,
+            rightChromeInset: 23,
+        });
+        const firstLeftScreen = (0 - rightBtn.minScrollX) * scale;
+        const lastRightScreen = (totalStripWidth - rightBtn.maxScrollX) * scale;
+        approx(firstLeftScreen, 5, 1e-4);
+        approx(areaWidth - lastRightScreen, 23, 1e-4);
+
+        // Left-side close button
+        const leftBtn = computeStripScrollBounds({
+            totalStripWidth,
+            workAreaWidth,
+            workAreaOffsetX: 0,
+            zoomFactor,
+            currentSpaceScrollX: 0,
+            userScrolled: true,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 1000 },
+            lastCol: { x: 2184, width: 1000 },
+            scale,
+            leftChromeInset: 23,
+            rightChromeInset: 5,
+        });
+        approx((0 - leftBtn.minScrollX) * scale, 23, 1e-4);
+        approx(areaWidth - (totalStripWidth - leftBtn.maxScrollX) * scale, 5, 1e-4);
+    });
+
+    it('stays continuous across non-overflow to overflow boundary with lateral chrome insets', () => {
+        const workAreaWidth = 1920;
+        const areaWidth = 1220;
+        const baseScale = areaWidth / workAreaWidth;
+        const zoomFactor = 0.87;
+        const scale = baseScale * zoomFactor;
+        const leftChromeInset = 5;
+        const rightChromeInset = 23;
+        const visibleStripWidth = workAreaWidth / zoomFactor;
+        const padStrip = (leftChromeInset + rightChromeInset) / scale;
+        const boundaryTotalWidth = visibleStripWidth - padStrip;
+
+        const base = {
+            workAreaWidth,
+            workAreaOffsetX: 20,
+            zoomFactor,
+            currentSpaceScrollX: 0,
+            userScrolled: true,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 900 },
+            lastCol: { x: 1200, width: 900 },
+            scale,
+            leftChromeInset,
+            rightChromeInset,
+        };
+
+        const justInside = computeStripScrollBounds({
+            ...base,
+            totalStripWidth: boundaryTotalWidth - 0.1,
+        });
+        const atBoundary = computeStripScrollBounds({
+            ...base,
+            totalStripWidth: boundaryTotalWidth,
+        });
+        const justOutside = computeStripScrollBounds({
+            ...base,
+            totalStripWidth: boundaryTotalWidth + 0.1,
+        });
+
+        approx(justInside.minScrollX, justInside.maxScrollX);
+        approx(atBoundary.minScrollX, atBoundary.maxScrollX);
+        assert.ok(justOutside.maxScrollX > justOutside.minScrollX);
+        approx(justInside.minScrollX, atBoundary.minScrollX, 0.2);
+        approx(justOutside.minScrollX, atBoundary.minScrollX, 0.2);
+        approx(justOutside.maxScrollX, atBoundary.maxScrollX, 0.2);
+    });
+
+    it('gives automatic horizontal margin without scrolling for 1-2 columns at effectiveMaxZoom', () => {
+        const workAreaWidth = 1920;
+        const areaWidth = 1220;
+        const baseScale = areaWidth / workAreaWidth;
+        const totalStripWidth = 1800;
+        const maxZoom = computeEffectiveMaxZoom({
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            baseScale,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scaleFactor: 1,
+            totalStripWidth,
+            workAreaWidth,
+            leftChromeInset: 5,
+            rightChromeInset: 23,
+        });
+        const scale = baseScale * maxZoom;
+        const bounds = computeStripScrollBounds({
+            totalStripWidth,
+            workAreaWidth,
+            workAreaOffsetX: 0,
+            zoomFactor: maxZoom,
+            currentSpaceScrollX: 0,
+            userScrolled: false,
+            centerFocusMode: false,
+            firstCol: { x: 16, width: 876 },
+            lastCol: { x: 908, width: 876 },
+            scale,
+            leftChromeInset: 5,
+            rightChromeInset: 23,
+        });
+        assert.equal(bounds.minScrollX, bounds.maxScrollX);
+        const stripLeftPx = -bounds.minScrollX * scale;
+        const stripRightPx = (totalStripWidth - bounds.maxScrollX) * scale;
+        assert.ok(stripLeftPx > 23);
+        assert.ok(areaWidth - stripRightPx > 23);
+    });
 });
 
 describe('computeEnsureWindowScroll', () => {
@@ -289,21 +427,202 @@ describe('computeEnsureWindowScroll', () => {
             maxScrollX: 0,
         }), 0);
     });
+
+    it('frames first and last columns with optional lateral chrome strip padding', () => {
+        const leftChromeStrip = 10;
+        const rightChromeStrip = 45;
+        const minScrollX = -leftChromeStrip;
+        const maxScrollX = 3200 + rightChromeStrip - 2300;
+
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 16, width: 800 },
+            gap: 16,
+            currentScrollX: 400,
+            visibleStripWidth: 2300,
+            workAreaOffsetX: 0,
+            minScrollX,
+            maxScrollX,
+            leftChromeStrip,
+            rightChromeStrip,
+        }), minScrollX);
+
+        assert.equal(computeEnsureWindowScroll({
+            span: { x: 2384, width: 800 },
+            gap: 16,
+            currentScrollX: 0,
+            visibleStripWidth: 2300,
+            workAreaOffsetX: 0,
+            minScrollX,
+            maxScrollX,
+            leftChromeStrip,
+            rightChromeStrip,
+        }), maxScrollX);
+    });
+});
+
+describe('computeEffectiveMaxZoom', () => {
+    it('computes safe zoom ceilings for 1080p with and without minimap scroll', () => {
+        const baseScale = 1220 / 1920;
+        const common = {
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            baseScale,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            scaleFactor: 1,
+            workAreaWidth: 1920,
+            leftChromeInset: 5,
+            rightChromeInset: 23,
+        };
+
+        const noScroll = computeEffectiveMaxZoom({
+            ...common,
+            showMinimap: true,
+            totalStripWidth: 1800,
+        });
+        const withScroll = computeEffectiveMaxZoom({
+            ...common,
+            showMinimap: true,
+            totalStripWidth: 3200,
+        });
+        const scrollNoMinimap = computeEffectiveMaxZoom({
+            ...common,
+            showMinimap: false,
+            totalStripWidth: 3200,
+        });
+
+        assert.ok(noScroll > 0.86 && noScroll < 0.89, `expected ~0.87, got ${noScroll}`);
+        assert.ok(withScroll > 0.81 && withScroll < 0.84, `expected ~0.83, got ${withScroll}`);
+        approx(scrollNoMinimap, noScroll);
+    });
+
+    it('handles smaller 768p screens, extreme tiny cards, and HiDPI scaleFactor = 2', () => {
+        const smallCommon = {
+            areaHeight: 460,
+            workAreaHeight: 736,
+            baseScale: 860 / 1366,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scaleFactor: 1,
+            workAreaWidth: 1366,
+            leftChromeInset: 5,
+            rightChromeInset: 23,
+        };
+        const smallNoScroll = computeEffectiveMaxZoom({ ...smallCommon, totalStripWidth: 1200 });
+        const smallWithScroll = computeEffectiveMaxZoom({ ...smallCommon, totalStripWidth: 2400 });
+        assert.ok(smallNoScroll > USER_MIN_ZOOM && smallNoScroll < MAX_ZOOM);
+        assert.ok(smallWithScroll > USER_MIN_ZOOM && smallWithScroll < smallNoScroll);
+
+        // Extreme tiny card clamps cleanly at USER_MIN_ZOOM
+        assert.equal(computeEffectiveMaxZoom({
+            areaHeight: 120,
+            workAreaHeight: 120,
+            baseScale: 1,
+            topOversize: 30,
+            bottomOversize: 30,
+            bottomOverlap: 40,
+            showMinimap: true,
+            scaleFactor: 1,
+            scrollSpan: 200,
+        }), USER_MIN_ZOOM);
+
+        // HiDPI 2x scales chrome and minimap reserve proportionally
+        const hidpiCommon = {
+            areaHeight: 1330,
+            workAreaHeight: 2096,
+            baseScale: 2440 / 3840,
+            topOversize: 46,
+            bottomOversize: 48,
+            bottomOverlap: 76,
+            showMinimap: true,
+            scaleFactor: 2,
+            workAreaWidth: 3840,
+            leftChromeInset: 10,
+            rightChromeInset: 46,
+        };
+        const hidpiNoScroll = computeEffectiveMaxZoom({ ...hidpiCommon, totalStripWidth: 3600 });
+        const hidpiWithScroll = computeEffectiveMaxZoom({ ...hidpiCommon, totalStripWidth: 6400 });
+        assert.ok(hidpiNoScroll > 0.86 && hidpiNoScroll < 0.89);
+        assert.ok(hidpiWithScroll > 0.81 && hidpiWithScroll < 0.84);
+    });
+
+    it('ramps continuously without oscillation across the overflow boundary', () => {
+        const common = {
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            baseScale: 1220 / 1920,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scaleFactor: 1,
+            workAreaWidth: 1920,
+            leftChromeInset: 5,
+            rightChromeInset: 23,
+        };
+
+        let prev = computeEffectiveMaxZoom({ ...common, totalStripWidth: 2000 });
+        for (let w = 2050; w <= 2400; w += 5) {
+            const cur = computeEffectiveMaxZoom({ ...common, totalStripWidth: w });
+            assert.ok(cur <= prev + 1e-9, `expected monotonic decrease at w=${w}: ${cur} > ${prev}`);
+            assert.ok(Math.abs(cur - prev) < 0.01, `unexpected jump at w=${w}: ${prev} -> ${cur}`);
+            prev = cur;
+        }
+
+        // Explicit scrollSpan follows MINIMAP_RAMP_SPAN_PX
+        const r0 = computeEffectiveMaxZoom({ ...common, scrollSpan: 0 });
+        const rMid = computeEffectiveMaxZoom({ ...common, scrollSpan: MINIMAP_RAMP_SPAN_PX / 2 });
+        const rFull = computeEffectiveMaxZoom({ ...common, scrollSpan: MINIMAP_RAMP_SPAN_PX });
+        const rLarge = computeEffectiveMaxZoom({ ...common, scrollSpan: 400 });
+        assert.ok(r0 > rMid && rMid > rFull);
+        approx(rFull, rLarge);
+        approx(computeMinimapBottomReserve({ areaHeight: 665, showMinimap: true, scrollSpan: 0 }), 0);
+        approx(computeMinimapBottomReserve({ areaHeight: 665, showMinimap: false, scrollSpan: 100 }), 0);
+    });
+
+    it('returns MAX_ZOOM for zero chrome when card fits or degenerate dimensions', () => {
+        const baseScale = 1220 / 1920;
+        assert.equal(computeEffectiveMaxZoom({
+            areaHeight: 666, workAreaHeight: 1048, baseScale,
+        }), MAX_ZOOM);
+        approx(computeEffectiveMaxZoom({
+            areaHeight: 665, workAreaHeight: 1048, baseScale,
+        }), 665 / (1048 * baseScale));
+        assert.equal(computeEffectiveMaxZoom({
+            areaHeight: 0, workAreaHeight: 1048, baseScale: 0.6, topOversize: 23,
+        }), MAX_ZOOM);
+        assert.equal(computeEffectiveMaxZoom({
+            areaHeight: 665, workAreaHeight: 0, baseScale: 0.6, topOversize: 23,
+        }), MAX_ZOOM);
+    });
 });
 
 describe('computeOverviewOriginY', () => {
-    it('returns areaY at zoom 1.0 and ramps smoothly across the minimap threshold', () => {
+    it('centers asymmetrically inside chrome insets and ramps smoothly across minimap threshold', () => {
         const base = {
             areaY: 100,
             areaHeight: 800,
             workAreaHeight: 1030,
             scale: 0.6,
-            zoomFactor: 0.7,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
             showMinimap: true,
             scaleFactor: 1,
         };
 
-        assert.equal(computeOverviewOriginY({ ...base, zoomFactor: 1.0, scrollSpan: 500 }), 100);
+        // Even at zoomFactor = 1.0, top chrome offset is preserved (no areaY shortcut)
+        const atZoom1 = computeOverviewOriginY({
+            ...base,
+            zoomFactor: 1.0,
+            scale: 0.6,
+            scrollSpan: 0,
+        });
+        const expectedNoMinimap = 100 + 23 + (800 - 23 - 62 - 1030 * 0.6) / 2;
+        approx(atZoom1, expectedNoMinimap);
 
         const y0 = computeOverviewOriginY({ ...base, scrollSpan: 0 });
         const y1 = computeOverviewOriginY({ ...base, scrollSpan: 1 });
@@ -314,6 +633,70 @@ describe('computeOverviewOriginY', () => {
         assert.ok(Math.abs(y1 - y0) < 0.5);
         assert.ok(y0 > y20 && y20 > y40);
         approx(y40, y400);
+
+        // At effectiveMaxZoom with and without scroll, originY equals areaY + topOversize
+        const maxNoScroll = computeEffectiveMaxZoom({
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            baseScale: 1220 / 1920,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scaleFactor: 1,
+            scrollSpan: 0,
+        });
+        approx(computeOverviewOriginY({
+            areaY: 50,
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            scale: (1220 / 1920) * maxNoScroll,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scrollSpan: 0,
+            scaleFactor: 1,
+        }), 50 + 23, 1e-4);
+
+        const maxWithScroll = computeEffectiveMaxZoom({
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            baseScale: 1220 / 1920,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scaleFactor: 1,
+            scrollSpan: 200,
+        });
+        approx(computeOverviewOriginY({
+            areaY: 50,
+            areaHeight: 665,
+            workAreaHeight: 1048,
+            scale: (1220 / 1920) * maxWithScroll,
+            topOversize: 23,
+            bottomOversize: 24,
+            bottomOverlap: 38,
+            showMinimap: true,
+            scrollSpan: 200,
+            scaleFactor: 1,
+        }), 50 + 23, 1e-4);
+
+        // Falls back cleanly without overflowing below card when stripHeight > usableHeight
+        const tight = computeOverviewOriginY({
+            areaY: 100,
+            areaHeight: 300,
+            workAreaHeight: 280,
+            scale: 1,
+            topOversize: 30,
+            bottomOversize: 40,
+            bottomOverlap: 40,
+            showMinimap: true,
+            scrollSpan: 100,
+            scaleFactor: 1,
+        });
+        approx(tight, 120);
     });
 });
 

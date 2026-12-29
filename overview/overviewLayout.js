@@ -19,8 +19,8 @@ import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 import { applySlotOffset } from './overviewMotionMath.js';
 import {
-    MAX_ZOOM,
     USER_MIN_ZOOM,
+    computeEffectiveMaxZoom,
     computeOverviewOriginY,
     computeStripScrollBounds,
 } from './overviewScrollMath.js';
@@ -531,19 +531,40 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
     computeWindowSlots(layout, area) {
         const baseScale = area.width / Math.max(1, layout.workArea.width);
         const adaptiveEnabled = Settings.prefs?.overview_adaptive_zoom !== false;
-        const minZoom = Math.max(USER_MIN_ZOOM, Math.min(MAX_ZOOM, Settings.prefs?.overview_min_zoom ?? 0.55));
-        let targetAutoZoom = MAX_ZOOM;
-        if (adaptiveEnabled &&
-            layout.columns.length > 1 &&
-            layout.totalStripWidth > layout.workArea.width) {
-            targetAutoZoom = Math.max(
-                minZoom,
-                Math.min(MAX_ZOOM, layout.workArea.width / layout.totalStripWidth)
-            );
+        const showMinimap = Settings.prefs?.overview_show_minimap !== false;
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const samplePreview = this._layoutManager?._sortedWindows?.[0] ?? null;
+        const [topOversize, bottomOversize] = samplePreview ? samplePreview.chromeHeights() : [0, 0];
+        const [, bottomOverlap] = samplePreview ? samplePreview.overlapHeights() : [0, 0];
+        const [leftOversize, rightOversize] = samplePreview ? samplePreview.chromeWidths() : [0, 0];
+        const effectiveMaxZoom = computeEffectiveMaxZoom({
+            areaHeight: area.height,
+            workAreaHeight: layout.workArea.height,
+            baseScale,
+            topOversize,
+            bottomOversize,
+            bottomOverlap,
+            showMinimap,
+            scaleFactor,
+            totalStripWidth: layout.totalStripWidth,
+            workAreaWidth: layout.workArea.width,
+            leftChromeInset: leftOversize,
+            rightChromeInset: rightOversize,
+        });
+        const minZoom = Math.max(
+            USER_MIN_ZOOM,
+            Math.min(effectiveMaxZoom, Settings.prefs?.overview_min_zoom ?? 0.55)
+        );
+        let targetAutoZoom = effectiveMaxZoom;
+        if (adaptiveEnabled && layout.columns.length > 1 && layout.totalStripWidth > 0) {
+            const usableWidth = Math.max(1, area.width - leftOversize - rightOversize);
+            const fitZoom = usableWidth / (layout.totalStripWidth * baseScale);
+            if (fitZoom < effectiveMaxZoom)
+                targetAutoZoom = Math.max(minZoom, fitZoom);
         }
 
         const state = OverviewDnd.getStateForLayout(this._layoutManager);
-        const zoomFactor = state ? state.syncZoomFactor(targetAutoZoom) : targetAutoZoom;
+        const zoomFactor = state ? state.syncZoomFactor(targetAutoZoom, effectiveMaxZoom) : targetAutoZoom;
         const scale = baseScale * zoomFactor;
         const originX = area.x + (this._monitor.x - layout.workArea.x) * scale;
         const currentSpaceScrollX = -(this._space?.targetX ?? 0);
@@ -559,16 +580,20 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             centerFocusMode,
             firstCol: layout.columns[0] ?? null,
             lastCol: layout.columns[layout.columns.length - 1] ?? null,
+            scale,
+            leftChromeInset: leftOversize,
+            rightChromeInset: rightOversize,
         });
 
-        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const originY = computeOverviewOriginY({
             areaY: area.y,
             areaHeight: area.height,
             workAreaHeight: layout.workArea.height,
             scale,
-            zoomFactor,
-            showMinimap: Settings.prefs?.overview_show_minimap !== false,
+            topOversize,
+            bottomOversize,
+            bottomOverlap,
+            showMinimap,
             scrollSpan: Math.max(0, maxScrollX - minScrollX),
             scaleFactor,
         });
@@ -579,6 +604,9 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             state.baseScale = baseScale;
             state.scale = scale;
             state.zoomFactor = zoomFactor;
+            state.maxZoom = effectiveMaxZoom;
+            state.leftChromeInset = leftOversize;
+            state.rightChromeInset = rightOversize;
             state.originX = originX;
             state.originY = originY;
             state.workAreaWidth = layout.workArea.width;

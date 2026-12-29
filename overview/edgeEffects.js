@@ -49,12 +49,14 @@ export class StripEdgeEffects {
             return;
 
         const lm = container.layout_manager;
-        const [topOversize, bottomOversize] = lm?._sortedWindows?.[0]?.chromeHeights() ?? [0, 0];
+        const samplePreview = lm?._sortedWindows?.[0] ?? null;
+        const [topOversize, bottomOversize] = samplePreview ? samplePreview.chromeHeights() : [0, 0];
+        const [, bottomOverlap] = samplePreview ? samplePreview.overlapHeights() : [0, 0];
 
         this._clipDesired = true;
         this._updatingClip = true;
         try {
-            container.set_clip(0, -topOversize, w, h + topOversize + bottomOversize);
+            container.set_clip(0, -topOversize, w, h + topOversize + bottomOversize + bottomOverlap);
             this._clipApplied = true;
         } finally {
             this._updatingClip = false;

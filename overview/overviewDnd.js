@@ -933,6 +933,7 @@ function registerOverviewLifecycleSignals() {
             state._zoomInitialized = false;
             state._userZoom = null;
             state._zoomFrozenValue = null;
+            state.resetZoomBounds();
             state.resetScrollGestureState();
         }
     });
@@ -1005,6 +1006,7 @@ function registerOverviewLifecycleSignals() {
             state._userZoom = null;
             state._zoomInitialized = false;
             state._zoomFrozenValue = null;
+            state.resetZoomBounds();
             state.clearAllEdgeFades();
             state.clearPreviewSizeListeners();
             state.hideMinimap();

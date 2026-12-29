@@ -6,7 +6,20 @@ import * as Settings from '../shared/settings.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { NiriOverviewEdgeFadeEffect } from '../niri/shaders.js';
 import { clamp } from './dropTarget.js';
+import {
+    computeChromeEdgeFadeParams,
+    computeHorizontalEdgeFadeParams,
+    resolveAllocatedChromeWidth,
+} from './edgeFadeMath.js';
 import * as OverviewResize from './overviewResize.js';
+
+function resolveChromeActorWidth(actor, slotWidth) {
+    const [minW, natW] = actor.get_preferred_width(-1);
+    const width = resolveAllocatedChromeWidth(minW, natW, slotWidth);
+    if (width > 0)
+        return width;
+    return actor.allocation.get_width();
+}
 
 /**
  * Manages Workspace._container clip bounds (preserving hover chrome headroom) and
@@ -18,6 +31,7 @@ export class StripEdgeEffects {
         this._host = host;
 
         this._edgeFadeEffects = new Map();
+        this._previewChromeSignals = new Map();
         this._clipApplied = false;
         this._clipDesired = false;
         this._updatingClip = false;
@@ -97,23 +111,151 @@ export class StripEdgeEffects {
         }
     }
 
-    clearEdgeFadeForPreview(preview) {
-        BlurCompat.setOverviewBackdropEdgeFade(preview, null);
-        const rec = this._edgeFadeEffects.get(preview);
+    _detachActorEffectRecord(rec) {
+        if (rec.destroyId !== 0) {
+            const id = rec.destroyId;
+            rec.destroyId = 0;
+            rec.actor.disconnect(id);
+        }
+        if (rec.visibleId !== 0) {
+            const id = rec.visibleId;
+            rec.visibleId = 0;
+            rec.actor.disconnect(id);
+        }
+        if (rec.translationXId !== 0) {
+            const id = rec.translationXId;
+            rec.translationXId = 0;
+            rec.actor.disconnect(id);
+        }
+        if (rec.effect.get_actor() === rec.actor)
+            rec.actor.remove_effect(rec.effect);
+    }
+
+    _clearActorEffect(preview, key) {
+        const previewEffects = this._edgeFadeEffects.get(preview);
+        if (!previewEffects) {
+            if (key === 'window')
+                BlurCompat.setOverviewBackdropEdgeFade(preview, null);
+            return;
+        }
+        const rec = previewEffects.get(key);
+        if (!rec) {
+            if (key === 'window')
+                BlurCompat.setOverviewBackdropEdgeFade(preview, null);
+            return;
+        }
+        previewEffects.delete(key);
+        if (previewEffects.size === 0)
+            this._edgeFadeEffects.delete(preview);
+        if (key === 'window')
+            BlurCompat.setOverviewBackdropEdgeFade(preview, null);
+        this._detachActorEffectRecord(rec);
+    }
+
+    _applyActorEffect(preview, key, actor, fadeParams) {
+        let previewEffects = this._edgeFadeEffects.get(preview);
+        let rec = previewEffects?.get(key) ?? null;
+        if (rec && rec.actor !== actor) {
+            this._clearActorEffect(preview, key);
+            previewEffects = this._edgeFadeEffects.get(preview);
+            rec = null;
+        }
+
+        if (!rec) {
+            const effect = new NiriOverviewEdgeFadeEffect();
+            actor.add_effect(effect);
+            rec = { actor, effect, destroyId: 0, visibleId: 0, translationXId: 0 };
+            rec.destroyId = actor.connect('destroy', () => {
+                rec.destroyId = 0;
+                rec.visibleId = 0;
+                rec.translationXId = 0;
+                const currentEffects = this._edgeFadeEffects.get(preview);
+                if (currentEffects?.get(key) === rec) {
+                    currentEffects.delete(key);
+                    if (currentEffects.size === 0)
+                        this._edgeFadeEffects.delete(preview);
+                }
+                if (key === 'window')
+                    BlurCompat.setOverviewBackdropEdgeFade(preview, null);
+            });
+            if (key === 'closeButton' || key === 'title') {
+                rec.visibleId = actor.connect('notify::visible', () => {
+                    if (!actor.visible)
+                        this._clearActorEffect(preview, key);
+                });
+            }
+            if (key === 'closeButton') {
+                rec.translationXId = actor.connect('notify::translation-x', () => {
+                    if (actor.visible)
+                        this.syncEdgeFades();
+                });
+            }
+            if (!previewEffects) {
+                previewEffects = new Map();
+                this._edgeFadeEffects.set(preview, previewEffects);
+            }
+            previewEffects.set(key, rec);
+        }
+
+        rec.effect.setFade(fadeParams);
+        if (key === 'window')
+            BlurCompat.setOverviewBackdropEdgeFade(preview, fadeParams);
+    }
+
+    _clearPreviewChromeSignals(preview) {
+        const rec = this._previewChromeSignals.get(preview);
         if (!rec)
             return;
-        this._edgeFadeEffects.delete(preview);
-
-        if (rec.destroyId !== 0 && rec.target) {
-            const destroyId = rec.destroyId;
-            rec.destroyId = 0;
-            rec.target.disconnect(destroyId);
+        this._previewChromeSignals.delete(preview);
+        if (rec.showChromeId !== 0) {
+            const id = rec.showChromeId;
+            rec.showChromeId = 0;
+            preview.disconnect(id);
         }
-        if (rec.target && rec.effect && rec.effect.get_actor() === rec.target)
-            rec.target.remove_effect(rec.effect);
+        if (rec.destroyId !== 0) {
+            const id = rec.destroyId;
+            rec.destroyId = 0;
+            preview.disconnect(id);
+        }
+    }
+
+    _clearAllPreviewChromeSignals() {
+        for (const preview of [...this._previewChromeSignals.keys()])
+            this._clearPreviewChromeSignals(preview);
+    }
+
+    _syncPreviewChromeSignals(trackedPreviews) {
+        for (const preview of [...this._previewChromeSignals.keys()]) {
+            if (!trackedPreviews.has(preview))
+                this._clearPreviewChromeSignals(preview);
+        }
+        for (const preview of trackedPreviews) {
+            if (this._previewChromeSignals.has(preview))
+                continue;
+            const rec = { showChromeId: 0, destroyId: 0 };
+            rec.showChromeId = preview.connect('show-chrome', () => this.syncEdgeFades());
+            rec.destroyId = preview.connect('destroy', () => {
+                rec.showChromeId = 0;
+                rec.destroyId = 0;
+                this._previewChromeSignals.delete(preview);
+                this.clearEdgeFadeForPreview(preview);
+            });
+            this._previewChromeSignals.set(preview, rec);
+        }
+    }
+
+    clearEdgeFadeForPreview(preview) {
+        BlurCompat.setOverviewBackdropEdgeFade(preview, null);
+        const previewEffects = this._edgeFadeEffects.get(preview);
+        if (!previewEffects)
+            return;
+        this._edgeFadeEffects.delete(preview);
+        for (const rec of previewEffects.values())
+            this._detachActorEffectRecord(rec);
     }
 
     clearAllEdgeFades() {
+        this._clearAllPreviewChromeSignals();
         for (const preview of [...this._edgeFadeEffects.keys()])
             this.clearEdgeFadeForPreview(preview);
     }
@@ -177,6 +319,7 @@ export class StripEdgeEffects {
         const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const fadePx = clamp(this._state.area.width * 0.08, 40 * scaleFactor, 110 * scaleFactor);
         const activeDrag = this._host.getActiveDrag();
+        const trackedPreviews = new Set();
         const activePreviews = new Set();
 
         for (const col of this._state.virtualColumns) {
@@ -189,58 +332,110 @@ export class StripEdgeEffects {
                 const slot = slotByPreview.get(preview);
                 if (!slot || slot.w <= 1)
                     continue;
-
-                const slotLeft = slot.x;
-                const slotRight = slot.x + slot.w;
-                const intersectsCard = slotRight > cardLeft + 0.5 && slotLeft < cardRight - 0.5;
-                if (!intersectsCard)
-                    continue;
-
-                const inLeftFade = hasLeftOverflow && slotLeft < cardLeft + fadePx;
-                const inRightFade = hasRightOverflow && slotRight > cardRight - fadePx;
-                if (!inLeftFade && !inRightFade)
-                    continue;
+                // Keep chrome coherent with window_container when live BMS dynamic blur blocks fading.
                 if (BlurCompat.hasLiveDynamicBlur(entry.metaWindow))
                     continue;
 
-                const target = preview.window_container ?? preview;
-                if (!target)
-                    continue;
+                trackedPreviews.add(preview);
+                const slotLeft = slot.x;
+                const slotW = slot.w;
+                let hasAnyFade = false;
 
-                let rec = this._edgeFadeEffects.get(preview);
-                if (rec && rec.target !== target) {
-                    this.clearEdgeFadeForPreview(preview);
-                    rec = null;
-                }
-                if (!rec) {
-                    const effect = new NiriOverviewEdgeFadeEffect();
-                    target.add_effect(effect);
-                    const destroyId = target.connect('destroy', () => {
-                        const current = this._edgeFadeEffects.get(preview);
-                        if (current && current.target === target) {
-                            current.destroyId = 0;
-                            this._edgeFadeEffects.delete(preview);
-                        }
-                    });
-                    rec = { target, effect, destroyId };
-                    this._edgeFadeEffects.set(preview, rec);
+                const windowTarget = preview.window_container ?? preview;
+                const windowFade = windowTarget
+                    ? computeHorizontalEdgeFadeParams({
+                        left: slotLeft,
+                        width: slotW,
+                        cardLeft,
+                        cardRight,
+                        fadePx,
+                        hasLeftOverflow,
+                        hasRightOverflow,
+                        strength: fadeStrength,
+                    })
+                    : null;
+                if (windowFade) {
+                    this._applyActorEffect(preview, 'window', windowTarget, windowFade);
+                    hasAnyFade = true;
+                } else {
+                    this._clearActorEffect(preview, 'window');
                 }
 
-                const fadeParams = {
-                    leftStart: (cardLeft - slotLeft) / slot.w,
-                    leftEnd: (cardLeft + fadePx - slotLeft) / slot.w,
-                    rightStart: (cardRight - fadePx - slotLeft) / slot.w,
-                    rightEnd: (cardRight - slotLeft) / slot.w,
-                    leftActive: inLeftFade,
-                    rightActive: inRightFade,
-                    strength: fadeStrength,
-                };
-                rec.effect.setFade(fadeParams);
-                BlurCompat.setOverviewBackdropEdgeFade(preview, fadeParams);
-                activePreviews.add(preview);
+                const iconActor = preview._icon;
+                const iconFade = iconActor && iconActor.visible
+                    ? computeChromeEdgeFadeParams({
+                        kind: 'icon',
+                        slotLeft,
+                        slotWidth: slotW,
+                        actorWidth: resolveChromeActorWidth(iconActor, slotW),
+                        scaleX: iconActor.scale_x,
+                        cardLeft,
+                        cardRight,
+                        fadePx,
+                        hasLeftOverflow,
+                        hasRightOverflow,
+                        strength: fadeStrength,
+                    })
+                    : null;
+                if (iconFade) {
+                    this._applyActorEffect(preview, 'icon', iconActor, iconFade);
+                    hasAnyFade = true;
+                } else {
+                    this._clearActorEffect(preview, 'icon');
+                }
+
+                const closeActor = preview._closeButton;
+                const closeFade = closeActor && closeActor.visible
+                    ? computeChromeEdgeFadeParams({
+                        kind: 'closeButton',
+                        slotLeft,
+                        slotWidth: slotW,
+                        actorWidth: resolveChromeActorWidth(closeActor, slotW),
+                        closeButtonSide: preview._closeButtonSide === St.Side.LEFT ? 'left' : 'right',
+                        translationX: closeActor.translation_x,
+                        cardLeft,
+                        cardRight,
+                        fadePx,
+                        hasLeftOverflow,
+                        hasRightOverflow,
+                        strength: fadeStrength,
+                    })
+                    : null;
+                if (closeFade) {
+                    this._applyActorEffect(preview, 'closeButton', closeActor, closeFade);
+                    hasAnyFade = true;
+                } else {
+                    this._clearActorEffect(preview, 'closeButton');
+                }
+
+                const titleActor = preview._title;
+                const titleFade = titleActor && titleActor.visible
+                    ? computeChromeEdgeFadeParams({
+                        kind: 'title',
+                        slotLeft,
+                        slotWidth: slotW,
+                        actorWidth: resolveChromeActorWidth(titleActor, slotW),
+                        cardLeft,
+                        cardRight,
+                        fadePx,
+                        hasLeftOverflow,
+                        hasRightOverflow,
+                        strength: fadeStrength,
+                    })
+                    : null;
+                if (titleFade) {
+                    this._applyActorEffect(preview, 'title', titleActor, titleFade);
+                    hasAnyFade = true;
+                } else {
+                    this._clearActorEffect(preview, 'title');
+                }
+
+                if (hasAnyFade)
+                    activePreviews.add(preview);
             }
         }
 
+        this._syncPreviewChromeSignals(trackedPreviews);
         for (const preview of [...this._edgeFadeEffects.keys()]) {
             if (!activePreviews.has(preview))
                 this.clearEdgeFadeForPreview(preview);

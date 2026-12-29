@@ -545,6 +545,10 @@ export class WorkspaceStripState {
         this.minimap.sync();
     }
 
+    applyMinimapTheme() {
+        this.minimap.applyTheme();
+    }
+
     findCenterColumnWindow(space) {
         if (!this.virtualColumns.length)
             return space?.findBestVisibleWindow() ?? null;

@@ -16,7 +16,11 @@ import { computeTooltipPosition } from './overviewMinimapMath.js';
  */
 export class MinimapTooltip {
     constructor(parentLayer) {
-        this._maxLabelStyle = '';
+        this._maxLabelPx = 0;
+        this._boxStyle = null;
+        this._dotStyle = null;
+        this._labelStyle = null;
+        this._labelColor = null;
         this._actor = new St.BoxLayout({
             style_class: 'papelwm-overview-minimap-tooltip',
             reactive: false,
@@ -46,9 +50,46 @@ export class MinimapTooltip {
             this._dot = null;
             this._label = null;
             this._destroyId = 0;
-            this._maxLabelStyle = '';
+            this._maxLabelPx = 0;
+            this._boxStyle = null;
+            this._dotStyle = null;
+            this._labelStyle = null;
+            this._labelColor = null;
         });
         parentLayer.add_child(this._actor);
+    }
+
+    _syncLabelStyle() {
+        if (!this._label)
+            return;
+        const parts = [];
+        if (this._maxLabelPx > 0)
+            parts.push(`max-width: ${this._maxLabelPx}px;`);
+        if (this._labelColor)
+            parts.push(`color: ${this._labelColor};`);
+        const nextStyle = parts.length > 0 ? parts.join(' ') : null;
+        if (this._labelStyle !== nextStyle) {
+            this._labelStyle = nextStyle;
+            this._label.set_style(nextStyle);
+        }
+    }
+
+    applyTheme(palette) {
+        if (!this._actor || !this._dot || !this._label)
+            return;
+        const tip = palette?.styles?.tooltip ?? null;
+        const nextBox = tip?.box ?? null;
+        if (this._boxStyle !== nextBox) {
+            this._boxStyle = nextBox;
+            this._actor.set_style(nextBox);
+        }
+        const nextDot = tip?.dot ?? null;
+        if (this._dotStyle !== nextDot) {
+            this._dotStyle = nextDot;
+            this._dot.set_style(nextDot);
+        }
+        this._labelColor = tip?.labelColor ?? null;
+        this._syncLabelStyle();
     }
 
     hide() {
@@ -56,7 +97,7 @@ export class MinimapTooltip {
             this._actor.hide();
     }
 
-    update({ item, layout, expandProgress, areaY, scaleFactor }) {
+    update({ item, layout, expandProgress, areaY, scaleFactor, palette = null }) {
         if (!this._actor || !this._label || !this._dot)
             return;
         if (!item || expandProgress <= 0.35) {
@@ -70,15 +111,15 @@ export class MinimapTooltip {
             return;
         }
 
+        if (palette)
+            this.applyTheme(palette);
+
         const maxLabelW = Math.max(
             100,
             Math.min(Math.round(layout.trackW * 0.55), Math.round(320 * scaleFactor))
         );
-        const labelStyle = `max-width: ${Math.round(maxLabelW / scaleFactor)}px;`;
-        if (this._maxLabelStyle !== labelStyle) {
-            this._maxLabelStyle = labelStyle;
-            this._label.set_style(labelStyle);
-        }
+        this._maxLabelPx = Math.round(maxLabelW / scaleFactor);
+        this._syncLabelStyle();
         if (this._label.text !== title)
             this._label.text = title;
 
@@ -121,7 +162,11 @@ export class MinimapTooltip {
         this._actor = null;
         this._dot = null;
         this._label = null;
-        this._maxLabelStyle = '';
+        this._maxLabelPx = 0;
+        this._boxStyle = null;
+        this._dotStyle = null;
+        this._labelStyle = null;
+        this._labelColor = null;
         if (this._destroyId !== 0) {
             const id = this._destroyId;
             this._destroyId = 0;

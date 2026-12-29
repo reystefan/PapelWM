@@ -5,9 +5,7 @@
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
-import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
-import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -16,18 +14,20 @@ import * as Settings from '../shared/settings.js';
 import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
 import { clamp } from './dropTarget.js';
 import {
-    MINIMAP_BASE_ICON_SIZE,
     MINIMAP_EXPAND_SCALE,
     MINIMAP_EXPAND_SPRING,
     buildMinimapTopologyKey,
-    computeMinimapIconState,
+    computeMinimapContentBounds,
     computeMinimapLayout,
-    computeMinimapTileRect,
     computePointerScrollTarget,
     createEmptyMinimapLayout,
     findHoveredMinimapItem,
-    isTileVisibleInViewport,
 } from './overviewMinimapMath.js';
+import { MinimapThemeApplier } from './minimapTheme.js';
+import {
+    buildMinimapWindowItems,
+    layoutMinimapWindowItems,
+} from './overviewMinimapTiles.js';
 import { MinimapTooltip } from './overviewMinimapTooltip.js';
 
 const MINIMAP_EXPAND_PROP = '_niri_overview_minimap_expand';
@@ -47,7 +47,6 @@ export class OverviewMinimap {
         this._trackSignalIds = [];
         this._minimapColumnsBox = null;
         this._minimapViewport = null;
-        this._minimapHandle = null;
         this._tooltip = null;
         this._minimapPanGesture = null;
         this._minimapPanGestureSignalIds = [];
@@ -58,6 +57,8 @@ export class OverviewMinimap {
         this._minimapLaterId = 0;
         this._expandProgress = 0;
         this._expandTarget = 0;
+        this._isExpanded = false;
+        this._themeApplier = new MinimapThemeApplier();
         this._stateAdjValue = 1.0;
         this._windowItems = [];
         this._hoveredItem = null;
@@ -109,17 +110,42 @@ export class OverviewMinimap {
             NiriDriver.cancelProperty(this._minimapTrack, MINIMAP_EXPAND_PROP);
     }
 
+    applyTheme() {
+        this._themeApplier.applyAll({
+            track: this._minimapTrack, viewport: this._minimapViewport,
+            items: this._windowItems, tooltip: this._tooltip,
+            isExpanded: this._isExpanded || Boolean(this._minimapTrack?.hover),
+            isActive: this._minimapDragging,
+        }, this._host.getMinimapPalette());
+    }
+
+    _syncTrackStyle() {
+        this._themeApplier.syncTrack(this._minimapTrack, this._host.getMinimapPalette(), {
+            isExpanded: this._isExpanded || Boolean(this._minimapTrack?.hover),
+            isActive: this._minimapDragging,
+        });
+    }
+
     _setExpanded(desired, { immediate = false } = {}) {
-        const target = desired ? 1.0 : 0.0;
+        const nextExpanded = Boolean(desired);
+        const expandedChanged = this._isExpanded !== nextExpanded;
+        this._isExpanded = nextExpanded;
+        const target = nextExpanded ? 1.0 : 0.0;
         if (this._minimapTrack) {
-            if (desired)
+            if (nextExpanded)
                 this._minimapTrack.add_style_class_name('expanded');
             else
                 this._minimapTrack.remove_style_class_name('expanded');
+            this._syncTrackStyle();
+        }
+        if (expandedChanged) {
+            const palette = this._host.getMinimapPalette();
+            for (const item of this._windowItems)
+                this._themeApplier.syncTile(item, palette, this._isExpanded);
         }
 
-        if (!desired)
-            this._tooltip?.hide();
+        if (!nextExpanded && this._tooltip)
+            this._tooltip.hide();
 
         if (!immediate && target === this._expandTarget &&
             Math.abs(this._expandProgress - target) < 1e-4) {
@@ -160,12 +186,12 @@ export class OverviewMinimap {
     _applyPointerX(localX, animate = false) {
         if (!this._state.canScroll())
             return;
-        const { padX, innerW, thumbW } = this._minimapLayout;
+        const { thumbInset, thumbTrackW, thumbW } = this._minimapLayout;
         const targetScroll = computePointerScrollTarget({
             localX,
             dragOffsetX: this._minimapDragOffsetX,
-            padX,
-            innerW,
+            padX: thumbInset,
+            innerW: thumbTrackW,
             thumbW,
             minScrollX: this._state.minScrollX,
             maxScrollX: this._state.maxScrollX,
@@ -181,14 +207,17 @@ export class OverviewMinimap {
             this._syncTooltip();
             return;
         }
+        const palette = this._host.getMinimapPalette();
         if (this._hoveredItem) {
             this._hoveredItem.isHovered = false;
             this._hoveredItem.widget.remove_style_class_name('papelwm-overview-minimap-window-hovered');
+            this._themeApplier.syncTile(this._hoveredItem, palette, this._isExpanded);
         }
         this._hoveredItem = nextItem;
         if (nextItem) {
             nextItem.isHovered = true;
             nextItem.widget.add_style_class_name('papelwm-overview-minimap-window-hovered');
+            this._themeApplier.syncTile(nextItem, palette, this._isExpanded);
         }
         this._syncTooltip();
     }
@@ -214,11 +243,9 @@ export class OverviewMinimap {
             return;
         }
         this._tooltip.update({
-            item: this._hoveredItem,
-            layout: this._minimapLayout,
-            expandProgress: this._expandProgress,
-            areaY: this._lastMetrics.area.y,
-            scaleFactor: this._lastMetrics.scaleFactor,
+            item: this._hoveredItem, layout: this._minimapLayout,
+            expandProgress: this._expandProgress, areaY: this._lastMetrics.area.y,
+            scaleFactor: this._lastMetrics.scaleFactor, palette: this._host.getMinimapPalette(),
         });
     }
 
@@ -263,13 +290,13 @@ export class OverviewMinimap {
                 this._trackSignalIds = [];
                 this._minimapColumnsBox = null;
                 this._minimapViewport = null;
-                this._minimapHandle = null;
                 this._minimapPanGesture = null;
                 this._minimapPanGestureSignalIds = [];
                 this._minimapTopologyKey = '';
                 this._windowItems = [];
                 this._hoveredItem = null;
                 this._lastPointerStage = null;
+                this._themeApplier.reset();
             }),
             track.connect(
                 'scroll-event',
@@ -286,6 +313,7 @@ export class OverviewMinimap {
                     this._lastPointerStage = null;
                     this._setHoveredItem(null);
                 }
+                this._syncTrackStyle();
                 this._syncExpandState();
             }),
             track.connect('motion-event', (_actor, event) => {
@@ -310,12 +338,6 @@ export class OverviewMinimap {
             style_class: 'papelwm-overview-minimap-viewport',
             reactive: false,
         });
-        this._minimapHandle = new St.Widget({
-            style_class: 'papelwm-overview-minimap-handle',
-            reactive: false,
-            visible: false,
-        });
-        this._minimapViewport.add_child(this._minimapHandle);
         track.add_child(this._minimapViewport);
 
         const gesture = new Clutter.PanGesture({
@@ -325,7 +347,9 @@ export class OverviewMinimap {
         });
         const endPan = () => {
             this._minimapDragging = false;
-            this._minimapTrack?.remove_style_pseudo_class('active');
+            if (this._minimapTrack)
+                this._minimapTrack.remove_style_pseudo_class('active');
+            this._syncTrackStyle();
             this._syncExpandState();
             this._applyDynamicLayout();
             if (this._minimapTrack?.hover && this._lastPointerStage)
@@ -345,7 +369,9 @@ export class OverviewMinimap {
                 this._state.markUserScrolled();
                 this._minimapDragging = true;
                 this._setHoveredItem(null);
-                this._minimapTrack?.add_style_pseudo_class('active');
+                if (this._minimapTrack)
+                    this._minimapTrack.add_style_pseudo_class('active');
+                this._syncTrackStyle();
                 this._syncExpandState();
                 this._applyDynamicLayout();
                 const coords = gesture.get_centroid();
@@ -375,6 +401,7 @@ export class OverviewMinimap {
         this._minimapLayer.add_child(track);
         this._minimapTrack = track;
         this._tooltip = new MinimapTooltip(this._minimapLayer);
+        this.applyTheme();
         return track;
     }
 
@@ -403,12 +430,15 @@ export class OverviewMinimap {
         this._minimapDragging = false;
         this._expandProgress = 0;
         this._expandTarget = 0;
+        this._isExpanded = false;
         this._lastPointerStage = null;
         this._setHoveredItem(null);
-        this._tooltip?.hide();
+        if (this._tooltip)
+            this._tooltip.hide();
         if (this._minimapTrack) {
             this._minimapTrack.remove_style_pseudo_class('active');
             this._minimapTrack.remove_style_class_name('expanded');
+            this._syncTrackStyle();
             this._minimapTrack.reactive = false;
             this._minimapTrack.hide();
         }
@@ -419,59 +449,21 @@ export class OverviewMinimap {
             return;
 
         this._hoveredItem = null;
-        this._tooltip?.hide();
-        this._minimapColumnsBox.destroy_all_children();
-        this._windowItems = [];
-
-        const tracker = Shell.WindowTracker.get_default();
-        const baseIconPx = Math.round(MINIMAP_BASE_ICON_SIZE * scaleFactor);
-
-        for (const col of this._state.virtualColumns) {
-            const normX = clamp((col.x - spanMin) / totalSpan, 0, 1);
-            const normW = clamp(col.width / totalSpan, 0, 1);
-            const rowCount = col.windows.length;
-            const isStacked = rowCount > 1;
-
-            for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-                const winEntry = col.windows[rowIndex];
-                const metaWindow = winEntry.metaWindow;
-                const isSelected = metaWindow === selectedWin;
-                const normY = clamp((winEntry.y - stripTop) / workH, 0, 1);
-                const normH = clamp(winEntry.height / workH, 0, 1);
-
-                const winWidget = new St.Widget({
-                    style_class: isSelected
-                        ? 'papelwm-overview-minimap-window papelwm-overview-minimap-window-selected'
-                        : 'papelwm-overview-minimap-window',
-                    reactive: false,
-                    clip_to_allocation: true,
-                });
-
-                const app = tracker.get_window_app(metaWindow);
-                const iconActor = app ? app.create_icon_texture(MINIMAP_BASE_ICON_SIZE) : null;
-                if (iconActor) {
-                    iconActor.add_style_class_name('papelwm-overview-minimap-icon');
-                    iconActor.add_style_class_name('icon-dropshadow');
-                    iconActor.reactive = false;
-                    iconActor.pivot_point = new Graphene.Point({ x: 0.5, y: 0.5 });
-                    iconActor.set_size(baseIconPx, baseIconPx);
-                    iconActor.opacity = 0;
-                    iconActor.hide();
-                    winWidget.add_child(iconActor);
-                }
-
-                this._minimapColumnsBox.add_child(winWidget);
-                this._windowItems.push({
-                    metaWindow, app,
-                    spaceColIndex: col.spaceColIndex,
-                    normX, normW, normY, normH,
-                    isStacked, rowIndex, rowCount, isSelected,
-                    isVisibleInViewport: false, isHovered: false,
-                    widget: winWidget, iconActor, baseIconPx,
-                    rectX: 0, rectY: 0, rectW: 0, rectH: 0,
-                });
-            }
-        }
+        if (this._tooltip)
+            this._tooltip.hide();
+        this._windowItems = buildMinimapWindowItems({
+            columnsBox: this._minimapColumnsBox,
+            virtualColumns: this._state.virtualColumns,
+            spanMin,
+            totalSpan,
+            stripTop,
+            workH,
+            selectedWin,
+            scaleFactor,
+            themeApplier: this._themeApplier,
+            palette: this._host.getMinimapPalette(),
+            isExpanded: this._isExpanded,
+        });
     }
 
     _applyDynamicLayout() {
@@ -480,7 +472,7 @@ export class OverviewMinimap {
         if (!track || !metrics || !this._minimapColumnsBox || !this._minimapViewport)
             return;
 
-        const { area, scaleFactor, visibleStripWidth, totalSpan } = metrics;
+        const { area, scaleFactor, visibleStripWidth, viewportSpan } = metrics;
         const layout = computeMinimapLayout({
             area,
             scaleFactor,
@@ -489,8 +481,7 @@ export class OverviewMinimap {
             minScrollX: this._state.minScrollX,
             maxScrollX: this._state.maxScrollX,
             visibleStripWidth,
-            totalSpan,
-            dragging: this._minimapDragging,
+            totalSpan: viewportSpan,
         });
 
         const prev = this._minimapLayout;
@@ -502,66 +493,18 @@ export class OverviewMinimap {
             this._minimapColumnsBox.set_size(layout.trackW, layout.trackH);
         }
 
-        for (const item of this._windowItems) {
-            const rect = computeMinimapTileRect({
-                normX: item.normX, normW: item.normW,
-                normY: item.normY, normH: item.normH,
-                isStacked: item.isStacked, rowIndex: item.rowIndex, rowCount: item.rowCount,
-                padX: layout.padX, padTop: layout.padTop,
-                innerW: layout.innerW, innerH: layout.innerH,
-                scaleFactor, expandProgress: this._expandProgress,
-            });
-            item.rectX = rect.x;
-            item.rectY = rect.y;
-            item.rectW = rect.width;
-            item.rectH = rect.height;
-            item.widget.set_position(rect.x, rect.y);
-            item.widget.set_size(rect.width, rect.height);
-
-            const inViewport = isTileVisibleInViewport({
-                tileLeft: rect.x, tileWidth: rect.width,
-                thumbLeft: layout.thumbLeft, thumbWidth: layout.thumbW,
-            });
-            if (inViewport !== item.isVisibleInViewport) {
-                item.isVisibleInViewport = inViewport;
-                if (inViewport)
-                    item.widget.add_style_class_name('papelwm-overview-minimap-window-visible');
-                else
-                    item.widget.remove_style_class_name('papelwm-overview-minimap-window-visible');
-            }
-
-            if (item.iconActor) {
-                const iconState = computeMinimapIconState({
-                    tileW: rect.width, tileH: rect.height,
-                    expandProgress: this._expandProgress,
-                    scaleFactor, baseIconPx: item.baseIconPx,
-                });
-                if (iconState.visible) {
-                    item.iconActor.set_position(iconState.x, iconState.y);
-                    item.iconActor.set_scale(iconState.scale, iconState.scale);
-                    item.iconActor.opacity = iconState.opacity;
-                    item.iconActor.show();
-                } else {
-                    item.iconActor.opacity = 0;
-                    item.iconActor.hide();
-                }
-            }
-        }
+        layoutMinimapWindowItems({
+            items: this._windowItems,
+            layout,
+            scaleFactor,
+            expandProgress: this._expandProgress,
+            isExpanded: this._isExpanded,
+            themeApplier: this._themeApplier,
+            palette: this._host.getMinimapPalette(),
+        });
 
         this._minimapViewport.set_position(Math.round(layout.thumbLeft), layout.thumbTop);
-        this._minimapViewport.set_size(Math.max(8, Math.round(layout.thumbW)), layout.thumbH);
-
-        if (this._minimapHandle) {
-            if (layout.handleOpacity > 0) {
-                this._minimapHandle.set_position(layout.handleX, layout.handleY);
-                this._minimapHandle.set_size(layout.handleW, layout.handleH);
-                this._minimapHandle.opacity = layout.handleOpacity;
-                this._minimapHandle.show();
-            } else {
-                this._minimapHandle.opacity = 0;
-                this._minimapHandle.hide();
-            }
-        }
+        this._minimapViewport.set_size(Math.max(8, layout.thumbW), layout.thumbH);
 
         this._minimapLayout = layout;
         if (this._lastPointerStage && track.hover && !this._minimapDragging)
@@ -618,31 +561,35 @@ export class OverviewMinimap {
 
         const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const visibleStripWidth = this._state.getVisibleStripWidth();
-        const offsetX = this._state.workAreaOffsetX ?? 0;
-        const spanMin = Math.min(0, this._state.virtualColumns[0]?.x ?? 0, this._state.minScrollX + offsetX);
-        const spanMax = Math.max(this._state.totalStripWidth, this._state.maxScrollX + offsetX + visibleStripWidth);
-        const totalSpan = Math.max(1, spanMax - spanMin);
+        const cols = this._state.virtualColumns;
+        const { spanMin, contentSpan, stripTop, workH } = computeMinimapContentBounds({
+            virtualColumns: cols,
+            workAreaHeight: this._state.workAreaHeight || 600,
+            fallbackStripTop: this._state.stripTopY ?? 0,
+        });
+        const scrollSpan = Math.max(0, this._state.maxScrollX - this._state.minScrollX);
+        const viewportSpan = Math.max(contentSpan, visibleStripWidth + scrollSpan);
 
         const space = this._host.getSpaceForWorkspace(this._state.metaWorkspace);
         const selectedWin = space?.selectedWindow ?? null;
-        const stripTop = this._state.stripTopY ?? 0;
-        const workH = Math.max(1, this._state.workAreaHeight || 600);
 
         this._lastMetrics = {
             area: { x: area.x, y: area.y, width: area.width, height: area.height },
             scaleFactor,
             visibleStripWidth,
-            totalSpan,
+            viewportSpan,
         };
 
         const topoKey = buildMinimapTopologyKey({
-            scaleFactor, spanMin, totalSpan, stripTop, workH,
-            virtualColumns: this._state.virtualColumns,
+            scaleFactor, spanMin, totalSpan: contentSpan, stripTop, workH,
+            virtualColumns: cols,
             selectedWin,
         });
 
         if (topoKey !== this._minimapTopologyKey) {
-            this._rebuildWindowItems({ spanMin, totalSpan, stripTop, workH, selectedWin, scaleFactor });
+            this._rebuildWindowItems({
+                spanMin, totalSpan: contentSpan, stripTop, workH, selectedWin, scaleFactor,
+            });
             this._minimapTopologyKey = topoKey;
         }
 
@@ -657,7 +604,9 @@ export class OverviewMinimap {
         this._cancelMinimapLater();
         this._stopExpandAnimation();
         this._minimapDragging = false;
+        this._isExpanded = false;
         this._minimapTopologyKey = '';
+        this._themeApplier.reset();
         this._windowItems = [];
         this._hoveredItem = null;
         this._lastPointerStage = null;
@@ -673,7 +622,6 @@ export class OverviewMinimap {
             this._minimapTrack = null;
             this._minimapColumnsBox = null;
             this._minimapViewport = null;
-            this._minimapHandle = null;
             if (this._minimapPanGesture) {
                 const gesture = this._minimapPanGesture;
                 this._minimapPanGesture = null;

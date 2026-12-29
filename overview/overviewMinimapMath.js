@@ -21,13 +21,60 @@ export function createEmptyMinimapLayout() {
         trackY: 0,
         trackW: 0,
         trackH: 0,
-        padX: 6,
-        padTop: 3,
+        padX: 4,
+        padTop: 4,
+        padBottom: 4,
         innerW: 0,
         innerH: 0,
+        thumbInset: 1,
+        thumbTrackW: 0,
         thumbLeft: 0,
+        thumbTop: 1,
         thumbW: 0,
+        thumbH: 0,
+        thumbInnerLeft: 4,
+        thumbInnerW: 0,
     };
+}
+
+/**
+ * Compute exact column content bounds from virtualColumns so outer minimap tiles
+ * sit flush with the uniform track padding regardless of strip scroll margins.
+ */
+export function computeMinimapContentBounds({
+    virtualColumns,
+    workAreaHeight = 600,
+    fallbackStripTop = 0,
+}) {
+    let contentMin = Infinity;
+    let contentMax = -Infinity;
+    let minWinTop = Infinity;
+    let maxWinBottom = -Infinity;
+
+    for (const col of virtualColumns) {
+        if (col.x < contentMin)
+            contentMin = col.x;
+        const colRight = col.x + col.width;
+        if (colRight > contentMax)
+            contentMax = colRight;
+        for (const winEntry of col.windows) {
+            if (winEntry.y < minWinTop)
+                minWinTop = winEntry.y;
+            const winBottom = winEntry.y + winEntry.height;
+            if (winBottom > maxWinBottom)
+                maxWinBottom = winBottom;
+        }
+    }
+
+    const spanMin = Number.isFinite(contentMin) ? contentMin : 0;
+    const contentSpan = Number.isFinite(contentMax) ? Math.max(1, contentMax - spanMin) : 1;
+    const stripTop = Number.isFinite(minWinTop) ? minWinTop : fallbackStripTop;
+    const contentH = Number.isFinite(minWinTop) && Number.isFinite(maxWinBottom)
+        ? maxWinBottom - minWinTop
+        : 0;
+    const workH = Math.max(1, workAreaHeight || 600, contentH);
+
+    return { spanMin, contentSpan, stripTop, workH };
 }
 
 /**
@@ -55,8 +102,8 @@ export function buildMinimapTopologyKey({
 
 /**
  * Compute full wallpaper-width concentric geometry for the expandable Overview
- * scrollbar/minimap. Horizontal dimensions remain invariant across `expandProgress`
- * so pointer-to-scroll mapping never drifts while expanding on hover.
+ * scrollbar/minimap. Outer horizontal bounds (`trackX`, `trackW`) remain invariant
+ * across `expandProgress`, while inner padding stays uniform on all four sides.
  */
 export function computeMinimapLayout({
     area,
@@ -67,7 +114,6 @@ export function computeMinimapLayout({
     maxScrollX = 0,
     visibleStripWidth = 1,
     totalSpan = 1,
-    dragging = false,
 }) {
     const s = Math.max(0.5, scaleFactor);
     const t = clamp(expandProgress, 0, 1);
@@ -81,40 +127,44 @@ export function computeMinimapLayout({
     const maxCardExpandedH = Math.max(collapsedH, Math.round(area.height * 0.24));
     const expandedH = Math.min(
         maxCardExpandedH,
-        Math.round(clamp(area.height * 0.090, 52 * s, 68 * s))
+        Math.round(clamp(area.height * 0.078, 46 * s, 60 * s))
     );
     const trackH = Math.round(collapsedH + (expandedH - collapsedH) * t);
     const trackY = Math.round(area.y + area.height - bottomMargin - trackH);
 
-    const padX = Math.round(6 * s);
-    const padTop = Math.round((3 + 10 * t) * s);
-    const padBottom = Math.round((3 + 3 * t) * s);
+    const pad = Math.round((4 + 2 * t) * s);
+    const padX = pad;
+    const padTop = pad;
+    const padBottom = pad;
     const innerW = Math.max(8, trackW - 2 * padX);
     const innerH = Math.max(4, trackH - padTop - padBottom);
 
+    const thumbInset = Math.max(1, Math.round((1 + 1 * t) * s));
+    const thumbTop = thumbInset;
+    const thumbH = Math.max(6, trackH - 2 * thumbTop);
+    const thumbFramePad = Math.max(0, padX - thumbInset);
+    const thumbTrackW = Math.max(8, trackW - 2 * thumbInset);
+
     const safeTotalSpan = Math.max(1, totalSpan);
-    const minThumbW = Math.min(innerW, Math.round(28 * s));
-    const thumbW = clamp((visibleStripWidth / safeTotalSpan) * innerW, minThumbW, innerW);
+    const minThumbContentW = Math.min(innerW, Math.round(24 * s));
+    const thumbContentW = clamp(
+        (visibleStripWidth / safeTotalSpan) * innerW,
+        minThumbContentW,
+        innerW
+    );
+    const minThumbW = Math.min(thumbTrackW, Math.round(8 * s));
+    const thumbW = Math.max(
+        minThumbW,
+        Math.min(thumbTrackW, Math.round(thumbContentW + 2 * thumbFramePad))
+    );
     const scrollFrac = clamp(
         (scrollX - minScrollX) / Math.max(0.001, maxScrollX - minScrollX),
         0,
         1
     );
-    const thumbLeft = padX + scrollFrac * Math.max(0, innerW - thumbW);
-    const thumbTop = Math.max(1, Math.round((1.5 + 1.5 * t) * s));
-    const thumbH = Math.max(6, trackH - 2 * thumbTop);
-
-    const handleFade = clamp((t - 0.25) / 0.55, 0, 1);
-    const handleFrac = dragging ? 0.28 : 0.22;
-    const handleMaxW = dragging ? 52 * s : 44 * s;
-    const minHandleW = Math.max(0, Math.min(thumbW - 8 * s, 18 * s));
-    const handleW = Math.round(clamp(thumbW * handleFrac, minHandleW, handleMaxW));
-    const handleH = Math.max(2, Math.round(3 * s));
-    const handleX = Math.round((thumbW - handleW) / 2);
-    const handleY = Math.round(4.5 * s);
-    const handleOpacity = handleW >= 10 * s
-        ? Math.round(handleFade * (dragging ? 255 : 220))
-        : 0;
+    const thumbLeft = thumbInset + scrollFrac * Math.max(0, thumbTrackW - thumbW);
+    const thumbInnerLeft = thumbLeft + thumbFramePad;
+    const thumbInnerW = Math.max(0, thumbW - 2 * thumbFramePad);
 
     return {
         trackX,
@@ -130,15 +180,14 @@ export function computeMinimapLayout({
         padBottom,
         innerW,
         innerH,
+        thumbInset,
+        thumbTrackW,
         thumbLeft,
         thumbTop,
         thumbW,
         thumbH,
-        handleX,
-        handleY,
-        handleW,
-        handleH,
-        handleOpacity,
+        thumbInnerLeft,
+        thumbInnerW,
     };
 }
 
@@ -150,6 +199,8 @@ export function computeMinimapTileRect({
     normW,
     normY,
     normH,
+    colIndex = 0,
+    colCount = 1,
     isStacked = false,
     rowIndex = 0,
     rowCount = 1,
@@ -163,13 +214,24 @@ export function computeMinimapTileRect({
     const s = Math.max(0.5, scaleFactor);
     const t = clamp(expandProgress, 0, 1);
 
-    const rawLeft = clamp(normX, 0, 1) * innerW;
-    const rawW = clamp(normW, 0, 1) * innerW;
-    const insetX = rawW >= 8 * s ? Math.round(1 * s) : 0;
+    const clampedNormX = clamp(normX, 0, 1);
+    const clampedNormW = clamp(normW, 0, 1);
+    const rawW = clampedNormW * innerW;
     const minW = Math.max(3, Math.round(3 * s));
-    const x = Math.round(padX + rawLeft + insetX);
-    const maxW = Math.max(minW, padX + innerW - x);
-    const width = Math.min(maxW, Math.max(minW, Math.round(rawW - 2 * insetX)));
+    let relLeft = Math.round(clampedNormX * innerW);
+    let relRight = Math.round(Math.min(1, clampedNormX + clampedNormW) * innerW);
+
+    if (colCount > 1 && rawW >= 8 * s) {
+        const colInset = Math.round(1 * s);
+        if (colIndex > 0)
+            relLeft += colInset;
+        if (colIndex < colCount - 1)
+            relRight -= colInset;
+    }
+
+    relLeft = clamp(relLeft, 0, Math.max(0, innerW - minW));
+    const width = Math.max(minW, Math.min(innerW - relLeft, relRight - relLeft));
+    const x = padX + relLeft;
 
     const minH = Math.max(2, Math.round(2 * s));
     const clampedNormY = clamp(normY, 0, 1);

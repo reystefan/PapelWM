@@ -5,6 +5,7 @@ import {
     MINIMAP_BASE_ICON_SIZE,
     MINIMAP_EXPAND_SPRING,
     buildMinimapTopologyKey,
+    computeMinimapContentBounds,
     computeMinimapIconState,
     computeMinimapLayout,
     computeMinimapTileRect,
@@ -37,15 +38,21 @@ describe('computeMinimapLayout', () => {
         assert.equal(collapsed.trackW, 1192);
         assert.equal(collapsed.trackX, 14);
 
-        // Horizontal coordinates stay strictly invariant across expansion
+        // Outer horizontal bounds stay strictly invariant across expansion
         assert.equal(mid.trackX, collapsed.trackX);
         assert.equal(mid.trackW, collapsed.trackW);
         assert.equal(expanded.trackX, collapsed.trackX);
         assert.equal(expanded.trackW, collapsed.trackW);
-        assert.equal(expanded.padX, collapsed.padX);
-        assert.equal(expanded.innerW, collapsed.innerW);
-        assert.equal(expanded.thumbLeft, collapsed.thumbLeft);
-        assert.equal(expanded.thumbW, collapsed.thumbW);
+
+        // Padding stays strictly uniform on all four sides across expansion
+        for (const layout of [collapsed, mid, expanded]) {
+            assert.equal(layout.padTop, layout.padBottom);
+            assert.equal(layout.padX, layout.padTop);
+            assert.equal(layout.thumbTop, layout.thumbInset);
+            assert.equal(layout.trackH - (layout.thumbTop + layout.thumbH), layout.thumbInset);
+        }
+        assert.equal(collapsed.padX, 4);
+        assert.equal(expanded.padX, 6);
 
         // Bottom edge stays anchored while height expands smoothly upward
         const collapsedBottom = collapsed.trackY + collapsed.trackH;
@@ -57,17 +64,16 @@ describe('computeMinimapLayout', () => {
 
         assert.equal(collapsed.trackH, 14);
         assert.ok(mid.trackH > collapsed.trackH && mid.trackH < expanded.trackH);
-        assert.ok(expanded.trackH >= 56 && expanded.trackH <= 68);
+        assert.ok(expanded.trackH >= 46 && expanded.trackH <= 60);
 
         // Collapsed bar fits cleanly within the 30px bottom minimap reserve
         assert.ok(area.height - collapsed.trackY <= 30);
 
-        // Grab handle hidden when collapsed, visible when expanded, and wider when dragging
-        assert.equal(collapsed.handleOpacity, 0);
-        assert.ok(expanded.handleOpacity > 0);
-        const dragging = computeMinimapLayout({ ...base, expandProgress: 1, dragging: true });
-        assert.ok(dragging.handleW >= expanded.handleW);
-        assert.equal(dragging.handleOpacity, 255);
+        // Viewport outline aligns symmetrically at scroll start and end
+        const atStart = computeMinimapLayout({ ...base, scrollX: 0, expandProgress: 1 });
+        const atEnd = computeMinimapLayout({ ...base, scrollX: 1600, expandProgress: 1 });
+        assert.equal(atStart.thumbLeft, atStart.thumbInset);
+        assert.equal(atEnd.trackW - (atEnd.thumbLeft + atEnd.thumbW), atEnd.thumbInset);
     });
 
     it('scales proportionally for HiDPI 2x, 768p, and tiny secondary monitor cards', () => {
@@ -83,7 +89,10 @@ describe('computeMinimapLayout', () => {
         });
         assert.equal(hidpi.marginX, 28);
         assert.equal(hidpi.trackW, 2384);
-        assert.ok(hidpi.trackH >= 112 && hidpi.trackH <= 136);
+        assert.ok(hidpi.trackH >= 92 && hidpi.trackH <= 120);
+        assert.equal(hidpi.padTop, 12);
+        assert.equal(hidpi.padBottom, 12);
+        assert.equal(hidpi.padX, 12);
 
         const small768 = computeMinimapLayout({
             area: { x: 0, y: 0, width: 860, height: 460 },
@@ -110,7 +119,7 @@ describe('computeMinimapLayout', () => {
         });
         assert.ok(tiny.trackH <= Math.round(120 * 0.24));
         assert.ok(tiny.trackH >= tiny.collapsedH);
-        assert.ok(tiny.handleW >= 0);
+        assert.ok(tiny.thumbW >= 8);
     });
 
     it('exports a critically damped expansion spring preset', () => {
@@ -158,6 +167,72 @@ describe('computeMinimapTileRect', () => {
         assert.ok(top.y >= 11);
         assert.ok(bottom.y >= top.y + top.height + 2);
         assert.ok(bottom.y + bottom.height <= 11 + 45);
+    });
+
+    it('matches left, right, top, and bottom spacing uniformly for outer columns', () => {
+        const layout = computeMinimapLayout({
+            area: { x: 22, y: 12, width: 1398, height: 763 },
+            scaleFactor: 1,
+            expandProgress: 1,
+            scrollX: 0,
+            minScrollX: 0,
+            maxScrollX: 1200,
+            visibleStripWidth: 1920,
+            totalSpan: 3120,
+        });
+        const first = computeMinimapTileRect({
+            normX: 0,
+            normW: 0.3,
+            normY: 0,
+            normH: 1,
+            colIndex: 0,
+            colCount: 3,
+            padX: layout.padX,
+            padTop: layout.padTop,
+            innerW: layout.innerW,
+            innerH: layout.innerH,
+            scaleFactor: 1,
+            expandProgress: 1,
+        });
+        const middle = computeMinimapTileRect({
+            normX: 0.35,
+            normW: 0.3,
+            normY: 0,
+            normH: 1,
+            colIndex: 1,
+            colCount: 3,
+            padX: layout.padX,
+            padTop: layout.padTop,
+            innerW: layout.innerW,
+            innerH: layout.innerH,
+            scaleFactor: 1,
+            expandProgress: 1,
+        });
+        const last = computeMinimapTileRect({
+            normX: 0.7,
+            normW: 0.3,
+            normY: 0,
+            normH: 1,
+            colIndex: 2,
+            colCount: 3,
+            padX: layout.padX,
+            padTop: layout.padTop,
+            innerW: layout.innerW,
+            innerH: layout.innerH,
+            scaleFactor: 1,
+            expandProgress: 1,
+        });
+
+        const leftSpacing = first.x;
+        const rightSpacing = layout.trackW - (last.x + last.width);
+        const topSpacing = first.y;
+        const bottomSpacing = layout.trackH - (first.y + first.height);
+        assert.equal(leftSpacing, layout.padX);
+        assert.equal(rightSpacing, layout.padX);
+        assert.equal(topSpacing, layout.padX);
+        assert.equal(bottomSpacing, layout.padX);
+        assert.ok(middle.x > first.x + first.width);
+        assert.ok(last.x > middle.x + middle.width);
     });
 
     it('enforces readable minimum dimensions on ultra-dense strips', () => {
@@ -291,6 +366,26 @@ describe('viewport overlap, hover hit-testing, tooltip clamping, and pointer scr
         assert.equal(computePointerScrollTarget({ ...common, localX: 2000 }), 900);
         const mid = computePointerScrollTarget({ ...common, localX: 6 + 453 + 50 });
         assert.ok(Math.abs(mid - 400) < 1e-6);
+    });
+
+    it('computes exact column content bounds independent of strip gaps and hidden topbars', () => {
+        const cols = [
+            { x: 16, width: 700, windows: [{ y: 20, height: 1000 }] },
+            { x: 732, width: 700, windows: [{ y: 20, height: 492 }, { y: 528, height: 492 }] },
+            { x: 1448, width: 700, windows: [{ y: 20, height: 1000 }] },
+        ];
+        const bounds = computeMinimapContentBounds({
+            virtualColumns: cols,
+            workAreaHeight: 960,
+            fallbackStripTop: 0,
+        });
+        assert.equal(bounds.spanMin, 16);
+        assert.equal(bounds.contentSpan, 2132);
+        assert.equal(bounds.stripTop, 20);
+        assert.equal(bounds.workH, 1000);
+        // First column normalizes to 0 and last column normalizes to 1
+        assert.equal((cols[0].x - bounds.spanMin) / bounds.contentSpan, 0);
+        assert.equal((cols[2].x + cols[2].width - bounds.spanMin) / bounds.contentSpan, 1);
     });
 
     it('builds stable topology keys independent of scroll/expand and updates on selection change', () => {

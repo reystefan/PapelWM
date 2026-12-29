@@ -8,6 +8,7 @@ import * as BlurCompat from '../core/blurCompat.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
+import * as MinimapTheme from './minimapTheme.js';
 import * as OverviewAppDnd from './overviewAppDnd.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
@@ -55,6 +56,7 @@ const stripHost = {
     isDragActive: () => Boolean(OverviewWindowDnd.getActiveDrag() || OverviewAppDnd.isAppDragActive()),
     getActiveDrag: () => OverviewWindowDnd.getActiveDrag() ?? OverviewAppDnd.getActiveAppDrag(),
     getPointerCoordsAndMods: () => getPointerCoordsAndMods(),
+    getMinimapPalette: () => MinimapTheme.getPalette(),
     onWorkspaceDestroyed: ws => workspaceStates?.delete(ws),
 };
 
@@ -542,6 +544,12 @@ export function enable(extension) {
     workspaceStates = new Map();
     cursorTracker = global.backend.get_cursor_tracker();
 
+    MinimapTheme.enable(() => {
+        if (!workspaceStates)
+            return;
+        for (const state of workspaceStates.values())
+            state.applyMinimapTheme();
+    }, extension.dir.get_child('stylesheet.css'));
     OverviewSlotMotion.setHost({ invalidateStripSlots });
     OverviewSlotMotion.enable();
     OverviewResize.setHost({
@@ -595,6 +603,7 @@ export function disable() {
     OverviewAppDnd.disable();
     OverviewResize.disable();
     OverviewSlotMotion.disable();
+    MinimapTheme.disable();
 
     if (stSettings) {
         if (reducedMotionSignalId !== 0) {

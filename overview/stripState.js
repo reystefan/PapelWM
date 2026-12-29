@@ -21,6 +21,7 @@ import {
     MAX_ZOOM,
     computeEmptyStripGeometry,
     computeEnsureWindowScroll,
+    isEmptyStripAreaCurrent,
 } from './overviewScrollMath.js';
 
 const FOLLOW_RESIZE_WINDOW_MS = 500;
@@ -261,7 +262,7 @@ export class WorkspaceStripState {
     }
 
     syncEmptyCardGeometry(space) {
-        if (this.virtualColumns.length > 0 || (this.area.width > 0 && this.area.height > 0))
+        if (this.virtualColumns.length > 0)
             return;
 
         const container = this.workspace?._container;
@@ -271,6 +272,8 @@ export class WorkspaceStripState {
 
         const areaWidth = box.get_width();
         const areaHeight = box.get_height();
+        if (isEmptyStripAreaCurrent(this.area, box.x1, box.y1, areaWidth, areaHeight))
+            return;
         const monitor = Main.layoutManager.monitors[this.monitorIndex] ?? space?.monitor;
         if (!monitor || !Main.layoutManager.monitors.includes(monitor))
             return;

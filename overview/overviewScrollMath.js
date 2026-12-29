@@ -285,6 +285,22 @@ export function computeEmptyStripGeometry({
 }
 
 /**
+ * Return true when an empty card's cached strip area still matches the current
+ * container allocation box (avoiding stale geometry across WINDOW_PICKER <-> APP_GRID).
+ */
+export function isEmptyStripAreaCurrent(area, areaX, areaY, areaWidth, areaHeight) {
+    return Boolean(
+        area &&
+        area.width > 0 &&
+        area.height > 0 &&
+        area.x === areaX &&
+        area.y === areaY &&
+        area.width === areaWidth &&
+        area.height === areaHeight
+    );
+}
+
+/**
  * Compute cursor-anchored scrollX so the strip coordinate under `fracX` stays pinned
  * while zooming between `currentZoom` and `nextZoom`.
  */

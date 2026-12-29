@@ -18,6 +18,7 @@ import {
     computeOverviewOriginY,
     computeStripScrollBounds,
     createScrollClassifierState,
+    isEmptyStripAreaCurrent,
     resetScrollClassifierState,
 } from '../../overview/overviewScrollMath.js';
 
@@ -916,5 +917,45 @@ describe('computeEmptyStripGeometry', () => {
         assert.equal(computeEmptyStripGeometry({
             areaWidth: 960, areaHeight: 500, workAreaWidth: 0, workAreaHeight: 1040,
         }), null);
+    });
+});
+
+describe('isEmptyStripAreaCurrent', () => {
+    it('returns false when cached area is null or zero-sized', () => {
+        assert.equal(isEmptyStripAreaCurrent(null, 0, 0, 1442, 787), false);
+        assert.equal(
+            isEmptyStripAreaCurrent({ x: 0, y: 0, width: 0, height: 787 }, 0, 0, 1442, 787),
+            false
+        );
+        assert.equal(
+            isEmptyStripAreaCurrent({ x: 0, y: 0, width: 1442, height: 0 }, 0, 0, 1442, 787),
+            false
+        );
+    });
+
+    it('returns true when position and positive dimensions match', () => {
+        const area = { x: 239, y: 128, width: 1442, height: 787 };
+        assert.equal(isEmptyStripAreaCurrent(area, 239, 128, 1442, 787), true);
+    });
+
+    it('returns false when card dimensions change across WINDOW_PICKER and APP_GRID', () => {
+        const pickerArea = { x: 239, y: 128, width: 1442, height: 787 };
+        assert.equal(isEmptyStripAreaCurrent(pickerArea, 239, 128, 288, 157), false);
+
+        const gridArea = { x: 239, y: 128, width: 288, height: 157 };
+        assert.equal(isEmptyStripAreaCurrent(gridArea, 239, 128, 1442, 787), false);
+    });
+
+    it('returns false when origin shifts even with identical dimensions', () => {
+        const area = { x: 239, y: 128, width: 1442, height: 787 };
+        assert.equal(isEmptyStripAreaCurrent(area, 240, 128, 1442, 787), false);
+        assert.equal(isEmptyStripAreaCurrent(area, 239, 129, 1442, 787), false);
+    });
+
+    it('returns false when incoming container box dimensions are zero', () => {
+        const area = { x: 0, y: 0, width: 1442, height: 787 };
+        assert.equal(isEmptyStripAreaCurrent(area, 0, 0, 0, 0), false);
+        assert.equal(isEmptyStripAreaCurrent(area, 0, 0, 1442, 0), false);
+        assert.equal(isEmptyStripAreaCurrent(area, 0, 0, 0, 787), false);
     });
 });

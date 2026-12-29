@@ -76,6 +76,10 @@ export class OverviewMinimap {
             this._minimapLayer = new Clutter.Actor({
                 name: 'papelwm-overview-minimap-layer',
                 reactive: false,
+                min_width: 0,
+                natural_width: 0,
+                min_height: 0,
+                natural_height: 0,
                 x_expand: true,
                 y_expand: true,
                 clip_to_allocation: true,

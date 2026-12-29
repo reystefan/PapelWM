@@ -145,7 +145,7 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
     if (rec.laterId) {
         const laterId = rec.laterId;
         rec.laterId = 0;
-        global.compositor.get_laters().remove(laterId);
+        Utils.later_remove(laterId);
     }
     for (const [obj, id] of rec.signalIds) {
         if (obj === rec.actor && (rec.actorDestroyed || obj.is_destroyed()))
@@ -175,6 +175,17 @@ function isRuntimeReadyForStabilization() {
         startingUp: Boolean(Main.layoutManager._startingUp),
         spacesReady: Boolean(Tiling.spaces?.isInitialized && Main.layoutManager.primaryMonitor),
         overviewOpen: isOverviewOpen(),
+    });
+}
+
+function scheduleFirstFrameIdle(rec) {
+    if (rec.firstFrameSeen || rec.revealing || rec.laterId)
+        return;
+    rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+        rec.laterId = 0;
+        if (pendingWindows?.get(rec.metaWindow) === rec && !rec.firstFrameSeen)
+            onFirstFrame(rec);
+        return GLib.SOURCE_REMOVE;
     });
 }
 
@@ -224,16 +235,9 @@ function startStabilizingWindow(metaWindow, actor) {
     rec.signalIds.push([
         actor,
         actor.connect('first-frame', () => {
-            if (rec.firstFrameSeen || rec.revealing || rec.laterId)
-                return;
             // Defer out of Mutter's paint cycle (priv->frame_in_progress is true
             // during first-frame, where change_workspace/stacking asserts in Mutter 51).
-            rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-                rec.laterId = 0;
-                if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)
-                    onFirstFrame(rec);
-                return GLib.SOURCE_REMOVE;
-            });
+            scheduleFirstFrameIdle(rec);
         }),
     ]);
     // Inactive workspaces in Mutter 51 may omit first-frame; fall back to
@@ -248,12 +252,7 @@ function startStabilizingWindow(metaWindow, actor) {
         const buffer = metaWindow.get_buffer_rect();
         if (!hasCommittedWindowGeometry(frame.width, frame.height, buffer.width, buffer.height))
             return;
-        rec.laterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-            rec.laterId = 0;
-            if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)
-                onFirstFrame(rec);
-            return GLib.SOURCE_REMOVE;
-        });
+        scheduleFirstFrameIdle(rec);
     };
 
     rec.signalIds.push([
@@ -322,14 +321,8 @@ function adoptPendingOverviewWindows() {
         // first-frame will not fire again; drive convergence immediately on IDLE.
         const frame = metaWindow.get_frame_rect();
         const buffer = metaWindow.get_buffer_rect();
-        if (hasCommittedWindowGeometry(frame.width, frame.height, buffer.width, buffer.height)) {
-            rec.laterId = global.compositor.get_laters().add(Meta.LaterType.IDLE, () => {
-                rec.laterId = 0;
-                if (pendingWindows?.get(metaWindow) === rec && !rec.firstFrameSeen)
-                    onFirstFrame(rec);
-                return GLib.SOURCE_REMOVE;
-            });
-        }
+        if (hasCommittedWindowGeometry(frame.width, frame.height, buffer.width, buffer.height))
+            scheduleFirstFrameIdle(rec);
     }
 }
 
@@ -641,14 +634,9 @@ function revealWindow(rec) {
         else
             Tiling.ensureViewport(metaWindow, space, { force: true, animate: false });
         space.layout(false, { ensure: false, skipMoveDone: true });
-        if (space._isAnimating) {
-            Main.layoutManager.untrackChrome(space.background);
-            space._isAnimating = false;
-        }
-        space.syncWindowFrames();
+        space.finishHiddenLayout();
         Tiling.animateWindow(metaWindow);
-        if (!space._visible && metaWindow.clone?.cloneActor)
-            metaWindow.clone.cloneActor.source = null;
+        space.detachHiddenCloneSource(metaWindow);
         return;
     }
 

@@ -513,6 +513,19 @@ export class Space extends Array {
         return insertNewWindowAtDropTarget(this, metaWindow, target, options);
     }
 
+    finishHiddenLayout() {
+        if (this._isAnimating) {
+            Main.layoutManager.untrackChrome(this.background);
+            this._isAnimating = false;
+        }
+        this.syncWindowFrames();
+    }
+
+    detachHiddenCloneSource(metaWindow) {
+        if (!this._visible && metaWindow?.clone?.cloneActor)
+            metaWindow.clone.cloneActor.source = null;
+    }
+
     queueLayout(animate = true, options = {}) {
         if (this._layoutQueued)
             return;

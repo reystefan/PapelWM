@@ -678,6 +678,104 @@ export function add_handler(ws, metaWindow) {
     // handle initial positioning.
 }
 
+function insertPendingAppDropWindow(
+    spaces, space, metaWindow, actor, clone, dropTarget, connectSizeChanged
+) {
+    metaWindow.unmake_above();
+    if (isMaximized(metaWindow)) {
+        unmaximize(metaWindow);
+        if (!WindowState.isStabilizing(metaWindow))
+            toggleMaximizeHorizontally(metaWindow);
+    }
+    if (dropTarget.kind === 'stack')
+        delete metaWindow.preferredWidth;
+
+    if (Main.overview.visible && !Main.overview.closing) {
+        space.moveWindowInOverview(metaWindow, dropTarget);
+        focus_handler(metaWindow);
+        connectSizeChanged(true);
+        delete metaWindow.preferredWidth;
+        WindowState.setOverviewFocusOverride(space, metaWindow);
+        space.setSpaceTopbarElementsVisible(true);
+        ensureViewport(metaWindow, space, { force: true, animate: false });
+        space.syncWindowFrames();
+        OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
+        return;
+    }
+
+    const isSpaceVisible = spaces.isSpaceVisible(space);
+    const placed = space.insertNewWindowAtDropTarget(metaWindow, dropTarget, {
+        animate: false,
+        skipMoveDone: !isSpaceVisible,
+    });
+    if (!placed)
+        return;
+
+    NiriDriver.cancelProperty(clone, 'x');
+    NiriDriver.cancelProperty(clone, 'y');
+    clone.x = clone.targetX;
+    clone.y = clone.targetY;
+
+    const hasCustom = Object.keys(placed.customAllocators).length > 0;
+    const isStabilizing = WindowState.isStabilizing(metaWindow);
+
+    if (isSpaceVisible) {
+        const isStabilizingSingle = isStabilizing && space.length === 1;
+        space.layout(
+            !Main.overview.visible && !isStabilizingSingle,
+            hasCustom ? { customAllocators: placed.customAllocators } : undefined
+        );
+    } else {
+        space.finishHiddenLayout();
+    }
+
+    if (isStabilizing) {
+        if (isSpaceVisible && space.length === 1) {
+            NiriDriver.cancelProperty(space.cloneContainer, 'x');
+            space.cloneContainer.x = space.targetX;
+        }
+        connectSizeChanged(true);
+        WindowState.setOnStabilized(metaWindow, () => {
+            delete metaWindow.preferredWidth;
+            const currentSpaces = host?.getSpaces();
+            if (currentSpaces?.isSpaceVisible(space)) {
+                focus_handler(metaWindow);
+                Main.activateWindow(metaWindow);
+                ensureViewport(metaWindow, space);
+            } else {
+                space.selectedWindow = metaWindow;
+                ensureViewport(metaWindow, space, { force: true, animate: false });
+            }
+            space.setSpaceTopbarElementsVisible(true);
+            space.updateWindowPositionBar();
+        });
+        return;
+    }
+
+    connectSizeChanged(true);
+    delete metaWindow.preferredWidth;
+    if (isSpaceVisible) {
+        focus_handler(metaWindow);
+        resizeHandler(metaWindow);
+        const onActorShown = () => {
+            Main.activateWindow(metaWindow);
+            ensureViewport(metaWindow, space);
+            space.setSpaceTopbarElementsVisible(true);
+            space.updateWindowPositionBar();
+        };
+        if (actor.visible)
+            onActorShown();
+        else
+            callbackOnActorShow(actor, onActorShown);
+    } else {
+        space.selectedWindow = metaWindow;
+        ensureViewport(metaWindow, space, { force: true, animate: false });
+        space.setSpaceTopbarElementsVisible(true);
+        space.updateWindowPositionBar();
+        space.detachHiddenCloneSource(metaWindow);
+    }
+}
+
 /**
    Insert the window into its space if appropriate. Requires MetaWindowActor
 
@@ -934,105 +1032,9 @@ Opening "${metaWindow?.title}" on current space.`);
     }
 
     if (pendingAppDrop) {
-        const { dropTarget } = pendingAppDrop;
-        metaWindow.unmake_above();
-        if (isMaximized(metaWindow)) {
-            unmaximize(metaWindow);
-            if (!WindowState.isStabilizing(metaWindow))
-                toggleMaximizeHorizontally(metaWindow);
-        }
-        if (dropTarget.kind === 'stack')
-            delete metaWindow.preferredWidth;
-
-        if (Main.overview.visible && !Main.overview.closing) {
-            space.moveWindowInOverview(metaWindow, dropTarget);
-            focus_handler(metaWindow);
-            connectSizeChanged(true);
-            delete metaWindow.preferredWidth;
-            WindowState.setOverviewFocusOverride(space, metaWindow);
-            space.setSpaceTopbarElementsVisible(true);
-            ensureViewport(metaWindow, space, { force: true, animate: false });
-            space.syncWindowFrames();
-            OverviewDnd.syncWindowAddedToOverview(space, metaWindow);
-            return;
-        }
-
-        const isSpaceVisible = spaces.isSpaceVisible(space);
-        const placed = space.insertNewWindowAtDropTarget(metaWindow, dropTarget, {
-            animate: false,
-            skipMoveDone: !isSpaceVisible,
-        });
-        if (!placed)
-            return;
-
-        NiriDriver.cancelProperty(clone, 'x');
-        NiriDriver.cancelProperty(clone, 'y');
-        clone.x = clone.targetX;
-        clone.y = clone.targetY;
-
-        const hasCustom = Object.keys(placed.customAllocators).length > 0;
-        const isStabilizing = WindowState.isStabilizing(metaWindow);
-
-        if (isSpaceVisible) {
-            const isStabilizingSingle = isStabilizing && space.length === 1;
-            space.layout(
-                !Main.overview.visible && !isStabilizingSingle,
-                hasCustom ? { customAllocators: placed.customAllocators } : undefined
-            );
-        } else {
-            if (space._isAnimating) {
-                Main.layoutManager.untrackChrome(space.background);
-                space._isAnimating = false;
-            }
-            space.syncWindowFrames();
-        }
-
-        if (isStabilizing) {
-            if (isSpaceVisible && space.length === 1) {
-                NiriDriver.cancelProperty(space.cloneContainer, 'x');
-                space.cloneContainer.x = space.targetX;
-            }
-            connectSizeChanged(true);
-            WindowState.setOnStabilized(metaWindow, () => {
-                delete metaWindow.preferredWidth;
-                const currentSpaces = host?.getSpaces();
-                if (currentSpaces?.isSpaceVisible(space)) {
-                    focus_handler(metaWindow);
-                    Main.activateWindow(metaWindow);
-                    ensureViewport(metaWindow, space);
-                } else {
-                    space.selectedWindow = metaWindow;
-                    ensureViewport(metaWindow, space, { force: true, animate: false });
-                }
-                space.setSpaceTopbarElementsVisible(true);
-                space.updateWindowPositionBar();
-            });
-            return;
-        }
-
-        connectSizeChanged(true);
-        delete metaWindow.preferredWidth;
-        if (isSpaceVisible) {
-            focus_handler(metaWindow);
-            resizeHandler(metaWindow);
-            const onActorShown = () => {
-                Main.activateWindow(metaWindow);
-                ensureViewport(metaWindow, space);
-                space.setSpaceTopbarElementsVisible(true);
-                space.updateWindowPositionBar();
-            };
-            if (actor.visible)
-                onActorShown();
-            else
-                callbackOnActorShow(actor, onActorShown);
-        } else {
-            space.selectedWindow = metaWindow;
-            ensureViewport(metaWindow, space, { force: true, animate: false });
-            space.setSpaceTopbarElementsVisible(true);
-            space.updateWindowPositionBar();
-            if (!space._visible && metaWindow.clone?.cloneActor)
-                metaWindow.clone.cloneActor.source = null;
-        }
+        insertPendingAppDropWindow(
+            spaces, space, metaWindow, actor, clone, pendingAppDrop.dropTarget, connectSizeChanged
+        );
         return;
     }
 

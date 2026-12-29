@@ -14,6 +14,7 @@ const LIGHT_SURFACE_LUMINANCE_THRESHOLD = 0.28;
 const MIN_VISIBLE_ALPHA = 20;
 const MIN_ACCENT_ALPHA = 40;
 const MIN_INK_ALPHA = 120;
+const MIN_DOCK_SURFACE_DELTA = 8;
 const CHROMATIC_THRESHOLD = 0.12;
 const TEXT_MIN_CONTRAST = 4.5;
 const ACCENT_MIN_CONTRAST = 2.6;
@@ -86,6 +87,44 @@ export function mixRgb(base, target, weight) {
         b: Math.round(c1.b + (c2.b - c1.b) * t),
         a: 255,
     };
+}
+
+/**
+ * Composite `top` over `bottom` using Porter-Duff SRC_OVER alpha blending.
+ * Preserves translucency when `bottom` is semi-transparent so subtle hover washes
+ * work consistently on opaque, tinted, and frosted dock surfaces.
+ */
+export function blendOverRgba(top, bottom) {
+    const fg = normalizeRgba(top);
+    const bg = normalizeRgba(bottom);
+    if (!fg)
+        return bg;
+    if (!bg)
+        return fg;
+
+    const aTop = fg.a / 255;
+    const aBot = bg.a / 255;
+    const aOut = aTop + aBot * (1 - aTop);
+    if (aOut <= 0)
+        return { r: 0, g: 0, b: 0, a: 0 };
+
+    const inv = 1 / aOut;
+    return {
+        r: Math.round(clamp((fg.r * aTop + bg.r * aBot * (1 - aTop)) * inv, 0, 255)),
+        g: Math.round(clamp((fg.g * aTop + bg.g * aBot * (1 - aTop)) * inv, 0, 255)),
+        b: Math.round(clamp((fg.b * aTop + bg.b * aBot * (1 - aTop)) * inv, 0, 255)),
+        a: Math.round(clamp(aOut * 255, 0, 255)),
+    };
+}
+
+function maxChannelDelta(colorA, colorB) {
+    const a = normalizeRgba(colorA) ?? DEFAULT_DARK_SURFACE;
+    const b = normalizeRgba(colorB) ?? DEFAULT_DARK_SURFACE;
+    return Math.max(
+        Math.abs(a.r - b.r),
+        Math.abs(a.g - b.g),
+        Math.abs(a.b - b.b)
+    );
 }
 
 function srgbToLinear(channel) {
@@ -372,9 +411,10 @@ export function deriveMinimapThemePalette({
         [overviewBg, ...surfaceFallbackBgs, dashBg, ...dashFallbackBgs],
         MIN_VISIBLE_ALPHA
     ) ?? { ...DEFAULT_DARK_SURFACE };
-    const isLightSurface = relativeLuminance(rawSurface) > LIGHT_SURFACE_LUMINANCE_THRESHOLD;
+    const opaqueSurface = { r: rawSurface.r, g: rawSurface.g, b: rawSurface.b, a: 255 };
+    const isLightSurface = relativeLuminance(opaqueSurface) > LIGHT_SURFACE_LUMINANCE_THRESHOLD;
     const surfaceFg = pickContrastingColor(
-        rawSurface,
+        opaqueSurface,
         [overviewFg, dashFg, popupFg, tooltipFg, tooltipFallbackFg],
         TEXT_MIN_CONTRAST
     );
@@ -383,7 +423,7 @@ export function deriveMinimapThemePalette({
         workspaceIndicatorBorder,
         quickToggleBg,
         systemAccent,
-        surfaceBg: rawSurface,
+        surfaceBg: opaqueSurface,
     });
 
     const baseAlpha = rawSurface.a / 255;
@@ -395,14 +435,65 @@ export function deriveMinimapThemePalette({
     const hcBoost = highContrast ? 0.10 : 0;
     const colBaseA = clamp((isLightSurface ? 0.07 : 0.06) + hcBoost, 0, 0.45);
     const colVisA = clamp((isLightSurface ? 0.13 : 0.11) + hcBoost, 0, 0.55);
-    const colHovA = clamp((isLightSurface ? 0.20 : 0.18) + hcBoost, 0, 0.65);
+    const colHovA = clamp((isLightSurface ? 0.12 : 0.10) + hcBoost, 0, 0.55);
     const colSelA = clamp(0.42 + hcBoost, 0, 0.85);
 
     const expBaseA = clamp((isLightSurface ? 0.06 : 0.05) + hcBoost, 0, 0.40);
     const expVisA = clamp((isLightSurface ? 0.11 : 0.09) + hcBoost, 0, 0.48);
-    const expHovA = clamp((isLightSurface ? 0.19 : 0.17) + hcBoost, 0, 0.58);
+    const expHovA = clamp((isLightSurface ? 0.11 : 0.09) + hcBoost, 0, 0.48);
     const expSelA = clamp(0.30 + hcBoost, 0, 0.75);
-    const expSelHovA = clamp(0.44 + hcBoost, 0, 0.85);
+    const expSelHovA = clamp(0.36 + hcBoost, 0, 0.85);
+
+    const rawDashSurface = pickFirstVisibleColor([dashBg, ...dashFallbackBgs], MIN_VISIBLE_ALPHA);
+    const effectiveDashRgb = rawDashSurface
+        ? blendOverRgba(rawDashSurface, opaqueSurface)
+        : null;
+    const hasDistinctDockSurface = Boolean(
+        rawDashSurface && maxChannelDelta(effectiveDashRgb, opaqueSurface) >= MIN_DOCK_SURFACE_DELTA
+    );
+
+    let colVisCss;
+    let expVisCss;
+    let colVisHovCss;
+    let expVisHovCss;
+
+    if (hasDistinctDockSurface) {
+        const isLightVisible = relativeLuminance(effectiveDashRgb) > LIGHT_SURFACE_LUMINANCE_THRESHOLD;
+        const visibleHoverInk = pickContrastingColor(
+            effectiveDashRgb,
+            [dashFg, overviewFg, popupFg, tooltipFg, tooltipFallbackFg],
+            TEXT_MIN_CONTRAST
+        );
+        const dockTile = highContrast
+            ? blendOverRgba({ ...visibleHoverInk, a: Math.round(hcBoost * 255) }, rawDashSurface)
+            : rawDashSurface;
+        const visibleHoverWashA = clamp(
+            (isLightVisible ? 0.055 : 0.045) + (highContrast ? 0.035 : 0),
+            0,
+            0.35
+        );
+        const visibleHoverWash = { ...visibleHoverInk, a: Math.round(visibleHoverWashA * 255) };
+        colVisCss = rgbaToCss(dockTile);
+        expVisCss = colVisCss;
+        colVisHovCss = rgbaToCss(blendOverRgba(visibleHoverWash, dockTile));
+        expVisHovCss = colVisHovCss;
+    } else {
+        const visibleHoverWashA = clamp(
+            (isLightSurface ? 0.055 : 0.045) + (highContrast ? 0.035 : 0),
+            0,
+            0.35
+        );
+        colVisCss = rgbaToCss(surfaceFg, colVisA);
+        expVisCss = rgbaToCss(surfaceFg, expVisA);
+        colVisHovCss = rgbaToCss(
+            surfaceFg,
+            clamp(visibleHoverWashA + colVisA * (1 - visibleHoverWashA), 0, 0.60)
+        );
+        expVisHovCss = rgbaToCss(
+            surfaceFg,
+            clamp(visibleHoverWashA + expVisA * (1 - visibleHoverWashA), 0, 0.55)
+        );
+    }
 
     const rawTooltipBg = pickFirstVisibleColor([tooltipBg, tooltipFallbackBg], MIN_VISIBLE_ALPHA)
         ?? { ...rawSurface, a: 240 };
@@ -420,6 +511,8 @@ export function deriveMinimapThemePalette({
         trackActive: trackColor,
         accent: rgbaToCss(accent, 1),
         tileInk: rgbaToCss(surfaceFg, 1),
+        tileVisible: expVisCss,
+        tileVisibleHovered: expVisHovCss,
         tooltipBg: rgbaToCss(rawTooltipBg, tooltipAlpha),
         tooltipFg: rgbaToCss(resolvedTooltipFg, 1),
         tooltipDot: rgbaToCss(tooltipAccent, 1),
@@ -434,14 +527,16 @@ export function deriveMinimapThemePalette({
         window: overrides.window ? null : {
             collapsed: {
                 base: `background-color: ${rgbaToCss(surfaceFg, colBaseA)};`,
-                visible: `background-color: ${rgbaToCss(surfaceFg, colVisA)};`,
+                visible: `background-color: ${colVisCss};`,
                 hovered: `background-color: ${rgbaToCss(surfaceFg, colHovA)};`,
+                visibleHovered: `background-color: ${colVisHovCss};`,
                 selected: `background-color: ${rgbaToCss(accent, colSelA)};`,
             },
             expanded: {
                 base: `background-color: ${rgbaToCss(surfaceFg, expBaseA)};`,
-                visible: `background-color: ${rgbaToCss(surfaceFg, expVisA)};`,
+                visible: `background-color: ${expVisCss};`,
                 hovered: `background-color: ${rgbaToCss(surfaceFg, expHovA)};`,
+                visibleHovered: `background-color: ${expVisHovCss};`,
                 selected: `background-color: ${rgbaToCss(accent, expSelA)};`,
                 selectedHovered: `background-color: ${rgbaToCss(accent, expSelHovA)};`,
             },
@@ -460,6 +555,8 @@ export function deriveMinimapThemePalette({
         colors.trackActive,
         colors.accent,
         colors.tileInk,
+        colors.tileVisible,
+        colors.tileVisibleHovered,
         colors.tooltipBg,
         colors.tooltipFg,
         colors.tooltipDot,
@@ -508,7 +605,7 @@ export function resolveWindowTileStyle(palette, {
     if (isSelected)
         return (isExpanded && isHovered) ? set.selectedHovered : set.selected;
     if (isHovered)
-        return set.hovered;
+        return isVisibleInViewport ? set.visibleHovered : set.hovered;
     if (isVisibleInViewport)
         return set.visible;
     return set.base;

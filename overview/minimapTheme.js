@@ -82,7 +82,15 @@ export function sampleMinimapThemePalette() {
     const theme = ctx.get_theme();
     const root = ctx.get_root_node();
 
-    const dashNode = St.ThemeNode.new(ctx, root, theme, St.Widget.$gtype, 'dash', '', '', '');
+    const overviewGroupNode = St.ThemeNode.new(
+        ctx, root, theme, St.Widget.$gtype, 'overviewGroup', '', '', ''
+    );
+    const overviewNode = St.ThemeNode.new(
+        ctx, overviewGroupNode, theme, St.BoxLayout.$gtype, 'overview', '', '', ''
+    );
+    const dashNode = St.ThemeNode.new(
+        ctx, overviewNode, theme, St.Widget.$gtype, 'dash', '', '', ''
+    );
     const dashBgNode = St.ThemeNode.new(
         ctx, dashNode, theme, St.Widget.$gtype, '', 'dash-background', '', ''
     );
@@ -91,9 +99,6 @@ export function sampleMinimapThemePalette() {
     );
     const popupNode = St.ThemeNode.new(
         ctx, root, theme, St.BoxLayout.$gtype, '', 'popup-menu-content', '', ''
-    );
-    const overviewGroupNode = St.ThemeNode.new(
-        ctx, root, theme, St.Widget.$gtype, 'overviewGroup', '', '', ''
     );
     const dashLabelNode = St.ThemeNode.new(
         ctx, root, theme, St.Label.$gtype, '', 'dash-label', '', ''
@@ -110,12 +115,16 @@ export function sampleMinimapThemePalette() {
 
     const [systemAccent] = ctx.get_accent_color();
     const highContrast = (stSettings ?? St.Settings.get()).high_contrast;
+    const dashBg = readNodeSurfaceColor(dashBgNode);
+    const dashContainerBg = readNodeSurfaceColor(dashNode);
 
     return deriveMinimapThemePalette({
         overviewBg: readNodeSurfaceColor(overviewGroupNode),
+        dashBg,
+        dashFallbackBgs: [dashContainerBg],
         surfaceFallbackBgs: [
-            readNodeSurfaceColor(dashBgNode),
-            readNodeSurfaceColor(dashNode),
+            dashBg,
+            dashContainerBg,
             readNodeSurfaceColor(osdNode),
             readNodeSurfaceColor(popupNode),
         ],

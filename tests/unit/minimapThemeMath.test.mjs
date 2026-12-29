@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
     averageRgba,
+    blendOverRgba,
     contrastRatio,
     deriveMinimapThemePalette,
     detectUserMinimapOverrides,
@@ -48,6 +49,22 @@ describe('minimapThemeMath color helpers', () => {
         assert.deepEqual(pickContrastingColor(lightBg, [darkInk]), darkInk);
     });
 
+    it('composites translucent colors with Porter-Duff SRC_OVER blending', () => {
+        assert.deepEqual(
+            blendOverRgba({ r: 255, g: 255, b: 255, a: 11 }, { r: 56, g: 56, b: 59, a: 255 }),
+            { r: 65, g: 65, b: 67, a: 255 }
+        );
+        assert.deepEqual(
+            blendOverRgba({ r: 255, g: 255, b: 255, a: 11 }, { r: 255, g: 255, b: 255, a: 31 }),
+            { r: 255, g: 255, b: 255, a: 41 }
+        );
+        assert.deepEqual(
+            blendOverRgba({ r: 0, g: 0, b: 0, a: 0 }, { r: 0, g: 0, b: 0, a: 0 }),
+            { r: 0, g: 0, b: 0, a: 0 }
+        );
+        assert.deepEqual(blendOverRgba(null, { r: 10, g: 20, b: 30, a: 200 }), { r: 10, g: 20, b: 30, a: 200 });
+    });
+
     it('resolves chromatic accents and nudges low-contrast accents without altering high-contrast ones', () => {
         const darkBg = { r: 56, g: 56, b: 59, a: 255 };
         const adwaitaBlue = { r: 53, g: 132, b: 228, a: 255 };
@@ -85,9 +102,10 @@ function extractAlpha(cssRule) {
 }
 
 describe('deriveMinimapThemePalette', () => {
-    it('uses #overviewGroup as primary track surface with constant rest/expanded/active background', () => {
+    it('uses #overviewGroup for track, #dash .dash-background for visible tiles, and subtle hover opacities', () => {
         const palette = deriveMinimapThemePalette({
             overviewBg: { red: 34, green: 34, blue: 38, alpha: 255 },
+            dashBg: { red: 56, green: 56, blue: 59, alpha: 255 },
             surfaceFallbackBgs: [{ red: 56, green: 56, blue: 59, alpha: 255 }],
             overviewFg: { red: 255, green: 255, blue: 255, alpha: 255 },
             dashFg: { red: 255, green: 255, blue: 255, alpha: 255 },
@@ -103,6 +121,8 @@ describe('deriveMinimapThemePalette', () => {
         assert.equal(palette.colors.trackActive, palette.colors.trackRest);
         assert.equal(palette.colors.accent, 'rgba(53, 132, 228, 1)');
         assert.equal(palette.colors.tileInk, 'rgba(255, 255, 255, 1)');
+        assert.equal(palette.colors.tileVisible, 'rgba(56, 56, 59, 1)');
+        assert.equal(palette.colors.tileVisibleHovered, 'rgba(65, 65, 67, 1)');
         assert.equal(palette.styles.viewport, 'border-color: rgba(53, 132, 228, 1);');
         assert.equal(palette.styles.tooltip.box, 'background-color: rgba(0, 0, 0, 0.92);');
         assert.equal(palette.styles.tooltip.labelColor, 'rgba(255, 255, 255, 1)');
@@ -115,49 +135,89 @@ describe('deriveMinimapThemePalette', () => {
         assert.equal(activeStyle, restStyle);
 
         const colBase = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: false }));
-        const colVis = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: false, isVisibleInViewport: true }));
         const colHov = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: false, isHovered: true }));
         const colSel = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: false, isSelected: true }));
         assert.equal(colBase, 0.06);
-        assert.equal(colVis, 0.11);
-        assert.equal(colHov, 0.18);
+        assert.equal(colHov, 0.10);
         assert.equal(colSel, 0.42);
-        assert.ok(colBase < colVis && colVis < colHov);
+        assert.equal(
+            resolveWindowTileStyle(palette, { isExpanded: false, isVisibleInViewport: true }),
+            'background-color: rgba(56, 56, 59, 1);'
+        );
+        assert.equal(
+            resolveWindowTileStyle(palette, { isExpanded: false, isVisibleInViewport: true, isHovered: true }),
+            'background-color: rgba(65, 65, 67, 1);'
+        );
 
         const expBase = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: true }));
-        const expVis = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: true, isVisibleInViewport: true }));
         const expHov = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: true, isHovered: true }));
         const expSel = extractAlpha(resolveWindowTileStyle(palette, { isExpanded: true, isSelected: true }));
         const expSelHov = extractAlpha(
             resolveWindowTileStyle(palette, { isExpanded: true, isSelected: true, isHovered: true })
         );
         assert.equal(expBase, 0.05);
-        assert.equal(expVis, 0.09);
-        assert.equal(expHov, 0.17);
+        assert.equal(expHov, 0.09);
         assert.equal(expSel, 0.30);
-        assert.equal(expSelHov, 0.44);
-        assert.ok(expBase < expVis && expVis < expHov);
+        assert.equal(expSelHov, 0.36);
+        assert.ok(expBase < expHov);
         assert.ok(expSel < expSelHov);
+        assert.equal(
+            resolveWindowTileStyle(palette, { isExpanded: true, isVisibleInViewport: true }),
+            'background-color: rgba(56, 56, 59, 1);'
+        );
+        assert.equal(
+            resolveWindowTileStyle(palette, { isExpanded: true, isVisibleInViewport: true, isHovered: true }),
+            'background-color: rgba(65, 65, 67, 1);'
+        );
     });
 
-    it('preserves tinted dark Overview surfaces verbatim across collapsed and expanded states', () => {
-        const palette = deriveMinimapThemePalette({
+    it('preserves tinted dark Overview and dock surfaces and updates signature on dock-only changes', () => {
+        const base = deriveMinimapThemePalette({
             overviewBg: { r: 13, g: 14, b: 18, a: 255 },
-            surfaceFallbackBgs: [{ r: 30, g: 31, b: 40, a: 255 }],
+            dashBg: { r: 34, g: 22, b: 46, a: 255 },
             overviewFg: { r: 245, g: 246, b: 250, a: 255 },
+            dashFg: { r: 245, g: 246, b: 250, a: 255 },
+            workspaceIndicatorBorder: { r: 255, g: 59, b: 48, a: 255 },
+        });
+        const altDock = deriveMinimapThemePalette({
+            overviewBg: { r: 13, g: 14, b: 18, a: 255 },
+            dashBg: { r: 24, g: 40, b: 58, a: 255 },
+            overviewFg: { r: 245, g: 246, b: 250, a: 255 },
+            dashFg: { r: 245, g: 246, b: 250, a: 255 },
             workspaceIndicatorBorder: { r: 255, g: 59, b: 48, a: 255 },
         });
 
-        assert.equal(palette.isLightSurface, false);
-        assert.equal(palette.colors.trackRest, 'rgba(13, 14, 18, 0.92)');
-        assert.equal(palette.colors.trackExpanded, 'rgba(13, 14, 18, 0.92)');
-        assert.equal(palette.colors.trackActive, 'rgba(13, 14, 18, 0.92)');
-        assert.equal(palette.colors.accent, 'rgba(255, 59, 48, 1)');
+        assert.equal(base.isLightSurface, false);
+        assert.equal(base.colors.trackRest, 'rgba(13, 14, 18, 0.92)');
+        assert.equal(base.colors.trackExpanded, 'rgba(13, 14, 18, 0.92)');
+        assert.equal(base.colors.trackActive, 'rgba(13, 14, 18, 0.92)');
+        assert.equal(base.colors.accent, 'rgba(255, 59, 48, 1)');
+        assert.equal(base.colors.tileVisible, 'rgba(34, 22, 46, 1)');
+        assert.equal(base.colors.tileVisibleHovered, 'rgba(43, 32, 55, 1)');
+        assert.notEqual(base.signature, altDock.signature);
     });
 
-    it('adapts automatically to custom light Shell themes (e.g. ChromaLeon Light Full / Catppuccin Latte)', () => {
+    it('preserves translucent frosted dock surfaces and composites subtle hover washes over them', () => {
+        const frosted = deriveMinimapThemePalette({
+            overviewBg: { r: 30, g: 30, b: 46, a: 255 },
+            dashBg: { r: 255, g: 255, b: 255, a: 31 },
+            overviewFg: { r: 255, g: 255, b: 255, a: 255 },
+            dashFg: { r: 255, g: 255, b: 255, a: 255 },
+        });
+
+        const visStyle = resolveWindowTileStyle(frosted, { isExpanded: true, isVisibleInViewport: true });
+        const visHovStyle = resolveWindowTileStyle(frosted, {
+            isExpanded: true, isVisibleInViewport: true, isHovered: true,
+        });
+        assert.equal(visStyle, 'background-color: rgba(255, 255, 255, 0.122);');
+        assert.equal(visHovStyle, 'background-color: rgba(255, 255, 255, 0.161);');
+        assert.ok(extractAlpha(visHovStyle) > extractAlpha(visStyle));
+    });
+
+    it('adapts automatically to custom light Shell themes including light dock and dark-ink hover wash', () => {
         const palette = deriveMinimapThemePalette({
             overviewBg: { r: 239, g: 241, b: 245, a: 225 },
+            dashBg: { r: 220, g: 224, b: 232, a: 245 },
             overviewFg: { r: 255, g: 255, b: 255, a: 255 }, // low contrast -> rejected
             dashFg: { r: 76, g: 79, b: 105, a: 255 },
             tooltipBg: { r: 230, g: 233, b: 239, a: 245 },
@@ -179,58 +239,87 @@ describe('deriveMinimapThemePalette', () => {
         );
         assert.equal(
             resolveWindowTileStyle(palette, { isExpanded: true, isVisibleInViewport: true }),
-            'background-color: rgba(76, 79, 105, 0.11);'
+            'background-color: rgba(220, 224, 232, 0.961);'
+        );
+        assert.equal(
+            resolveWindowTileStyle(palette, { isExpanded: true, isVisibleInViewport: true, isHovered: true }),
+            'background-color: rgba(212, 216, 225, 0.965);'
         );
         assert.equal(
             resolveWindowTileStyle(palette, { isExpanded: true, isHovered: true }),
-            'background-color: rgba(76, 79, 105, 0.19);'
+            'background-color: rgba(76, 79, 105, 0.11);'
         );
         assert.equal(
             resolveWindowTileStyle(palette, { isExpanded: true, isSelected: true, isHovered: true }),
-            'background-color: rgba(136, 57, 239, 0.44);'
+            'background-color: rgba(136, 57, 239, 0.36);'
         );
     });
 
-    it('falls back cleanly to dash/osd/popup surfaces when #overviewGroup is transparent', () => {
-        const palette = deriveMinimapThemePalette({
+    it('falls back cleanly when #overviewGroup is transparent or matches #dash .dash-background', () => {
+        const transparentOverview = deriveMinimapThemePalette({
             overviewBg: { r: 0, g: 0, b: 0, a: 0 },
+            dashBg: { r: 46, g: 52, b: 64, a: 240 },
             surfaceFallbackBgs: [
-                { r: 0, g: 0, b: 0, a: 0 },
                 { r: 46, g: 52, b: 64, a: 240 },
             ],
             dashFg: { r: 236, g: 239, b: 244, a: 255 },
             workspaceIndicatorBorder: { r: 136, g: 192, b: 208, a: 255 },
         });
 
-        assert.equal(palette.isLightSurface, false);
-        assert.equal(palette.colors.trackRest, 'rgba(46, 52, 64, 0.92)');
-        assert.equal(palette.colors.trackExpanded, palette.colors.trackRest);
-        assert.equal(palette.colors.accent, 'rgba(136, 192, 208, 1)');
+        assert.equal(transparentOverview.isLightSurface, false);
+        assert.equal(transparentOverview.colors.trackRest, 'rgba(46, 52, 64, 0.92)');
+        assert.equal(transparentOverview.colors.trackExpanded, transparentOverview.colors.trackRest);
+        assert.equal(transparentOverview.colors.accent, 'rgba(136, 192, 208, 1)');
+        assert.equal(
+            resolveWindowTileStyle(transparentOverview, { isExpanded: true, isVisibleInViewport: true }),
+            'background-color: rgba(236, 239, 244, 0.09);'
+        );
+        const visHovA = extractAlpha(resolveWindowTileStyle(transparentOverview, {
+            isExpanded: true, isVisibleInViewport: true, isHovered: true,
+        }));
+        assert.ok(visHovA > 0.09 && visHovA < 0.15);
+
+        const identicalDock = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            dashBg: { r: 35, g: 35, b: 39, a: 255 },
+            overviewFg: { r: 255, g: 255, b: 255, a: 255 },
+        });
+        assert.equal(
+            resolveWindowTileStyle(identicalDock, { isExpanded: true, isVisibleInViewport: true }),
+            'background-color: rgba(255, 255, 255, 0.09);'
+        );
     });
 
-    it('boosts uniform track and tile opacity in high-contrast mode and updates signature', () => {
+    it('boosts uniform track, dock visible tile, and hover contrast in high-contrast mode', () => {
         const base = deriveMinimapThemePalette({
-            overviewBg: { r: 34, g: 34, b: 38, a: 210 },
+            overviewBg: { r: 0, g: 0, b: 0, a: 255 },
+            dashBg: { r: 37, g: 37, b: 37, a: 255 },
             overviewFg: { r: 255, g: 255, b: 255, a: 255 },
+            dashFg: { r: 255, g: 255, b: 255, a: 255 },
             workspaceIndicatorBorder: { r: 53, g: 132, b: 228, a: 255 },
             highContrast: false,
         });
         const hc = deriveMinimapThemePalette({
-            overviewBg: { r: 34, g: 34, b: 38, a: 210 },
+            overviewBg: { r: 0, g: 0, b: 0, a: 255 },
+            dashBg: { r: 37, g: 37, b: 37, a: 255 },
             overviewFg: { r: 255, g: 255, b: 255, a: 255 },
+            dashFg: { r: 255, g: 255, b: 255, a: 255 },
             workspaceIndicatorBorder: { r: 53, g: 132, b: 228, a: 255 },
             highContrast: true,
         });
 
         assert.notEqual(base.signature, hc.signature);
-        assert.equal(hc.colors.trackRest, 'rgba(34, 34, 38, 0.94)');
+        assert.equal(hc.colors.trackRest, 'rgba(0, 0, 0, 0.98)');
         assert.equal(hc.colors.trackExpanded, hc.colors.trackRest);
         assert.equal(hc.colors.trackActive, hc.colors.trackRest);
         assert.ok(extractAlpha(hc.colors.trackRest) >= 0.94);
         assert.equal(extractAlpha(hc.styles.window.collapsed.base), 0.16);
         assert.equal(extractAlpha(hc.styles.window.expanded.base), 0.15);
+        assert.equal(extractAlpha(hc.styles.window.expanded.hovered), 0.19);
+        assert.equal(hc.styles.window.expanded.visible, 'background-color: rgba(59, 59, 59, 1);');
+        assert.equal(hc.styles.window.expanded.visibleHovered, 'background-color: rgba(74, 74, 74, 1);');
         assert.equal(extractAlpha(hc.styles.window.expanded.selected), 0.40);
-        assert.equal(extractAlpha(hc.styles.window.expanded.selectedHovered), 0.54);
+        assert.equal(extractAlpha(hc.styles.window.expanded.selectedHovered), 0.46);
     });
 
     it('disables inline styles selectively and merges overrides across multiple stylesheets', () => {

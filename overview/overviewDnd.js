@@ -376,7 +376,9 @@ function registerLayoutOverrides() {
     // Intercept _getWindowSlots (GJS ignores post-registerClass vfunc_allocate overrides)
     installPrototypeOverride(Workspace.WorkspaceLayout, '_getWindowSlots', savedOrig => function(containerBox) {
         const orig = host?.getSavedPrototype(Workspace.WorkspaceLayout, '_getWindowSlots') ?? savedOrig;
-        if (!workspaceStates)
+        const ws = this._container?.get_parent();
+        // Leave non-Workspace subclasses (e.g. ScreenshotUI's UIWindowSelectorLayout, which never populates _windows) untouched
+        if (!workspaceStates || !(ws instanceof Workspace.Workspace))
             return orig.call(this, containerBox);
 
         if (isPaperStripLayout(this) && this._layout && containerBox) {
@@ -403,24 +405,19 @@ function registerLayoutOverrides() {
                     preview.remove_transition('allocation');
                 }
             }
-            const state = getStateForLayout(this);
-            const ws = state?.workspace ?? this._container?.get_parent() ?? null;
-            state?.syncOverviewClip(rawBox);
-            if (ws)
-                BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
-            state?.syncEdgeFades(slots);
-            state?.syncPreviewSizeListeners(slots);
-            state?.scheduleMinimapSync();
-            state?.flushPendingEnsureWindow();
+            const state = getOrCreateWorkspaceState(ws);
+            state.syncOverviewClip(rawBox);
+            BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
+            state.syncEdgeFades(slots);
+            state.syncPreviewSizeListeners(slots);
+            state.scheduleMinimapSync();
+            state.flushPendingEnsureWindow();
             return slots;
         }
 
         const slots = filterLiveWindowSlots(orig.call(this, containerBox), this._windows);
-        if (Main.overview.visible) {
-            const ws = this._container?.get_parent();
-            if (ws instanceof Workspace.Workspace)
-                BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
-        }
+        if (Main.overview.visible)
+            BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
         return slots;
     });
 

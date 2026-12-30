@@ -271,6 +271,12 @@ export function setupOverrides() {
      * in overlayout.js.
      */
     registerOverridePrototype(Workspace.WorkspaceLayout, '_createBestLayout', function(area) {
+        // Delegate non-Workspace subclasses (e.g. ScreenshotUI's UIWindowSelectorLayout) to native layout
+        if (!(this._container?.get_parent() instanceof Workspace.Workspace)) {
+            const saved = getSavedPrototype(Workspace.WorkspaceLayout, '_createBestLayout');
+            return saved.call(this, area);
+        }
+
         const [rowSpacing, columnSpacing] =
         this._adjustSpacingAndPadding(this._spacing, this._spacing, null);
 
@@ -294,7 +300,7 @@ export function setupOverrides() {
             return this._layoutStrategy.computeLayout(this._sortedWindows, { numRows: 1 });
         }
 
-        // Fallback for ScreenshotUI (issue #811) and only-scratch-in-overview
+        // Fallback for only-scratch-in-overview and non-strip workspaces (e.g. ExtraWorkspaceView)
         this._layoutStrategy = new OverviewLayout.UnalignedLayoutStrategy({
             monitor: Main.layoutManager.monitors[this._monitorIndex],
             rowSpacing,

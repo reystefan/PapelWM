@@ -430,23 +430,24 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
         return { eligible: false, alreadyActive: true };
     }
 
+    const actor = metaWindow.get_compositor_private();
+    const clone = isTiled ? metaWindow.clone : null;
+    const actorOpenTransition = Boolean(actor && !actor.is_destroyed() && (
+        actor.get_transition('opacity') ||
+        actor.get_transition('scale-x')
+    ));
     const cloneOpenTransition = Boolean(metaWindow.clone && (
         metaWindow.clone.get_transition('opacity') ||
         metaWindow.clone.get_transition('scale-x')
     ));
     if (!activeResizes || !activeBackend || Main.overview.visible || !animationsAllowed() ||
         (fromLayout && !isTiled) || !metaWindow.allows_resize() ||
+        !actor || actor.is_destroyed() || (isTiled && !clone) ||
         WindowState.isStabilizing(metaWindow) ||
         WindowState.isEndingGrab(metaWindow) ||
         WindowState.isUnmanaging(metaWindow) ||
+        actorOpenTransition ||
         cloneOpenTransition) {
-        runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout);
-        return { eligible: false, alreadyActive: false };
-    }
-
-    const actor = metaWindow.get_compositor_private();
-    const clone = isTiled ? metaWindow.clone : null;
-    if (!actor || actor.is_destroyed() || (isTiled && !clone)) {
         runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout);
         return { eligible: false, alreadyActive: false };
     }

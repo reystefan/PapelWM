@@ -38,7 +38,7 @@ const OPEN_ANIMATION_SCALE_X = 0.01;
 const OPEN_ANIMATION_SCALE_Y = 0.05;
 
 let pendingWindows = null;
-let activeOpenClones = null;
+let activeOpenAnimations = null;
 let signals = null;
 
 /**
@@ -59,10 +59,6 @@ export function shouldStabilizeWindow(metaWindow) {
     if (metaWindow.is_on_all_workspaces())
         return false;
     if (Scratch.isScratchWindow(metaWindow))
-        return false;
-
-    const winprop = Settings.find_winprop(metaWindow);
-    if (winprop?.scratch_layer)
         return false;
 
     // Bypass when peeling a tab out of Chromium/Chrome/Brave/Vivaldi to avoid grab conflicts
@@ -164,6 +160,7 @@ function cleanupPending(metaWindow, restoreOpacity = false) {
         if (rec.actor && !rec.actor.is_destroyed()) {
             rec.actor.opacity = 255;
             rec.actor.set_scale(1.0, 1.0);
+            rec.actor.set_pivot_point(0, 0);
         }
         if (metaWindow.clone)
             metaWindow.clone.opacity = 255;
@@ -474,7 +471,13 @@ function onFirstFrame(rec) {
     if (space.indexOf(metaWindow) === -1)
         Tiling.insertWindow(metaWindow, { existing: false });
 
-    // Re-resolve after insertWindow (handles workspace redirection / overwriteSpace / Scratch)
+    if (Scratch.isScratchWindow(metaWindow)) {
+        Tiling.spaces.cancelPendingCreation(metaWindow);
+        revealScratchWindow(rec);
+        return;
+    }
+
+    // Re-resolve after insertWindow (handles workspace redirection / overwriteSpace)
     space = resolveSpaceForWindow(metaWindow);
     if (!space || !metaWindow.clone || space.indexOf(metaWindow) === -1) {
         cleanupPending(metaWindow, true);
@@ -573,6 +576,139 @@ function scheduleTwoStageReveal(rec) {
     });
 }
 
+function resolveOverviewSpaceForScratch(metaWindow) {
+    return resolveSpaceForWindow(metaWindow) ??
+        Tiling.spaces?.getVisibleSpaceForMonitorIndex(metaWindow.get_monitor()) ??
+        Tiling.spaces?.activeSpace ??
+        null;
+}
+
+function resetOpenVisuals(actor) {
+    actor.remove_transition('opacity');
+    actor.remove_transition('scale-x');
+    actor.remove_transition('scale-y');
+    actor.opacity = 255;
+    actor.set_scale(1.0, 1.0);
+    actor.set_pivot_point(0, 0);
+}
+
+function waitForOverviewHidden(rec, onHidden) {
+    if (rec.waitingForOverviewHidden)
+        return;
+    rec.waitingForOverviewHidden = true;
+    const hiddenId = Main.overview.connect('hidden', () => {
+        rec.waitingForOverviewHidden = false;
+        const idx = rec.signalIds.findIndex(([o, i]) => o === Main.overview && i === hiddenId);
+        if (idx !== -1) {
+            rec.signalIds.splice(idx, 1);
+            Main.overview.disconnect(hiddenId);
+        }
+        if (pendingWindows?.get(rec.metaWindow) === rec)
+            onHidden(rec);
+    });
+    rec.signalIds.push([Main.overview, hiddenId]);
+}
+
+function revealScratchWindow(rec) {
+    const { metaWindow, actor } = rec;
+    rec.revealing = true;
+
+    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow)) {
+        cleanupPending(metaWindow, false);
+        return;
+    }
+
+    if (Main.overview.visible && Main.overview.closing) {
+        waitForOverviewHidden(rec, revealScratchWindow);
+        return;
+    }
+
+    WindowState.setOnStabilized(metaWindow, null);
+    cleanupPending(metaWindow, false);
+    delete metaWindow.preferredWidth;
+    if (metaWindow.clone)
+        metaWindow.clone.opacity = 255;
+
+    if (isOverviewOpen()) {
+        resetOpenVisuals(actor);
+        OverviewDnd.syncWindowAddedToOverview(
+            resolveOverviewSpaceForScratch(metaWindow),
+            metaWindow
+        );
+        return;
+    }
+
+    if (metaWindow.minimized || !animationsAllowed()) {
+        resetOpenVisuals(actor);
+        return;
+    }
+
+    const prevCancel = activeOpenAnimations?.get(actor);
+    if (prevCancel)
+        prevCancel();
+
+    let actorDestroyed = false;
+    let settled = false;
+    let destroyId = 0;
+
+    const detachTracking = () => {
+        activeOpenAnimations?.delete(actor);
+        if (destroyId && !actorDestroyed && !actor.is_destroyed()) {
+            const id = destroyId;
+            destroyId = 0;
+            actor.disconnect(id);
+        }
+    };
+
+    const cancelOpen = () => {
+        if (settled)
+            return;
+        settled = true;
+        detachTracking();
+        if (!actorDestroyed && !actor.is_destroyed())
+            resetOpenVisuals(actor);
+    };
+
+    activeOpenAnimations?.set(actor, cancelOpen);
+    destroyId = actor.connect('destroy', () => {
+        actorDestroyed = true;
+        destroyId = 0;
+        settled = true;
+        activeOpenAnimations?.delete(actor);
+    });
+
+    const useMotion = St.Settings.get().reducedMotion !== St.ReducedMotion.REDUCE;
+    actor.set_pivot_point(0.5, 1.0);
+    actor.opacity = 0;
+    if (useMotion)
+        actor.set_scale(OPEN_ANIMATION_SCALE_X, OPEN_ANIMATION_SCALE_Y);
+
+    actor.ease({
+        opacity: 255,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        duration: scaleDurationMs(OPEN_ANIMATION_DURATION_MS, NiriDriver.getAnimationSpeed()),
+        mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+        onStopped: isFinished => {
+            if (settled)
+                return;
+            settled = true;
+            detachTracking();
+            // Avoid overwriting _minimizeWindow / _destroyWindow / replacement actor transitions.
+            if (isFinished ||
+                (!actorDestroyed &&
+                    !actor.is_destroyed() &&
+                    !actor.get_transition('opacity') &&
+                    !actor.get_transition('scale-x') &&
+                    !metaWindow.minimized &&
+                    !WindowState.isUnmanaging(metaWindow))) {
+                if (!actorDestroyed && !actor.is_destroyed())
+                    resetOpenVisuals(actor);
+            }
+        },
+    });
+}
+
 function revealWindow(rec) {
     const { metaWindow, actor } = rec;
 
@@ -589,20 +725,7 @@ function revealWindow(rec) {
         if (closingSpace && closingSpace.indexOf(metaWindow) !== -1)
             WindowState.setOverviewFocusOverride(closingSpace, metaWindow);
 
-        if (!rec.waitingForOverviewHidden) {
-            rec.waitingForOverviewHidden = true;
-            const hiddenId = Main.overview.connect('hidden', () => {
-                rec.waitingForOverviewHidden = false;
-                const idx = rec.signalIds.findIndex(([o, i]) => o === Main.overview && i === hiddenId);
-                if (idx !== -1) {
-                    rec.signalIds.splice(idx, 1);
-                    Main.overview.disconnect(hiddenId);
-                }
-                if (pendingWindows?.get(metaWindow) === rec)
-                    revealWindow(rec);
-            });
-            rec.signalIds.push([Main.overview, hiddenId]);
-        }
+        waitForOverviewHidden(rec, revealWindow);
         return;
     }
 
@@ -678,7 +801,7 @@ function revealWindow(rec) {
     const clone = metaWindow.clone;
     Tiling.animateWindow(metaWindow);
 
-    const prevCancel = activeOpenClones?.get(clone);
+    const prevCancel = activeOpenAnimations?.get(clone);
     if (prevCancel)
         prevCancel();
 
@@ -687,18 +810,12 @@ function revealWindow(rec) {
     let destroyId = 0;
 
     const resetCloneVisuals = () => {
-        if (cloneDestroyed)
-            return;
-        clone.remove_transition('opacity');
-        clone.remove_transition('scale-x');
-        clone.remove_transition('scale-y');
-        clone.opacity = 255;
-        clone.set_scale(1.0, 1.0);
-        clone.set_pivot_point(0, 0);
+        if (!cloneDestroyed)
+            resetOpenVisuals(clone);
     };
 
     const detachTracking = () => {
-        activeOpenClones?.delete(clone);
+        activeOpenAnimations?.delete(clone);
         if (destroyId && !cloneDestroyed) {
             const id = destroyId;
             destroyId = 0;
@@ -714,12 +831,12 @@ function revealWindow(rec) {
         resetCloneVisuals();
     };
 
-    activeOpenClones?.set(clone, cancelOpen);
+    activeOpenAnimations?.set(clone, cancelOpen);
     destroyId = clone.connect('destroy', () => {
         cloneDestroyed = true;
         destroyId = 0;
         settled = true;
-        activeOpenClones?.delete(clone);
+        activeOpenAnimations?.delete(clone);
     });
 
     // Same shape as GNOME Shell's native map: grow from the bottom center,
@@ -806,10 +923,20 @@ function finalizeWindowForOverview(metaWindow) {
 
     actor.opacity = 255;
     actor.set_scale(1.0, 1.0);
+    actor.set_pivot_point(0, 0);
     if (metaWindow.clone)
         metaWindow.clone.opacity = 255;
     delete metaWindow.preferredWidth;
     delete metaWindow.unmapped;
+
+    if (Scratch.isScratchWindow(metaWindow)) {
+        Tiling.spaces?.cancelPendingCreation(metaWindow);
+        OverviewDnd.syncWindowAddedToOverview(
+            resolveOverviewSpaceForScratch(metaWindow),
+            metaWindow
+        );
+        return;
+    }
 
     const space = resolveSpaceForWindow(metaWindow);
     if (space && metaWindow.clone && space.indexOf(metaWindow) !== -1) {
@@ -829,17 +956,17 @@ function finalizeWindowForOverview(metaWindow) {
  */
 export function enable() {
     pendingWindows = new Map();
-    activeOpenClones = new Map();
+    activeOpenAnimations = new Map();
     signals = new Utils.Signals();
     signals.connect(global.display, 'window-created', onWindowCreated);
     signals.connect(Main.overview, 'hiding', () => {
         adoptPendingOverviewWindows();
     });
     signals.connect(Main.overview, 'showing', () => {
-        if (activeOpenClones) {
-            for (const cancel of [...activeOpenClones.values()])
+        if (activeOpenAnimations) {
+            for (const cancel of [...activeOpenAnimations.values()])
                 cancel();
-            activeOpenClones.clear();
+            activeOpenAnimations.clear();
         }
 
         if (pendingWindows) {
@@ -867,11 +994,11 @@ export function disable() {
         signals.destroy();
         signals = null;
     }
-    if (activeOpenClones) {
-        for (const cancel of [...activeOpenClones.values()])
+    if (activeOpenAnimations) {
+        for (const cancel of [...activeOpenAnimations.values()])
             cancel();
-        activeOpenClones.clear();
-        activeOpenClones = null;
+        activeOpenAnimations.clear();
+        activeOpenAnimations = null;
     }
     if (pendingWindows) {
         for (const metaWindow of [...pendingWindows.keys()])

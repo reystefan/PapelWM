@@ -401,7 +401,7 @@ export function restoreConflicts() {
 export let winprops = [];
 export function winprop_match_p(meta_window, prop) {
     let wm_class = meta_window.wm_class || "";
-    let title = meta_window.title;
+    let title = meta_window.title || "";
     if (prop.wm_class) {
         if (prop.wm_class instanceof RegExp) {
             if (!wm_class.match(prop.wm_class))

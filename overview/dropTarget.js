@@ -10,6 +10,11 @@ export const DROP_INDICATOR_MIN_THICKNESS_PX = 12;
 export const DROP_INDICATOR_EMPTY_MIN_WIDTH_PX = 80;
 export const DROP_INDICATOR_CORE_MIN_SPAN_PX = 64;
 
+export const PENDING_INDICATOR_PULSE_PERIOD_SEC = 1.4;
+export const PENDING_INDICATOR_MIN_OPACITY = 112;
+export const PENDING_INDICATOR_MAX_OPACITY = 255;
+export const PENDING_INDICATOR_STATIC_OPACITY = 215;
+
 /**
  * Clamp @v into the closed interval [@min, @max].
  * @param {number} v
@@ -89,6 +94,65 @@ function filterDraggedColumns(rawColumns, draggedWindow) {
     return filtered;
 }
 
+function computeEmptyIndicatorRect(state, stripTop, stripHeight) {
+    const slotW = Math.min(360, Math.max(180, (state.area.width / Math.max(0.2, state.scale)) * 0.4));
+    return { x: 0, y: stripTop, width: slotW, height: stripHeight };
+}
+
+function computeColumnIndicatorRect(cols, colIndex, { gap, stripTop, stripHeight }) {
+    const barW = Math.max(14, gap + 12);
+    if (colIndex <= 0) {
+        const first = cols[0];
+        return {
+            x: first.x - barW - gap / 2,
+            y: stripTop,
+            width: barW,
+            height: stripHeight,
+        };
+    }
+    if (colIndex >= cols.length) {
+        const last = cols[cols.length - 1];
+        return {
+            x: last.x + last.width + gap / 2,
+            y: stripTop,
+            width: barW,
+            height: stripHeight,
+        };
+    }
+    const prevCol = cols[colIndex - 1];
+    const nextCol = cols[colIndex];
+    const center = (prevCol.x + prevCol.width + nextCol.x) / 2;
+    return {
+        x: center - barW / 2,
+        y: stripTop,
+        width: barW,
+        height: stripHeight,
+    };
+}
+
+function computeStackIndicatorRect(col, insertRow, { stripTop, stripHeight }) {
+    const wins = col.windows;
+    let indY = stripTop + stripHeight - 16;
+    if (wins.length > 0) {
+        if (insertRow <= 0) {
+            indY = Math.max(stripTop, wins[0].y - 6);
+        } else if (insertRow >= wins.length) {
+            const bottomWin = wins[wins.length - 1];
+            indY = bottomWin.y + bottomWin.height - 8;
+        } else {
+            const prevWin = wins[insertRow - 1];
+            const nextWin = wins[insertRow];
+            indY = (prevWin.y + prevWin.height + nextWin.y) / 2 - 7;
+        }
+    }
+    return {
+        x: col.x + 4,
+        y: indY,
+        width: Math.max(24, col.width - 8),
+        height: 14,
+    };
+}
+
 /**
  * Resolve a pointer position inside workspace._container into an adaptive column-insert
  * or vertical-stack drop target with 12 px spatial hysteresis and anchor window references.
@@ -117,14 +181,13 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
 
     // Case 1: Empty Space (or only contained the dragged window)
     if (cols.length === 0) {
-        const slotW = Math.min(360, Math.max(180, (state.area.width / Math.max(0.2, state.scale)) * 0.4));
         return {
             kind: 'column',
             col: 0,
             row: 0,
             beforeWindow: null,
             anchorWindow: null,
-            indicatorRect: { x: 0, y: stripTop, width: slotW, height: stripHeight },
+            indicatorRect: computeEmptyIndicatorRect(state, stripTop, stripHeight),
         };
     }
 
@@ -136,19 +199,13 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
         (prev?.kind === 'column' && prev.col === 0 ? ZONE_HYSTERESIS_PX : 0);
 
     if (sx <= firstThreshold) {
-        const barW = Math.max(14, gap + 12);
         return {
             kind: 'column',
             col: 0,
             row: 0,
             beforeWindow: first.windows[0]?.metaWindow ?? null,
             anchorWindow: null,
-            indicatorRect: {
-                x: first.x - barW - gap / 2,
-                y: stripTop,
-                width: barW,
-                height: stripHeight,
-            },
+            indicatorRect: computeColumnIndicatorRect(cols, 0, { gap, stripTop, stripHeight }),
         };
     }
 
@@ -159,19 +216,13 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
         (prev?.kind === 'column' && prev.col === cols.length ? ZONE_HYSTERESIS_PX : 0);
 
     if (sx >= lastThreshold) {
-        const barW = Math.max(14, gap + 12);
         return {
             kind: 'column',
             col: cols.length,
             row: 0,
             beforeWindow: null,
             anchorWindow: null,
-            indicatorRect: {
-                x: last.x + last.width + gap / 2,
-                y: stripTop,
-                width: barW,
-                height: stripHeight,
-            },
+            indicatorRect: computeColumnIndicatorRect(cols, cols.length, { gap, stripTop, stripHeight }),
         };
     }
 
@@ -188,20 +239,13 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
             const prevEdge = computeAdaptiveEdge(prevCol.width);
             const hyst = prev?.kind === 'column' && prev.col === j ? ZONE_HYSTERESIS_PX : 0;
             if (sx >= prevRight - prevEdge - hyst && sx <= colLeft + edge + hyst) {
-                const center = (prevRight + colLeft) / 2;
-                const barW = Math.max(14, gap + 12);
                 return {
                     kind: 'column',
                     col: j,
                     row: 0,
                     beforeWindow: col.windows[0]?.metaWindow ?? null,
                     anchorWindow: null,
-                    indicatorRect: {
-                        x: center - barW / 2,
-                        y: stripTop,
-                        width: barW,
-                        height: stripHeight,
-                    },
+                    indicatorRect: computeColumnIndicatorRect(cols, j, { gap, stripTop, stripHeight }),
                 };
             }
         }
@@ -210,7 +254,6 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
         if (sx >= colLeft + edge && sx <= colRight - edge) {
             const wins = col.windows;
             let insertRow = wins.length;
-            let indY = stripTop + stripHeight - 16;
 
             for (let i = 0; i < wins.length; i++) {
                 const wRect = wins[i];
@@ -220,16 +263,8 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
                     : 0;
                 if (sy < midY + hyst) {
                     insertRow = i;
-                    indY = i === 0
-                        ? Math.max(stripTop, wRect.y - 6)
-                        : (wins[i - 1].y + wins[i - 1].height + wRect.y) / 2 - 7;
                     break;
                 }
-            }
-
-            if (insertRow === wins.length && wins.length > 0) {
-                const bottomWin = wins[wins.length - 1];
-                indY = bottomWin.y + bottomWin.height - 8;
             }
 
             return {
@@ -238,17 +273,120 @@ export function resolveDropTarget(state, xWs, yWs, options = {}) {
                 row: insertRow,
                 beforeWindow: null,
                 anchorWindow: wins[0]?.metaWindow ?? null,
-                indicatorRect: {
-                    x: colLeft + 4,
-                    y: indY,
-                    width: Math.max(24, col.width - 8),
-                    height: 14,
-                },
+                indicatorRect: computeStackIndicatorRect(col, insertRow, { stripTop, stripHeight }),
             };
         }
     }
 
     return null;
+}
+
+/**
+ * Re-resolve a stored pending app drop target against current strip columns using
+ * the same anchor-window rules as `placeWindowAtDropTarget`, returning an updated
+ * target with fresh `indicatorRect` coordinates.
+ * @param {object} state
+ * @param {object|null|undefined} pendingTarget
+ * @param {{ windowGap?: number, verticalMargin?: number }} [options]
+ * @returns {object|null}
+ */
+export function resolvePendingDropTarget(state, pendingTarget, options = {}) {
+    if (!state || !pendingTarget)
+        return null;
+
+    const {
+        windowGap = 16,
+        verticalMargin = 0,
+    } = options;
+
+    const cols = Array.isArray(state.virtualColumns) ? state.virtualColumns : [];
+    const gap = windowGap;
+    const stripHeight = Math.max(120, state.workAreaHeight || 600);
+    const stripTop = state.stripTopY ?? verticalMargin;
+
+    if (cols.length === 0) {
+        return {
+            kind: 'column',
+            col: 0,
+            row: 0,
+            beforeWindow: null,
+            anchorWindow: null,
+            indicatorRect: computeEmptyIndicatorRect(state, stripTop, stripHeight),
+        };
+    }
+
+    if (pendingTarget.kind === 'stack') {
+        let colIdx = -1;
+        if (pendingTarget.anchorWindow) {
+            colIdx = cols.findIndex(col =>
+                col.windows.some(w => w.metaWindow === pendingTarget.anchorWindow)
+            );
+        }
+        if (colIdx === -1)
+            colIdx = clamp(pendingTarget.col ?? (cols.length - 1), 0, cols.length - 1);
+
+        const col = cols[colIdx];
+        const row = clamp(pendingTarget.row ?? col.windows.length, 0, col.windows.length);
+        return {
+            kind: 'stack',
+            col: colIdx,
+            row,
+            beforeWindow: null,
+            anchorWindow: col.windows[0]?.metaWindow ?? pendingTarget.anchorWindow ?? null,
+            indicatorRect: computeStackIndicatorRect(col, row, { stripTop, stripHeight }),
+        };
+    }
+
+    let colIdx = -1;
+    if (pendingTarget.beforeWindow) {
+        colIdx = cols.findIndex(col =>
+            col.windows.some(w => w.metaWindow === pendingTarget.beforeWindow)
+        );
+    }
+    if (colIdx === -1)
+        colIdx = clamp(pendingTarget.col ?? cols.length, 0, cols.length);
+
+    return {
+        kind: 'column',
+        col: colIdx,
+        row: 0,
+        beforeWindow: colIdx < cols.length ? (cols[colIdx].windows[0]?.metaWindow ?? null) : null,
+        anchorWindow: null,
+        indicatorRect: computeColumnIndicatorRect(cols, colIdx, { gap, stripTop, stripHeight }),
+    };
+}
+
+/**
+ * Compute smooth cosine breathing opacity (0..255) for a pending app drop indicator.
+ * Starts at `maxOpacity` at `elapsedSec = 0` with zero slope for seamless handoff from drag.
+ * @param {number} elapsedSec
+ * @param {{ periodSec?: number, minOpacity?: number, maxOpacity?: number }} [options]
+ * @returns {number}
+ */
+export function computePendingIndicatorPulseOpacity(
+    elapsedSec,
+    {
+        periodSec = PENDING_INDICATOR_PULSE_PERIOD_SEC,
+        minOpacity = PENDING_INDICATOR_MIN_OPACITY,
+        maxOpacity = PENDING_INDICATOR_MAX_OPACITY,
+    } = {}
+) {
+    const safeMin = clamp(
+        Number.isFinite(minOpacity) ? minOpacity : PENDING_INDICATOR_MIN_OPACITY,
+        0,
+        255
+    );
+    const safeMax = clamp(
+        Number.isFinite(maxOpacity) ? maxOpacity : PENDING_INDICATOR_MAX_OPACITY,
+        safeMin,
+        255
+    );
+    const safePeriod = Number.isFinite(periodSec) && periodSec > 0.05
+        ? periodSec
+        : PENDING_INDICATOR_PULSE_PERIOD_SEC;
+    const safeElapsed = Number.isFinite(elapsedSec) && elapsedSec >= 0 ? elapsedSec : 0;
+    const wave = 0.5 * (1 + Math.cos((2 * Math.PI * safeElapsed) / safePeriod));
+    return Math.round(safeMin + (safeMax - safeMin) * wave);
 }
 
 /**
@@ -339,6 +477,7 @@ export function resolveDropIndicatorPresentation({
     area,
     scaleFactor = 1,
     useAltStackTone = false,
+    isPending = false,
 }) {
     const sf = Math.max(1, Number.isFinite(scaleFactor) ? scaleFactor : 1);
     const pad = Math.round(2 * sf);
@@ -369,8 +508,10 @@ export function resolveDropIndicatorPresentation({
     x = clamp(x, minX, maxX);
     y = clamp(y, minY, maxY);
 
+    const pendingSuffix = isPending ? ' papelwm-overview-drop-pending' : '';
+
     if (kind === 'stack') {
-        const styleClass = useAltStackTone
+        const baseStyle = useAltStackTone
             ? 'papelwm-overview-drop-indicator papelwm-overview-drop-stack papelwm-overview-drop-stack-alt'
             : 'papelwm-overview-drop-indicator papelwm-overview-drop-stack';
         return {
@@ -380,12 +521,12 @@ export function resolveDropIndicatorPresentation({
             height,
             isEmptySlot: false,
             showCore: width >= Math.round(DROP_INDICATOR_CORE_MIN_SPAN_PX * sf),
-            styleClass,
+            styleClass: `${baseStyle}${pendingSuffix}`,
         };
     }
 
     const isEmptySlot = width >= Math.round(DROP_INDICATOR_EMPTY_MIN_WIDTH_PX * sf);
-    const styleClass = isEmptySlot
+    const baseStyle = isEmptySlot
         ? 'papelwm-overview-drop-indicator papelwm-overview-drop-column papelwm-overview-drop-empty'
         : 'papelwm-overview-drop-indicator papelwm-overview-drop-column';
     return {
@@ -395,6 +536,6 @@ export function resolveDropIndicatorPresentation({
         height,
         isEmptySlot,
         showCore: !isEmptySlot && height >= Math.round(DROP_INDICATOR_CORE_MIN_SPAN_PX * sf),
-        styleClass,
+        styleClass: `${baseStyle}${pendingSuffix}`,
     };
 }

@@ -140,6 +140,14 @@ export class StripScrollController {
         return Boolean(container && NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP));
     }
 
+    _syncVisibleDropIndicator() {
+        if (this._state.hasPendingDropTarget() ||
+            (this._state.dropTarget &&
+             this._host.getActiveDrag()?.currentWorkspace === this._state.workspace)) {
+            this._state.dragFeedback.updateIndicatorGeometry(true);
+        }
+    }
+
     _scrollByStripDelta(scrollDelta) {
         const baseTarget = this.isScrollAnimating()
             ? this._state._scrollTarget
@@ -258,10 +266,7 @@ export class StripScrollController {
                         return;
                     this._state.scrollX = clamp(val, this._state.minScrollX, this._state.maxScrollX);
                     this._host.invalidateStripSlots(this._state.workspace);
-                    if (this._state.dropTarget &&
-                        this._host.getActiveDrag()?.currentWorkspace === this._state.workspace) {
-                        this._state.dragFeedback.updateIndicatorGeometry(true);
-                    }
+                    this._syncVisibleDropIndicator();
                 },
                 onComplete: () => {
                     if (!this._state.workspace)
@@ -272,10 +277,7 @@ export class StripScrollController {
                         this._state.maxScrollX
                     );
                     this._host.invalidateStripSlots(this._state.workspace);
-                    if (this._state.dropTarget &&
-                        this._host.getActiveDrag()?.currentWorkspace === this._state.workspace) {
-                        this._state.dragFeedback.updateIndicatorGeometry(true);
-                    }
+                    this._syncVisibleDropIndicator();
                 },
             }
         );
@@ -374,10 +376,7 @@ export class StripScrollController {
                 this._state._scrollTarget = clamp(this._state._scrollTarget, minScrollX, maxScrollX);
             }
             this._host.invalidateStripSlots(this._state.workspace, false);
-            if (this._state.dropTarget &&
-                this._host.getActiveDrag()?.currentWorkspace === this._state.workspace) {
-                this._state.dragFeedback.updateIndicatorGeometry(true);
-            }
+            this._syncVisibleDropIndicator();
         };
 
         NiriDriver.animateSpring(
@@ -409,10 +408,7 @@ export class StripScrollController {
         this._state._scrollTarget = clamped;
         if (this._state.workspace) {
             this._host.invalidateStripSlots(this._state.workspace);
-            if (this._state.dropTarget &&
-                this._host.getActiveDrag()?.currentWorkspace === this._state.workspace) {
-                this._state.dragFeedback.updateIndicatorGeometry(true);
-            }
+            this._syncVisibleDropIndicator();
         }
     }
 

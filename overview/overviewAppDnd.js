@@ -5,10 +5,12 @@ import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Utils from '../core/utils.js';
+import { animationsAllowed } from '../niri/driver.js';
 import {
     canHandleOverviewAppDrop,
     createAppDropQueue,
 } from './appDropQueue.js';
+import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
 const SETTING_KEY = 'overview-app-drop-positioning';
 
@@ -17,6 +19,7 @@ let extSettings = null;
 let windowTracker = null;
 let queue = null;
 let activeAppDrag = null;
+let expirationTimerId = 0;
 let host = null;
 
 function isFeatureEnabled() {
@@ -39,6 +42,116 @@ function clearWorkspaceFeedback(workspace, immediate) {
     state.unfreezeZoom();
     state.clearDragFeedback(immediate);
     state.syncMinimapInteractivity();
+}
+
+function clearExpirationTimer() {
+    if (expirationTimerId !== 0) {
+        GLib.Source.remove(expirationTimerId);
+        expirationTimerId = 0;
+    }
+}
+
+function clearAllPendingHolds(immediate) {
+    const workspaceStates = host?.getWorkspaceStates();
+    if (!workspaceStates)
+        return;
+    for (const state of workspaceStates.values())
+        state.clearPendingDrop(immediate);
+}
+
+function syncPendingHoldForSpace(targetSpace, {
+    immediate = false,
+    captureSnapshot = false,
+    nowUs = GLib.get_monotonic_time(),
+} = {}) {
+    const workspaceStates = host?.getWorkspaceStates();
+    if (!workspaceStates || !targetSpace)
+        return;
+
+    const latest = isFeatureEnabled()
+        ? queue.peekLatestForSpace(targetSpace, nowUs)
+        : null;
+    const showPending = Boolean(latest && Main.overview.visible && !Main.overview.closing);
+
+    for (const [ws, state] of workspaceStates) {
+        if (state.metaWorkspace !== targetSpace.workspace ||
+            state.monitorIndex !== targetSpace.monitor?.index) {
+            continue;
+        }
+
+        if (captureSnapshot &&
+            state.hasPendingDropTarget() &&
+            Main.overview.visible &&
+            !Main.overview.closing &&
+            !Main.overview.animationInProgress &&
+            animationsAllowed()) {
+            OverviewSlotMotion.captureWorkspaceSnapshot(ws);
+        }
+
+        if (showPending) {
+            if (captureSnapshot) {
+                state.clearPendingDrop(true);
+                state.setPendingDropTarget(latest.dropTarget, { deferSync: true });
+            } else {
+                state.setPendingDropTarget(latest.dropTarget, { immediate });
+            }
+        } else {
+            state.clearPendingDrop(immediate);
+        }
+    }
+}
+
+function syncAllPendingHolds({ immediate = false, nowUs = GLib.get_monotonic_time() } = {}) {
+    const workspaceStates = host?.getWorkspaceStates();
+    if (!workspaceStates)
+        return;
+
+    const spaces = host?.getSpaces();
+    const canShow = Boolean(
+        isFeatureEnabled() &&
+        spaces &&
+        Main.overview.visible &&
+        !Main.overview.closing
+    );
+
+    for (const [ws, state] of workspaceStates) {
+        if (!canShow) {
+            state.clearPendingDrop(immediate);
+            continue;
+        }
+        const space = state.metaWorkspace ? spaces.spaceOf(state.metaWorkspace) : null;
+        const validCard = Boolean(
+            space &&
+            space.monitor?.index === state.monitorIndex &&
+            isTargetSpaceValid({ targetSpace: space }, spaces) &&
+            host.isPaperStripWorkspace(ws)
+        );
+        const latest = validCard ? queue.peekLatestForSpace(space, nowUs) : null;
+        if (latest)
+            state.setPendingDropTarget(latest.dropTarget, { immediate });
+        else
+            state.clearPendingDrop(immediate);
+    }
+}
+
+function syncExpirationTimer(nowUs = GLib.get_monotonic_time()) {
+    if (expirationTimerId !== 0) {
+        GLib.Source.remove(expirationTimerId);
+        expirationTimerId = 0;
+    }
+    if (!isFeatureEnabled() || !Main.overview.visible || Main.overview.closing)
+        return;
+    const delayMs = queue.getNextExpirationDelayMs(nowUs);
+    if (delayMs === null)
+        return;
+    expirationTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+        expirationTimerId = 0;
+        const currentUs = GLib.get_monotonic_time();
+        queue?.pruneExpired(currentUs);
+        syncAllPendingHolds({ immediate: false, nowUs: currentUs });
+        syncExpirationTimer(currentUs);
+        return GLib.SOURCE_REMOVE;
+    });
 }
 
 function resolveAppDropContext(workspace, source, { clearOnReject = false } = {}) {
@@ -97,8 +210,18 @@ export function enable(extension, hostCallbacks) {
 
     signals.connect(extSettings, `changed::${SETTING_KEY}`, () => {
         if (!extSettings.get_boolean(SETTING_KEY)) {
+            clearExpirationTimer();
             clearActiveDrag(true);
+            clearAllPendingHolds(true);
             queue.clear();
+        }
+    });
+
+    signals.connect(extSettings, 'changed::only-scratch-in-overview', () => {
+        if (extSettings.get_boolean('only-scratch-in-overview')) {
+            clearExpirationTimer();
+            clearActiveDrag(true);
+            clearAllPendingHolds(true);
         }
     });
 
@@ -124,7 +247,9 @@ export function enable(extension, hostCallbacks) {
  * Synchronously disable app drop positioning and clear queued entries.
  */
 export function disable() {
+    clearExpirationTimer();
     clearActiveDrag(true);
+    clearAllPendingHolds(true);
     if (queue) {
         queue.clear();
         queue = null;
@@ -137,6 +262,28 @@ export function disable() {
     extSettings = null;
     activeAppDrag = null;
     host = null;
+}
+
+export function onOverviewShown() {
+    if (!isFeatureEnabled() || queue.size() === 0)
+        return;
+    const nowUs = GLib.get_monotonic_time();
+    syncAllPendingHolds({ immediate: false, nowUs });
+    syncExpirationTimer(nowUs);
+}
+
+export function onOverviewHiding() {
+    clearExpirationTimer();
+    const workspaceStates = host?.getWorkspaceStates();
+    if (!workspaceStates)
+        return;
+    for (const state of workspaceStates.values())
+        state.pausePendingDropForOverviewClose();
+}
+
+export function onOverviewHidden() {
+    clearExpirationTimer();
+    clearAllPendingHolds(true);
 }
 
 export function isAppDragActive() {
@@ -231,23 +378,36 @@ export function acceptDrop(workspace, source, actor, x, y, time, origAcceptDrop)
 
     const dropTarget = { ...resolvedTarget };
     if (activeAppDrag?.currentWorkspace && activeAppDrag.currentWorkspace !== workspace)
-        clearWorkspaceFeedback(activeAppDrag.currentWorkspace, true);
+        clearWorkspaceFeedback(activeAppDrag.currentWorkspace, false);
     activeAppDrag = null;
     state.unfreezeZoom();
-    state.clearDragFeedback(true);
     state.syncMinimapInteractivity();
 
+    const nowUs = GLib.get_monotonic_time();
     const entry = queue.enqueue({
         appId: app.get_id(),
         targetSpace,
         dropTarget,
-        nowUs: GLib.get_monotonic_time(),
+        nowUs,
     });
 
     const accepted = origAcceptDrop.call(workspace, source, actor, x, y, time);
-    if (!accepted && entry)
-        queue.removeEntry(entry);
-    return accepted;
+    if (!accepted) {
+        if (entry)
+            queue.removeEntry(entry);
+        state.clearDragFeedback(false);
+        syncExpirationTimer(nowUs);
+        return false;
+    }
+
+    const latest = queue.peekLatestForSpace(targetSpace, nowUs);
+    if (latest && Main.overview.visible && !Main.overview.closing)
+        state.setPendingDropTarget(latest.dropTarget, { fromDragDrop: true });
+    else
+        state.clearDragFeedback(false);
+
+    syncExpirationTimer(nowUs);
+    return true;
 }
 
 export function consumePendingAppDrop(metaWindow, spaces) {
@@ -258,9 +418,19 @@ export function consumePendingAppDrop(metaWindow, spaces) {
     if (!appId)
         return null;
 
-    return queue.consumeForApp({
+    const nowUs = GLib.get_monotonic_time();
+    const result = queue.consumeForApp({
         appId,
-        nowUs: GLib.get_monotonic_time(),
+        nowUs,
         isEntryValid: entry => isTargetSpaceValid(entry, spaces),
     });
+    if (result) {
+        syncPendingHoldForSpace(result.targetSpace, {
+            immediate: true,
+            captureSnapshot: true,
+            nowUs,
+        });
+        syncExpirationTimer(nowUs);
+    }
+    return result;
 }

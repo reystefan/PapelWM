@@ -122,6 +122,38 @@ export function createAppDropQueue({
         return null;
     }
 
+    function peekLatestForSpace(targetSpace, nowUs) {
+        pruneExpired(nowUs);
+        if (!targetSpace)
+            return null;
+        for (let i = entries.length - 1; i >= 0; i--) {
+            if (entries[i].targetSpace === targetSpace) {
+                const entry = entries[i];
+                return {
+                    appId: entry.appId,
+                    targetSpace: entry.targetSpace,
+                    dropTarget: cloneDropTarget(entry.dropTarget),
+                    createdUs: entry.createdUs,
+                };
+            }
+        }
+        return null;
+    }
+
+    function getNextExpirationDelayMs(nowUs) {
+        pruneExpired(nowUs);
+        if (entries.length === 0 || !Number.isFinite(nowUs))
+            return null;
+        let earliestExpiresUs = Infinity;
+        for (const entry of entries) {
+            const expiresUs = entry.createdUs + ttlUs;
+            if (expiresUs < earliestExpiresUs)
+                earliestExpiresUs = expiresUs;
+        }
+        const remainingUs = earliestExpiresUs - nowUs + 1;
+        return Math.max(1, Math.ceil(remainingUs / 1000));
+    }
+
     function clear() {
         entries.length = 0;
     }
@@ -135,6 +167,8 @@ export function createAppDropQueue({
         enqueue,
         removeEntry,
         consumeForApp,
+        peekLatestForSpace,
+        getNextExpirationDelayMs,
         clear,
         size,
     };

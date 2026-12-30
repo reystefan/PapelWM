@@ -424,6 +424,8 @@ function registerLayoutOverrides() {
             state.syncEdgeFades(slots);
             state.syncPreviewSizeListeners(slots);
             state.scheduleMinimapSync();
+            if (state.hasPendingDropTarget())
+                state.schedulePendingDropSync();
             state.flushPendingEnsureWindow();
             return slots;
         }
@@ -480,12 +482,14 @@ function registerOverviewLifecycleSignals() {
                 invalidateStripSlots(ws, false);
             }
         }
+        OverviewAppDnd.onOverviewShown();
     });
 
     signals.connect(Main.overview, 'hiding', () => {
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
         OverviewWindowDnd.clearAllDragStates(true);
+        OverviewAppDnd.onOverviewHiding();
         if (!workspaceStates)
             return;
         for (const state of workspaceStates.values()) {
@@ -526,6 +530,7 @@ function registerOverviewLifecycleSignals() {
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
         OverviewWindowDnd.clearAllDragStates(true);
+        OverviewAppDnd.onOverviewHidden();
         OverviewWindowDnd.clearPendingInterDrop();
         if (!workspaceStates)
             return;

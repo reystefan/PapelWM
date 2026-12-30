@@ -1,18 +1,23 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import { NIRI_PRESETS, scaleDurationMs } from '../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
+import { driver as NiriDriver, animationsAllowed, getSlowDownFactor } from '../niri/driver.js';
 import {
+    PENDING_INDICATOR_MAX_OPACITY,
+    PENDING_INDICATOR_STATIC_OPACITY,
     clamp,
     sameDropTarget,
     resolveDropTarget,
+    resolvePendingDropTarget,
     computeNeighborShifts,
     resolveDropIndicatorPresentation,
+    computePendingIndicatorPulseOpacity,
 } from './dropTarget.js';
 
 const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
@@ -43,6 +48,8 @@ export class StripDragFeedback {
         this._host = host;
 
         this.dropTarget = null;
+        this._pendingDropTarget = null;
+        this._resolvedPendingTarget = null;
         this._activeGapProps = new Set();
         this._indicatorLayer = null;
         this._indicatorLayerDestroyId = 0;
@@ -51,6 +58,12 @@ export class StripDragFeedback {
         this._indicatorDestroyId = 0;
         this._lastIndicatorKind = null;
         this._accentColorId = 0;
+
+        this._pendingPulseTimeline = null;
+        this._pendingPulseFrameId = 0;
+        this._pendingPulseElapsedSec = 0;
+        this._pendingPulseLastUs = 0;
+        this._pendingSyncLaterId = 0;
 
         this._edgeTimeline = null;
         this._edgeFrameId = 0;
@@ -64,6 +77,193 @@ export class StripDragFeedback {
 
     getIndicatorLayer() {
         return this._indicatorLayer;
+    }
+
+    hasPendingDropTarget() {
+        return Boolean(this._pendingDropTarget);
+    }
+
+    hasVisibleIndicatorTarget() {
+        return Boolean(this.dropTarget || (this._resolvedPendingTarget && !Main.overview.closing));
+    }
+
+    _cancelPendingSyncLater() {
+        if (this._pendingSyncLaterId !== 0) {
+            const id = this._pendingSyncLaterId;
+            this._pendingSyncLaterId = 0;
+            global.compositor.get_laters().remove(id);
+        }
+    }
+
+    _stopPendingPulse() {
+        const timeline = this._pendingPulseTimeline;
+        if (timeline) {
+            this._pendingPulseTimeline = null;
+            if (this._pendingPulseFrameId !== 0) {
+                const frameId = this._pendingPulseFrameId;
+                this._pendingPulseFrameId = 0;
+                timeline.disconnect(frameId);
+            }
+            timeline.stop();
+        }
+        this._pendingPulseElapsedSec = 0;
+        this._pendingPulseLastUs = 0;
+    }
+
+    _startPendingPulse() {
+        if (!this.dropIndicator || !this._resolvedPendingTarget || this.dropTarget || Main.overview.closing) {
+            this._stopPendingPulse();
+            return;
+        }
+        if (!animationsAllowed()) {
+            this._stopPendingPulse();
+            this.dropIndicator.opacity = PENDING_INDICATOR_STATIC_OPACITY;
+            return;
+        }
+        if (this._pendingPulseTimeline)
+            return;
+
+        this._pendingPulseElapsedSec = 0;
+        this._pendingPulseLastUs = GLib.get_monotonic_time();
+        this.dropIndicator.opacity = PENDING_INDICATOR_MAX_OPACITY;
+        this._pendingPulseTimeline = new Clutter.Timeline({
+            actor: global.stage,
+            duration: 1000,
+            repeat_count: -1,
+        });
+        this._pendingPulseFrameId = this._pendingPulseTimeline.connect(
+            'new-frame',
+            () => this._tickPendingPulse()
+        );
+        this._pendingPulseTimeline.start();
+    }
+
+    _tickPendingPulse() {
+        if (!this.dropIndicator || !this.dropIndicator.visible ||
+            !this._resolvedPendingTarget || this.dropTarget ||
+            !Main.overview.visible || Main.overview.closing ||
+            !animationsAllowed()) {
+            this._stopPendingPulse();
+            if (this.dropIndicator && this.dropIndicator.visible &&
+                this._resolvedPendingTarget && !this.dropTarget && !Main.overview.closing) {
+                this.dropIndicator.opacity = PENDING_INDICATOR_STATIC_OPACITY;
+            }
+            return;
+        }
+
+        const nowUs = GLib.get_monotonic_time();
+        const dtSec = Math.min(0.05, Math.max(0.001, (nowUs - this._pendingPulseLastUs) / 1_000_000));
+        this._pendingPulseLastUs = nowUs;
+        this._pendingPulseElapsedSec += dtSec / getSlowDownFactor();
+        this.dropIndicator.opacity = computePendingIndicatorPulseOpacity(this._pendingPulseElapsedSec);
+    }
+
+    _applyPendingTarget({ immediate = false } = {}) {
+        if (!this._pendingDropTarget || this.dropTarget || !this._state.workspace || Main.overview.closing)
+            return;
+
+        if (this._state.virtualColumns.length === 0) {
+            const space = this._host.getSpaceForWorkspace(this._state.metaWorkspace);
+            if (space)
+                this._state.syncEmptyCardGeometry(space);
+        }
+
+        const resolved = resolvePendingDropTarget(this._state, this._pendingDropTarget, {
+            windowGap: Settings.prefs?.window_gap ?? 16,
+            verticalMargin: Settings.prefs?.vertical_margin ?? 0,
+        });
+        this._resolvedPendingTarget = resolved;
+        if (!resolved) {
+            this._stopPendingPulse();
+            this.hideDropIndicator();
+            this.setNeighborShiftTargets(new Map());
+            return;
+        }
+
+        this._applyNeighborShiftsForTarget(resolved);
+        this.updateIndicatorGeometry(immediate);
+    }
+
+    setPendingDropTarget(target, { fromDragDrop = false, immediate = false, deferSync = false } = {}) {
+        if (fromDragDrop) {
+            this.stopEdgeAutoScroll();
+            this.dropTarget = null;
+        }
+
+        if (!target) {
+            this.clearPendingDrop(immediate);
+            return;
+        }
+
+        this._pendingDropTarget = {
+            kind: target.kind,
+            col: target.col,
+            row: target.row ?? 0,
+            beforeWindow: target.beforeWindow ?? null,
+            anchorWindow: target.anchorWindow ?? null,
+        };
+
+        if (deferSync) {
+            this._resolvedPendingTarget = null;
+            this._stopPendingPulse();
+            if (!this.dropTarget)
+                this.hideDropIndicator();
+            this.schedulePendingDropSync();
+            return;
+        }
+
+        if (!this.dropTarget && !Main.overview.closing)
+            this._applyPendingTarget({ immediate: immediate || fromDragDrop });
+    }
+
+    clearPendingDrop(immediate = false) {
+        this._cancelPendingSyncLater();
+        this._stopPendingPulse();
+        const hadPending = Boolean(this._pendingDropTarget || this._resolvedPendingTarget);
+        this._pendingDropTarget = null;
+        this._resolvedPendingTarget = null;
+
+        if (!hadPending || this.dropTarget)
+            return;
+
+        this.hideDropIndicator();
+        if (immediate) {
+            this.cancelNeighborSprings();
+            this._state.windowOffsets.clear();
+            if (this._state.workspace)
+                this._host.invalidateStripSlots(this._state.workspace);
+        } else {
+            this.setNeighborShiftTargets(new Map());
+        }
+    }
+
+    pausePendingForOverviewClose() {
+        this._cancelPendingSyncLater();
+        this._stopPendingPulse();
+        this.cancelNeighborSprings();
+        if (!this.dropTarget)
+            this.hideDropIndicator();
+    }
+
+    schedulePendingDropSync() {
+        if (!this._pendingDropTarget || this.dropTarget ||
+            Main.overview.closing || !this._state.workspace ||
+            this._pendingSyncLaterId !== 0) {
+            return;
+        }
+        this._pendingSyncLaterId = this._host.laterAdd(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._pendingSyncLaterId = 0;
+            this.syncPendingDrop();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    syncPendingDrop() {
+        if (!this._pendingDropTarget || this.dropTarget ||
+            !this._state.workspace || !Main.overview.visible || Main.overview.closing) {
+            return;
+        }
+        this._applyPendingTarget({ immediate: true });
     }
 
     _animateNeighborAxis(container, win, st, axis, targetVal) {
@@ -174,11 +374,16 @@ export class StripDragFeedback {
 
         this.dropTarget = target;
         if (!target) {
+            if (this._pendingDropTarget && !Main.overview.closing) {
+                this._applyPendingTarget({ immediate: false });
+                return;
+            }
             this.hideDropIndicator();
             this.setNeighborShiftTargets(new Map());
             return;
         }
 
+        this._stopPendingPulse();
         this._applyNeighborShiftsForTarget(target);
         this.updateIndicatorGeometry(false);
     }
@@ -203,7 +408,7 @@ export class StripDragFeedback {
 
         if (this._accentColorId === 0) {
             this._accentColorId = St.Settings.get().connect('notify::accent-color', () => {
-                if (this.dropTarget && this.dropIndicator?.visible)
+                if (this.hasVisibleIndicatorTarget() && this.dropIndicator?.visible)
                     this.updateIndicatorGeometry(true);
             });
         }
@@ -253,7 +458,9 @@ export class StripDragFeedback {
     }
 
     updateIndicatorGeometry(immediate = false) {
-        if (!this.dropTarget) {
+        const activeTarget = this.dropTarget ??
+            (!Main.overview.closing ? this._resolvedPendingTarget : null);
+        if (!activeTarget) {
             this.hideDropIndicator();
             return;
         }
@@ -261,27 +468,53 @@ export class StripDragFeedback {
         if (!indicator)
             return;
 
-        const rawRect = this._state.stripToWorkspaceRect(this.dropTarget.indicatorRect);
+        const isPending = !this.dropTarget;
+        const rawRect = this._state.stripToWorkspaceRect(activeTarget.indicatorRect);
         const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const { x, y, width, height, styleClass, showCore } = resolveDropIndicatorPresentation({
-            kind: this.dropTarget.kind,
+            kind: activeTarget.kind,
             rect: rawRect,
             area: this._state.area,
             scaleFactor,
             useAltStackTone: this._usesAltStackTone(),
+            isPending,
         });
 
         const wasVisible = indicator.visible;
-        const kindChanged = this._lastIndicatorKind !== this.dropTarget.kind;
-        this._lastIndicatorKind = this.dropTarget.kind;
+        const kindChanged = this._lastIndicatorKind !== activeTarget.kind;
+        this._lastIndicatorKind = activeTarget.kind;
 
-        indicator.set_style_class_name(styleClass);
+        if (indicator.style_class !== styleClass)
+            indicator.set_style_class_name(styleClass);
         if (this._indicatorCore)
             this._indicatorCore.visible = showCore;
 
-        if (this._indicatorLayer && this._state.workspace)
+        if (this._indicatorLayer && this._state.workspace &&
+            this._indicatorLayer.get_next_sibling() !== null) {
             this._state.workspace.set_child_above_sibling(this._indicatorLayer, null);
+        }
 
+        if (isPending) {
+            if (!wasVisible || kindChanged || immediate || !animationsAllowed()) {
+                indicator.remove_all_transitions();
+                indicator.set_position(x, y);
+                indicator.set_size(width, height);
+                indicator.show();
+            } else {
+                indicator.ease({
+                    x,
+                    y,
+                    width,
+                    height,
+                    duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, NiriDriver.getAnimationSpeed()),
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            }
+            this._startPendingPulse();
+            return;
+        }
+
+        this._stopPendingPulse();
         if (!wasVisible || kindChanged || immediate || !animationsAllowed()) {
             indicator.remove_all_transitions();
             indicator.set_position(x, y);
@@ -311,6 +544,7 @@ export class StripDragFeedback {
     }
 
     hideDropIndicator() {
+        this._stopPendingPulse();
         this._lastIndicatorKind = null;
         if (!this.dropIndicator)
             return;
@@ -426,7 +660,25 @@ export class StripDragFeedback {
 
     clearDragFeedback(immediate = false) {
         this.stopEdgeAutoScroll();
+        const hadDragTarget = Boolean(this.dropTarget);
         this.dropTarget = null;
+
+        if (this._pendingDropTarget && !Main.overview.closing) {
+            if (immediate) {
+                this._cancelPendingSyncLater();
+                this._stopPendingPulse();
+                this.hideDropIndicator();
+                this.cancelNeighborSprings();
+                this._state.windowOffsets.clear();
+                if (this._state.workspace)
+                    this._host.invalidateStripSlots(this._state.workspace);
+                this.schedulePendingDropSync();
+            } else if (hadDragTarget || !this._resolvedPendingTarget) {
+                this._applyPendingTarget({ immediate: false });
+            }
+            return;
+        }
+
         this.hideDropIndicator();
         if (immediate) {
             this.cancelNeighborSprings();
@@ -439,6 +691,7 @@ export class StripDragFeedback {
     }
 
     settleMotionNow() {
+        this._stopPendingPulse();
         this.cancelNeighborSprings();
         for (const [win, st] of this._state.windowOffsets) {
             st.x = st.targetX;
@@ -448,13 +701,15 @@ export class StripDragFeedback {
         }
         if (this._state.workspace)
             this._host.invalidateStripSlots(this._state.workspace);
-        if (this.dropTarget)
+        if (this.hasVisibleIndicatorTarget())
             this.updateIndicatorGeometry(true);
         else if (this.dropIndicator)
             this.dropIndicator.remove_all_transitions();
     }
 
     destroy() {
+        this._cancelPendingSyncLater();
+        this._stopPendingPulse();
         this.stopEdgeAutoScroll();
         this.cancelNeighborSprings();
 
@@ -491,5 +746,7 @@ export class StripDragFeedback {
 
         this._activeGapProps.clear();
         this.dropTarget = null;
+        this._pendingDropTarget = null;
+        this._resolvedPendingTarget = null;
     }
 }

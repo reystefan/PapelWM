@@ -172,6 +172,8 @@ export class WorkspaceStripState {
             if (!this.workspace)
                 return;
             this.syncOverviewClip();
+            if (this.hasPendingDropTarget())
+                this.schedulePendingDropSync();
         });
 
         this._hasClipId = container.connect('notify::has-clip', () => {
@@ -406,6 +408,26 @@ export class WorkspaceStripState {
 
     setDropTarget(target) {
         this.dragFeedback.setDropTarget(target);
+    }
+
+    hasPendingDropTarget() {
+        return this.dragFeedback.hasPendingDropTarget();
+    }
+
+    setPendingDropTarget(target, options) {
+        this.dragFeedback.setPendingDropTarget(target, options);
+    }
+
+    clearPendingDrop(immediate = false) {
+        this.dragFeedback.clearPendingDrop(immediate);
+    }
+
+    pausePendingDropForOverviewClose() {
+        this.dragFeedback.pausePendingForOverviewClose();
+    }
+
+    schedulePendingDropSync() {
+        this.dragFeedback.schedulePendingDropSync();
     }
 
     updateEdgeAutoScroll(xWs, stageX, stageY) {

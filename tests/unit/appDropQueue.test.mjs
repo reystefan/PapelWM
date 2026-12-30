@@ -201,6 +201,87 @@ describe('createAppDropQueue', () => {
         assert.equal(result.dropTarget.kind, 'stack');
         assert.equal(queue.size(), 0);
     });
+
+    it('peeks the latest live entry for a targetSpace without consuming and returns cloned targets', () => {
+        const queue = createAppDropQueue({ ttlUs: 1_000 });
+        const space0 = { id: 's0' };
+        const space1 = { id: 's1' };
+
+        queue.enqueue({
+            appId: 'app.a',
+            targetSpace: space0,
+            dropTarget: { kind: 'column', col: 0 },
+            nowUs: 1_000,
+        });
+        queue.enqueue({
+            appId: 'app.b',
+            targetSpace: space1,
+            dropTarget: { kind: 'column', col: 1 },
+            nowUs: 1_200,
+        });
+        queue.enqueue({
+            appId: 'app.c',
+            targetSpace: space0,
+            dropTarget: { kind: 'stack', col: 2, row: 1 },
+            nowUs: 1_500,
+        });
+
+        const latest0 = queue.peekLatestForSpace(space0, 1_600);
+        assert.equal(latest0.appId, 'app.c');
+        assert.deepEqual(latest0.dropTarget, {
+            kind: 'stack',
+            col: 2,
+            row: 1,
+            beforeWindow: null,
+            anchorWindow: null,
+        });
+        assert.equal(queue.size(), 3);
+
+        // Mutating the returned target must not mutate the queued entry
+        latest0.dropTarget.col = 99;
+        assert.equal(queue.peekLatestForSpace(space0, 1_600).dropTarget.col, 2);
+
+        // Consuming app.c falls back to the earlier live drop on space0
+        assert.ok(queue.consumeForApp({ appId: 'app.c', nowUs: 1_700 }));
+        assert.equal(queue.peekLatestForSpace(space0, 1_700).appId, 'app.a');
+
+        // After app.a expires, space0 returns null while space1 remains live
+        assert.equal(queue.peekLatestForSpace(space0, 2_001), null);
+        assert.equal(queue.peekLatestForSpace(space1, 2_001).appId, 'app.b');
+        assert.equal(queue.peekLatestForSpace(null, 2_001), null);
+    });
+
+    it('computes exact next expiration delay in milliseconds past strict TTL', () => {
+        const queue = createAppDropQueue({ ttlUs: 10_000 });
+        assert.equal(queue.getNextExpirationDelayMs(5_000), null);
+
+        queue.enqueue({
+            appId: 'app.first',
+            targetSpace: { id: 's0' },
+            dropTarget: { kind: 'column', col: 0 },
+            nowUs: 1_000, // expires strictly past 11_000
+        });
+        queue.enqueue({
+            appId: 'app.second',
+            targetSpace: { id: 's1' },
+            dropTarget: { kind: 'column', col: 1 },
+            nowUs: 4_000, // expires strictly past 14_000
+        });
+
+        const delayMs = queue.getNextExpirationDelayMs(5_000);
+        // Remaining = 11_000 - 5_000 + 1 = 6_001 us -> 7 ms
+        assert.equal(delayMs, 7);
+        // Waking up at 5_000 + delayMs * 1000 must strictly expire the earliest entry
+        assert.equal(queue.pruneExpired(5_000 + delayMs * 1000), 1);
+        assert.equal(queue.size(), 1);
+
+        // Next expiration now tracks app.second
+        const nextDelayMs = queue.getNextExpirationDelayMs(12_000);
+        assert.equal(nextDelayMs, 3);
+        assert.equal(queue.pruneExpired(12_000 + nextDelayMs * 1000), 1);
+        assert.equal(queue.size(), 0);
+        assert.equal(queue.getNextExpirationDelayMs(15_000), null);
+    });
 });
 
 describe('canHandleOverviewAppDrop', () => {

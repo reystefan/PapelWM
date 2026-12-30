@@ -10,13 +10,18 @@ import {
     DROP_INDICATOR_MIN_THICKNESS_PX,
     DROP_INDICATOR_EMPTY_MIN_WIDTH_PX,
     DROP_INDICATOR_CORE_MIN_SPAN_PX,
+    PENDING_INDICATOR_PULSE_PERIOD_SEC,
+    PENDING_INDICATOR_MIN_OPACITY,
+    PENDING_INDICATOR_MAX_OPACITY,
     clamp,
     computeAdaptiveEdge,
     sameDropTarget,
     workspaceToStrip,
     stripToWorkspaceRect,
     resolveDropTarget,
+    resolvePendingDropTarget,
     computeNeighborShifts,
+    computePendingIndicatorPulseOpacity,
     isMismatchedMonitorWorkspaceCard,
     isSameWorkspaceDrop,
     resolveDropIndicatorPresentation,
@@ -571,5 +576,161 @@ describe('resolveDropIndicatorPresentation', () => {
         assert.equal(tiny.x, 7);
         assert.equal(tiny.y, 7);
         assert.ok(Number.isFinite(tiny.x) && Number.isFinite(tiny.y));
+    });
+
+    it('appends pending style class across column, empty, stack, and alt-stack variants', () => {
+        const colPending = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 300, y: 20, width: 20, height: 560 },
+            area,
+            isPending: true,
+        });
+        assert.equal(
+            colPending.styleClass,
+            'papelwm-overview-drop-indicator papelwm-overview-drop-column papelwm-overview-drop-pending'
+        );
+
+        const emptyPending = resolveDropIndicatorPresentation({
+            kind: 'column',
+            rect: { x: 100, y: 30, width: 240, height: 520 },
+            area,
+            isPending: true,
+        });
+        assert.equal(
+            emptyPending.styleClass,
+            'papelwm-overview-drop-indicator papelwm-overview-drop-column papelwm-overview-drop-empty papelwm-overview-drop-pending'
+        );
+
+        const stackPending = resolveDropIndicatorPresentation({
+            kind: 'stack',
+            rect: { x: 200, y: 300, width: 200, height: 14 },
+            area,
+            useAltStackTone: true,
+            isPending: true,
+        });
+        assert.equal(
+            stackPending.styleClass,
+            'papelwm-overview-drop-indicator papelwm-overview-drop-stack papelwm-overview-drop-stack-alt papelwm-overview-drop-pending'
+        );
+    });
+});
+
+describe('resolvePendingDropTarget', () => {
+    const winA = { id: 'A' };
+    const winB1 = { id: 'B1' };
+    const winB2 = { id: 'B2' };
+    const winC = { id: 'C' };
+
+    const fullColumns = [
+        { x: 16, width: 500, windows: [{ metaWindow: winA, y: 0, height: 1000 }] },
+        {
+            x: 532,
+            width: 500,
+            windows: [
+                { metaWindow: winB1, y: 0, height: 492 },
+                { metaWindow: winB2, y: 508, height: 492 },
+            ],
+        },
+        { x: 1048, width: 500, windows: [{ metaWindow: winC, y: 0, height: 1000 }] },
+    ];
+
+    it('tracks beforeWindow across column removals and computes fresh indicatorRect', () => {
+        const afterWinAClosed = [
+            { ...fullColumns[1], x: 16 },
+            { ...fullColumns[2], x: 532 },
+        ];
+        const state = makeStripState({ virtualColumns: afterWinAClosed });
+
+        const resolved = resolvePendingDropTarget(state, {
+            kind: 'column',
+            col: 1,
+            row: 0,
+            beforeWindow: winB1,
+            anchorWindow: null,
+        }, { windowGap: 16 });
+
+        assert.equal(resolved.kind, 'column');
+        assert.equal(resolved.col, 0);
+        assert.equal(resolved.beforeWindow, winB1);
+        assert.equal(resolved.indicatorRect.x, 16 - 28 - 8);
+        assert.equal(resolved.indicatorRect.width, 28);
+    });
+
+    it('falls back to clamped column index when beforeWindow is gone and handles empty strips', () => {
+        const state = makeStripState({ virtualColumns: fullColumns.slice(0, 1) });
+        const clamped = resolvePendingDropTarget(state, {
+            kind: 'column',
+            col: 5,
+            row: 0,
+            beforeWindow: winC,
+            anchorWindow: null,
+        }, { windowGap: 16 });
+
+        assert.equal(clamped.kind, 'column');
+        assert.equal(clamped.col, 1);
+        assert.equal(clamped.beforeWindow, null);
+        assert.equal(clamped.indicatorRect.x, 16 + 500 + 8);
+
+        const emptyState = makeStripState({ virtualColumns: [] });
+        const emptyTarget = resolvePendingDropTarget(emptyState, {
+            kind: 'stack',
+            col: 1,
+            row: 1,
+            beforeWindow: null,
+            anchorWindow: winB1,
+        });
+        assert.equal(emptyTarget.kind, 'column');
+        assert.equal(emptyTarget.col, 0);
+        assert.equal(emptyTarget.indicatorRect.x, 0);
+        assert.ok(emptyTarget.indicatorRect.width >= 180);
+    });
+
+    it('tracks stack anchorWindow after column shifts and clamps row bounds', () => {
+        const shiftedColumns = [
+            { ...fullColumns[1], x: 16 },
+        ];
+        const state = makeStripState({ virtualColumns: shiftedColumns });
+        const resolved = resolvePendingDropTarget(state, {
+            kind: 'stack',
+            col: 1,
+            row: 5,
+            beforeWindow: null,
+            anchorWindow: winB2,
+        });
+
+        assert.equal(resolved.kind, 'stack');
+        assert.equal(resolved.col, 0);
+        assert.equal(resolved.row, 2);
+        assert.equal(resolved.anchorWindow, winB1);
+        assert.equal(resolved.indicatorRect.x, 20);
+        assert.equal(resolved.indicatorRect.y, 508 + 492 - 8);
+    });
+
+    it('returns null when state or pendingTarget is missing', () => {
+        assert.equal(resolvePendingDropTarget(null, { kind: 'column', col: 0 }), null);
+        assert.equal(resolvePendingDropTarget(makeStripState(), null), null);
+    });
+});
+
+describe('computePendingIndicatorPulseOpacity', () => {
+    it('starts at max opacity, troughs at half period, and returns to max at full period', () => {
+        const period = PENDING_INDICATOR_PULSE_PERIOD_SEC;
+        assert.equal(computePendingIndicatorPulseOpacity(0), PENDING_INDICATOR_MAX_OPACITY);
+        assert.equal(computePendingIndicatorPulseOpacity(period / 2), PENDING_INDICATOR_MIN_OPACITY);
+        assert.equal(computePendingIndicatorPulseOpacity(period), PENDING_INDICATOR_MAX_OPACITY);
+
+        const quarter = computePendingIndicatorPulseOpacity(period / 4);
+        const threeQuarter = computePendingIndicatorPulseOpacity((3 * period) / 4);
+        assert.equal(quarter, threeQuarter);
+        assert.ok(quarter > PENDING_INDICATOR_MIN_OPACITY && quarter < PENDING_INDICATOR_MAX_OPACITY);
+    });
+
+    it('handles non-finite or out-of-range inputs safely', () => {
+        assert.equal(computePendingIndicatorPulseOpacity(Number.NaN), PENDING_INDICATOR_MAX_OPACITY);
+        assert.equal(computePendingIndicatorPulseOpacity(-1), PENDING_INDICATOR_MAX_OPACITY);
+        assert.equal(
+            computePendingIndicatorPulseOpacity(0.5, { periodSec: 0, minOpacity: -50, maxOpacity: 999 }),
+            computePendingIndicatorPulseOpacity(0.5, { minOpacity: 0, maxOpacity: 255 })
+        );
     });
 });

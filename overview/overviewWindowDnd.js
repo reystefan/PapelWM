@@ -167,7 +167,9 @@ export function clearAllDragStates(immediate = false) {
     let hasStateToClear = Boolean(activeDrag);
     if (!hasStateToClear && workspaceStates) {
         for (const state of workspaceStates.values()) {
-            if (state.dropTarget || state.windowOffsets.size > 0 || state.isZoomFrozen()) {
+            if (state.dropTarget ||
+                state.isZoomFrozen() ||
+                (!state.hasPendingDropTarget() && state.windowOffsets.size > 0)) {
                 hasStateToClear = true;
                 break;
             }

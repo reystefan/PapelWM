@@ -66,6 +66,9 @@ export function activateLastWindow(_mw, space) {
  */
 export function activateWindowAfterRendered(actor, mw) {
     host.callbackOnActorShow(actor, () => {
+        if (Main.overview.visible || WindowState.isUnmanaging(mw) ||
+            !mw.get_compositor_private())
+            return;
         Main.activateWindow(mw);
     });
 }

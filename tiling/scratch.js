@@ -8,14 +8,19 @@ import * as WindowMenu from 'resource:///org/gnome/shell/ui/windowMenu.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer } from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
+import { driver as NiriDriver } from '../niri/animator.js';
 import * as Tiling from './tiling.js';
 import * as Topbar from '../ui/topbar.js';
 
 let originalBuildMenu;
 let float, scratchFrame; // symbols used for expando properties on metawindow
 let signals;
+let activeScratchEases;
 export function enable() {
     signals = new Utils.Signals();
+    activeScratchEases = new Map();
+    signals.connect(Main.overview, 'showing', settleActiveScratchEases);
     originalBuildMenu = WindowMenu.WindowMenu.prototype._buildMenu;
     float = Symbol();
     scratchFrame = Symbol();
@@ -33,12 +38,43 @@ export function enable() {
 }
 
 export function disable() {
+    settleActiveScratchEases();
+    activeScratchEases = null;
     signals.destroy();
     signals = null;
     WindowMenu.WindowMenu.prototype._buildMenu = originalBuildMenu;
     originalBuildMenu = null;
     float = null;
     scratchFrame = null;
+}
+
+function cancelScratchEase(metaWindow) {
+    if (!activeScratchEases)
+        return;
+    const entry = activeScratchEases.get(metaWindow);
+    if (!entry)
+        return;
+    activeScratchEases.delete(metaWindow);
+    if (!entry.actor.is_destroyed()) {
+        NiriDriver.cancelProperty(entry.actor, 'x');
+        NiriDriver.cancelProperty(entry.actor, 'y');
+    }
+}
+
+function settleActiveScratchEases() {
+    if (!activeScratchEases)
+        return;
+    for (const [metaWindow, entry] of [...activeScratchEases.entries()]) {
+        activeScratchEases.delete(metaWindow);
+        if (!entry.actor.is_destroyed()) {
+            NiriDriver.cancelProperty(entry.actor, 'x');
+            NiriDriver.cancelProperty(entry.actor, 'y');
+        }
+        if (!WindowState.isUnmanaging(metaWindow) && metaWindow.get_compositor_private())
+            metaWindow.move_frame(true, entry.targetX, entry.targetY);
+        if (entry.onSettle)
+            entry.onSettle();
+    }
 }
 
 /**
@@ -49,19 +85,56 @@ export function disable() {
    other windows/clones (clones if the space animates)
  */
 export function easeScratch(metaWindow, targetX, targetY, params = {}) {
-    const complete = params?.onComplete ?? function() {};
+    if (!metaWindow)
+        return;
+    const { onComplete: complete = null, onSettle: settle = null } = params ?? {};
+    const actor = metaWindow.get_compositor_private();
+    if (!actor || actor.is_destroyed() || WindowState.isUnmanaging(metaWindow))
+        return;
+
+    cancelScratchEase(metaWindow);
+
+    if (Main.overview.visible) {
+        metaWindow.move_frame(true, targetX, targetY);
+        if (settle)
+            settle();
+        if (complete)
+            complete();
+        return;
+    }
+
     const f = metaWindow.get_frame_rect();
     const b = metaWindow.get_buffer_rect();
     const dx = f.x - b.x;
     const dy = f.y - b.y;
 
-    Easer.addEase(metaWindow.get_compositor_private(), {
+    const entry = {
+        actor,
+        targetX,
+        targetY,
+        onSettle: settle,
+    };
+    if (activeScratchEases)
+        activeScratchEases.set(metaWindow, entry);
+
+    Easer.addEase(actor, {
         x: targetX - dx,
         y: targetY - dy,
         time: Utils.getAuxAnimationTime(),
+        onStopped: () => {
+            if (activeScratchEases && activeScratchEases.get(metaWindow) === entry)
+                activeScratchEases.delete(metaWindow);
+        },
         onComplete: () => {
+            if (activeScratchEases && activeScratchEases.get(metaWindow) === entry)
+                activeScratchEases.delete(metaWindow);
+            if (WindowState.isUnmanaging(metaWindow) || !metaWindow.get_compositor_private())
+                return;
             metaWindow.move_frame(true, targetX, targetY);
-            complete();
+            if (settle)
+                settle();
+            if (complete)
+                complete();
         },
     });
 }
@@ -121,9 +194,13 @@ export function makeScratch(metaWindow) {
                 targetFrame.x,
                 targetFrame.y,
                 {
+                    onSettle: () => {
+                        if (scratchFrame)
+                            delete metaWindow[scratchFrame];
+                    },
                     onComplete: () => {
-                        delete metaWindow[scratchFrame];
-                        Main.activateWindow(metaWindow);
+                        if (!Main.overview.visible && isScratchWindow(metaWindow))
+                            Main.activateWindow(metaWindow);
                     },
                 });
         } else {
@@ -144,6 +221,7 @@ export function makeScratch(metaWindow) {
 }
 
 export function unmakeScratch(metaWindow) {
+    cancelScratchEase(metaWindow);
     if (!metaWindow[scratchFrame])
         metaWindow[scratchFrame] = metaWindow.get_frame_rect();
     metaWindow[float] = false;

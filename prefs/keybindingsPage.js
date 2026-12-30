@@ -152,7 +152,7 @@ export function createKeybindingsPage({ extension, search }) {
         },
         navigateToAction,
         destroy() {
-            if (search && search.clear)
+            if (search)
                 search.clear();
             scope.destroy();
             for (const row of rowsByAction.values())

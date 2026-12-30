@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import { filterSearchEntries } from './prefsValidation.js';
+import { SignalScope } from './prefsWidgets.js';
 
 const SEARCH_HIGHLIGHT_CSS_CLASS = 'papelwm-search-highlight';
 const SEARCH_HIGHLIGHT_MS = 1200;
@@ -22,6 +23,7 @@ export class PrefsSearchController {
         this._onRestorePage = onRestorePage;
         this._onActivateResult = onActivateResult;
 
+        this._scope = new SignalScope();
         this._entries = [];
         this._resultRows = [];
         this._currentResults = [];
@@ -57,7 +59,7 @@ export class PrefsSearchController {
     }
 
     _connectSignals() {
-        this._searchBar.connect('notify::search-mode-enabled', () => {
+        this._scope.connect(this._searchBar, 'notify::search-mode-enabled', () => {
             const enabled = this._searchBar.search_mode_enabled;
             this._onModeChanged(enabled);
             if (!enabled) {
@@ -69,15 +71,15 @@ export class PrefsSearchController {
             }
         });
 
-        this._searchEntry.connect('search-changed', () => {
+        this._scope.connect(this._searchEntry, 'search-changed', () => {
             this._updateResults(this._searchEntry.get_text());
         });
 
-        this._searchEntry.connect('stop-search', () => {
+        this._scope.connect(this._searchEntry, 'stop-search', () => {
             this.close();
         });
 
-        this._searchEntry.connect('activate', () => {
+        this._scope.connect(this._searchEntry, 'activate', () => {
             // Flush pending search-changed debounce when the user hits Enter immediately.
             this._updateResults(this._searchEntry.get_text());
             if (this._currentResults.length > 0)
@@ -207,6 +209,7 @@ export class PrefsSearchController {
     }
 
     destroy() {
+        this._scope.destroy();
         if (this._focusIdleId) {
             GLib.Source.remove(this._focusIdleId);
             this._focusIdleId = 0;
@@ -221,6 +224,7 @@ export class PrefsSearchController {
         }
 
         this._clearResultRows();
+        this._scope = null;
         this._entries = [];
         this._currentResults = [];
         this._resultsGroup = null;

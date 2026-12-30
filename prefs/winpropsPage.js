@@ -99,8 +99,7 @@ export function createWinpropsPage({ settings, workspaces = [], search }) {
     function syncGlobalSearch() {
         if (!search)
             return;
-        if (search.clear)
-            search.clear();
+        search.clear();
 
         search.register({
             groupTitle: 'Window Rules',
@@ -258,7 +257,7 @@ export function createWinpropsPage({ settings, workspaces = [], search }) {
             syncGlobalSearch();
         },
         destroy() {
-            if (search && search.clear)
+            if (search)
                 search.clear();
             scope.destroy();
             clearRows();

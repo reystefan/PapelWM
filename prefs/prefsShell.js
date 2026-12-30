@@ -51,7 +51,6 @@ export class PrefsShell {
         // ExtensionPrefsDialog validates that PreferencesWindow has a visible_page.
         this._window.add(new Adw.PreferencesPage({ title }));
         this._window.set_search_enabled(false);
-        this._window.set_can_navigate_back(false);
         this._window.set_default_size(width, height);
     }
 
@@ -70,8 +69,8 @@ export class PrefsShell {
         this._sidebar = new Adw.Sidebar({
             mode: Adw.SidebarMode.SIDEBAR,
         });
-        this._sidebar.connect('notify::selected', () => this._onSidebarSelectionChanged());
-        this._sidebar.connect('activated', (_sidebar, index) => this._onSidebarItemActivated(index));
+        this._scope.connect(this._sidebar, 'notify::selected', () => this._onSidebarSelectionChanged());
+        this._scope.connect(this._sidebar, 'activated', (_sidebar, index) => this._onSidebarItemActivated(index));
 
         this._sidebarToolbarView = new Adw.ToolbarView();
         this._sidebarToolbarView.add_top_bar(this._sidebarHeaderBar);
@@ -90,7 +89,7 @@ export class PrefsShell {
             tooltip_text: 'Toggle Sidebar (F9)',
             visible: false,
         });
-        this._sidebarToggleButton.connect('toggled', () => {
+        this._scope.connect(this._sidebarToggleButton, 'toggled', () => {
             if (this._syncingSidebarUi)
                 return;
             this._hoverController.onManualToggle(this._sidebarToggleButton.active);
@@ -120,11 +119,6 @@ export class PrefsShell {
         });
         this._contentStack.add_named(this._search.resultsView, SEARCH_STACK_PAGE_NAME);
 
-        this._contentToolbarView = new Adw.ToolbarView();
-        this._contentToolbarView.add_top_bar(this._contentHeaderBar);
-        this._contentToolbarView.add_top_bar(this._search.searchBar);
-        this._contentToolbarView.set_content(this._contentStack);
-
         this._edgeHoverStrip = new Gtk.Box({
             halign: Gtk.Align.START,
             vexpand: true,
@@ -133,10 +127,15 @@ export class PrefsShell {
         });
 
         this._contentOverlay = new Gtk.Overlay({
-            child: this._contentToolbarView,
+            child: this._contentStack,
         });
         this._contentOverlay.add_overlay(this._edgeHoverStrip);
         this._contentOverlay.set_measure_overlay(this._edgeHoverStrip, false);
+
+        this._contentToolbarView = new Adw.ToolbarView();
+        this._contentToolbarView.add_top_bar(this._contentHeaderBar);
+        this._contentToolbarView.add_top_bar(this._search.searchBar);
+        this._contentToolbarView.set_content(this._contentOverlay);
     }
 
     _connectSearchButtons() {
@@ -149,8 +148,8 @@ export class PrefsShell {
                 this.closeSearch();
         };
 
-        this._sidebarSearchButton.connect('toggled', () => onSearchToggle(this._sidebarSearchButton));
-        this._contentSearchButton.connect('toggled', () => onSearchToggle(this._contentSearchButton));
+        this._scope.connect(this._sidebarSearchButton, 'toggled', () => onSearchToggle(this._sidebarSearchButton));
+        this._scope.connect(this._contentSearchButton, 'toggled', () => onSearchToggle(this._contentSearchButton));
     }
 
     _buildSplitView(title) {
@@ -164,11 +163,11 @@ export class PrefsShell {
             max_sidebar_width: SIDEBAR_MAX_WIDTH_SP,
             sidebar_width_unit: Adw.LengthUnit.SP,
             sidebar: this._sidebarToolbarView,
-            content: this._contentOverlay,
+            content: this._contentToolbarView,
         });
 
-        this._splitView.connect('notify::collapsed', () => this._onSplitViewCollapsedChanged());
-        this._splitView.connect('notify::show-sidebar', () => this._onSplitViewShowSidebarChanged());
+        this._scope.connect(this._splitView, 'notify::collapsed', () => this._onSplitViewCollapsedChanged());
+        this._scope.connect(this._splitView, 'notify::show-sidebar', () => this._onSplitViewShowSidebarChanged());
 
         this._rootNavPage = new Adw.NavigationPage({
             title,
@@ -212,11 +211,6 @@ export class PrefsShell {
         this._scope.connect(sidebarMotion, 'enter', () => this._hoverController.onSidebarEnter());
         this._scope.connect(sidebarMotion, 'leave', () => this._hoverController.onSidebarLeave());
         this._sidebarToolbarView.add_controller(sidebarMotion);
-
-        const sidebarFocus = new Gtk.EventControllerFocus();
-        this._scope.connect(sidebarFocus, 'enter', () => this._hoverController.setFocusLocked(true));
-        this._scope.connect(sidebarFocus, 'leave', () => this._hoverController.setFocusLocked(false));
-        this._sidebarToolbarView.add_controller(sidebarFocus);
 
         const toggleMotion = new Gtk.EventControllerMotion();
         this._scope.connect(toggleMotion, 'enter', () => this._hoverController.onTriggerEnter('button'));

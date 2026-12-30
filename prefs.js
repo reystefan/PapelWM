@@ -112,7 +112,8 @@ export default class PapelWMPrefs extends ExtensionPreferences {
         const pageControllers = [tiling, iface, navigation, workspaces, keybindings, winprops, about];
         window._papelwmPrefs = { shell, pages: pageControllers };
 
-        window.connect('close-request', () => {
+        const closeRequestId = window.connect('close-request', () => {
+            window.disconnect(closeRequestId);
             for (const controller of pageControllers)
                 controller.destroy();
             shell.destroy();

@@ -556,7 +556,7 @@
 
     <key type="i" name="selection-border-radius-bottom">
       <default>0</default>
-      <summary>Sets the selected window border top corners radius (px)</summary>
+      <summary>Sets the selected window border bottom corners radius (px)</summary>
     </key>
 
     <key type="d" name="minimap-scale">
@@ -674,7 +674,7 @@
 
     <key type="i" name="open-window-position">
         <default>0</default>
-        <summary>Sets the position to open a new window (e.g right of current window). RIGHT: 0, LEFT: 1, START: 2, END: 3</summary>
+        <summary>Sets the position to open a new window (RIGHT: 0, LEFT: 1, START: 2, END: 3, DOWN: 4, UP: 5)</summary>
     </key>
     <key type="b" name="open-window-position-option-right">
         <default>true</default>
@@ -809,7 +809,7 @@
         <range min="0" max="32"/>
         <default>0</default>
         <summary>Manual blur corner radius (px) during animations</summary>
-        <description>Manual corner radius in logical pixels used when automatic Blur my Shell corner sync is disabled or unavailable (0 disables rounding and keeps a rectangular backdrop).</description>
+        <description>Manual corner radius in logical pixels used when automatic Blur my Shell corner sync is disabled or unavailable (0 disables rounding).</description>
     </key>
 
     <child name="keybindings" schema="org.gnome.shell.extensions.papelwm.keybindings"/>

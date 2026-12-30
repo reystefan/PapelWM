@@ -5,10 +5,11 @@ Scrollable window tiling for **GNOME Shell 51 (Wayland)**, forked from [PaperWM]
 While technically a [GNOME Shell extension](https://extensions.gnome.org/about/), PapelWM builds a full scrollable tiling desktop workflow on top of GNOME Shell and Mutter.
 
 ### Highlights in this fork
-- **Niri-inspired spring motion & resize transitions**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle, GNOME Shell 51-style modular cross-scale manual/layout resize transitions (`prevSnapshot` + live `Clutter.Clone` with zero custom shaders or per-frame FBOs, commit-first synchronization, CSD shadow alignment, and C¹ retarget snapshot recapture), lightweight native Clutter window opening, and native GNOME Shell window closing — all respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
+- **Niri-inspired spring motion & resize transitions**: closed-form analytical spring solver (`NiriMotionDriver`) running at `0` FPS when idle with a real-time `animation-speed` multiplier (`0.25×`–`3.00×` plus presets in `Preferences → Tiling → Animations`), GNOME Shell 51-style modular cross-scale manual/layout resize transitions (`prevSnapshot` + live `Clutter.Clone` with zero custom shaders or per-frame FBOs, commit-first synchronization, CSD shadow alignment, and C¹ retarget snapshot recapture), lightweight native Clutter window opening, and native GNOME Shell window closing — all respecting GNOME's `enable-animations`, `reduced-motion`, and `slow-down-factor`.
 - **Flash- and flicker-free Wayland window opening**: stabilized pre-frame geometry and CSD offset synchronization provide smooth, jump-free opening for Wayland/GTK4 and XWayland windows.
-- **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom, animated tiled window resizes and spring-driven slot transitions, GPU edge-fade shader, interactive column mini-minimap, and full intra/inter-workspace drag-and-drop.
-- **Opt-in Blur my Shell compatibility**: optional Niri-style `xray` blur compatibility (`Preferences → Compatibility`, disabled by default) for **Blur my Shell** (Dynamic and Static Blur on desktop and Overview), using a 1/4x Dual Kawase workspace cache, 1:1 HiDPI delegation for extra screen-space pipeline effects, automatic or manual rounded corner sync, and automatic two-level fallback with a circuit breaker.
+- **Enhanced GNOME Overview**: 1:1 scrollable workspace strip projection, configurable adaptive zoom, animated tiled window resizes and spring-driven slot transitions, GPU edge-fade shader, theme-adaptive expandable mini-minimap, and full intra/inter-workspace window and dock app drag-and-drop.
+- **Modern Libadwaita 1.10 Preferences**: 7 organized sections (`Tiling`, `Interface`, `Navigation`, `Workspaces`, `Keybindings`, `Winprops`, `About`), responsive collapsible sidebar with hover reveal (`F9` or edge hover on narrow windows), integrated global search (`Ctrl+F`), live shortcut conflict navigation, and native window rule management.
+- **Opt-in Blur my Shell compatibility**: optional Niri-style `xray` blur compatibility (`Preferences → Interface → Compatibility`, disabled by default) for **Blur my Shell** (Dynamic and Static Blur on desktop and Overview), using a 1/4x Dual Kawase workspace cache, 1:1 HiDPI delegation for extra screen-space pipeline effects, automatic or manual rounded corner sync, and automatic two-level fallback with a circuit breaker.
 - **Modular ESModule architecture**: pure-JS shared schema/state/math primitives, strict `extension.js` vs `prefs.js` process isolation, acyclic subsystem modules (`shared/`, `core/`, `core/blur/`, `niri/`, `overview/`, `tiling/`, `ui/`, `shell/`, `prefs/`), automated `gnome-extensions pack` bundling, and native `node --test` unit coverage.
 
 ## Installation
@@ -36,7 +37,7 @@ gnome-extensions enable papelwm@reystefan.github.com
 #### Build a release bundle & run checks
 
 ```bash
-make check    # syntax, GSettings schemas, .ui XML, dependency graph/EGO checks, pack dry-run, and unit tests
+make check    # syntax, GSettings schemas, dependency graph/EGO checks, pack dry-run, and unit tests
 make release  # builds <uuid>.shell-extension.zip via gnome-extensions pack
 ```
 
@@ -145,7 +146,7 @@ Alternatively you can change these keybindings to "Switch to workspace below/abo
 
 The workspace name is shown in the top left corner replacing the `Activities` button adding a few enhancements. Scrolling on the name will let you browse the workspace stack just like <kbd>Super</kbd><kbd>Above_Tab</kbd>. Left clicking on the name opens Gnome overview, while right clicking the name lets you access and change the workspace name.
 
-> If you prefer to use Gnome workspace "pill", you can replace the workspace name element, and enable the Gnome pill from the `General` section of PapelWM preferences:
+> If you prefer to use Gnome workspace "pill", you can replace the workspace name element, and enable the Gnome pill from `Interface → Top Bar` in PapelWM preferences:
 >
 > <img alt="Using the Gnome pill" src="media/gnome-pill-option.png" width="560px">
 
@@ -216,7 +217,7 @@ three-finger swipe up         | Gnome Overview
 three-finger swipe down       | PapelWM workspace stack view (see [here](#the-workspace-stack--monitors))
 three-finger swipe left/right | Moves tiling viewport (windows) left / right
 
-PapelWM touchpad gesture behaviour can be modified via the `General` tab in PapelWM settings:
+PapelWM touchpad gesture behaviour can be modified via `Navigation → Touchpad Gestures` in PapelWM settings:
 
 <img alt="Touchpad gesture settings" src="media/gesture-settings.png" width="560px">
 
@@ -248,7 +249,7 @@ Focus modes can be toggled by user-settable keybinding (default is `Super`+`Shif
 
 ### Setting the default focus mode
 
-The default focus mode is the standard focus mode (i.e. not centered).  This can be changed according to preference by changing the `Default focus mode` setting in PapelWM settings.  
+The default focus mode is the standard focus mode (i.e. not centered).  This can be changed according to preference by changing the `Default focus mode` setting under `Tiling → Placement & Focus` in PapelWM settings.  
 
 <img alt="Default focus mode" src="media/default-focus-mode.png" width="560px">
 
@@ -256,7 +257,7 @@ _Note: changing this setting during a PapelWM session will set all spaces to the
 
 ### Hiding the focus mode icon
 
-Users may also prefer to hide the focus mode icon.  You can do so from the `Advanced` tab in PapelWM extension settings:
+Users may also prefer to hide the focus mode icon.  You can do so from `Interface → Top Bar` in PapelWM extension settings:
 
 <img alt="Hiding the focus mode icon" src="media/hide-focus-mode-icon.png" width="560px">
 
@@ -292,7 +293,7 @@ By default PapelWM inserts new windows (and drops windows in `take` mode, see [M
 
 ![Open positions button](media/open-position-button.png)
 
-There are several `positions` available for selection.  Namely, `right`, `left`, `start`, `end`.  The latter two will insert windows at the start or end of tiled windows container.
+There are several `positions` available for selection: `To Right`, `To Left`, `Stack Down`, `Stack Up`, `At Start`, and `At End`.  The latter two insert windows at the start or end of the tiled windows container.
 
 Options for these settings, as well as settings to enable/disable specific positions in the `Open Window Position` buttons, are provided in PapelWM settings:
 
@@ -323,7 +324,7 @@ You can supply a custom `user.css` in `~/.config/papelwm/` (a default template i
 You can reload `user.css` by disabling and re-enabling the extension via the **Extensions** app or `gnome-extensions disable` / `gnome-extensions enable`.
 
 ### Using PapelWM extension settings (UI) to modify settings
-PapelWM provides an extension settings UI to modify many of PapelWM's more prevalent settings.  This is available in the `gnome-extensions` application.
+PapelWM provides a Libadwaita 1.10 extension settings UI organized into 7 sections (`Tiling`, `Interface`, `Navigation`, `Workspaces`, `Keybindings`, `Winprops`, and `About`), accessible from the **Extensions** app or by right-clicking the workspace indicator in the Top Bar. Press <kbd>Ctrl</kbd><kbd>F</kbd> to search across all settings, shortcuts, and window rules, or <kbd>F9</kbd> (and left-edge hover) to reveal the sidebar in compact windows.
 
 ### Using dconf-editor to modify settings
 You can also use `dconf-editor` to view and modify all PapelWM user settings.  You can view all settings by executing the following command from a terminal:
@@ -334,18 +335,7 @@ GSETTINGS_SCHEMA_DIR=::$HOME/.local/share/gnome-shell/extensions/papelwm@reystef
 
 ### PapelWM user-configurable settings _not_ available in settings UI
 
-Below is a list of user-configurable settings that are not exposed in the PapelWM settings UI.  These can be modified via [`dconf-editor`](#using-dconf-editor-to-modify-settings).
-
-Setting | Description | Input Type | Default value
---------|-------------|------------|--------------
-<code>default&#8209;background</code>| Sets the (default) background used for PapelWM workspaces.  If set will use this background instead of colors defined in `workspace-colors`. | _absolute path_ | _empty_
-
-_Note: you can override this for individual workspaces in the settings UI._
-
-__Example:__
-```
-dconf write /org/gnome/shell/extensions/papelwm/default-background '"/home/user/Wallpaper/mars-sunset-2k.jpg"'
-```
+Below is the remaining user-configurable setting that is not exposed directly in the PapelWM settings UI (workspace default and per-workspace wallpapers are configurable under `Workspaces`). This can be modified via [`dconf-editor`](#using-dconf-editor-to-modify-settings):
 
 Setting | Description | Input Type | Default value
 --------|-------------|------------|--------------
@@ -376,7 +366,7 @@ PapelWM manages these settings (disables them) during runtime.  It will then res
 
 These extensions are good complements to PapelWM:
 
-- [Blur my Shell](https://github.com/aunetx/blur-my-shell) - supported via PapelWM's opt-in compatibility mode (`Preferences → Compatibility`) to keep Dynamic and Static application blur visible during strip, workspace, resize, and Overview animations
+- [Blur my Shell](https://github.com/aunetx/blur-my-shell) - supported via PapelWM's opt-in compatibility mode (`Preferences → Interface → Compatibility`) to keep Dynamic and Static application blur visible during strip, workspace, resize, and Overview animations
 - [Switcher](https://github.com/daniellandau/switcher) - combined window switcher and launcher
 - [Dash to Dock](https://micheleg.github.io/dash-to-dock/) - a great dock
 - [Focus Follows Workspace](https://github.com/christopher-l/focus-follows-workspace) - This complements the experience with multiple monitors and GNOME's global hotkeys for switching workspaces or moving windows to workspaces (see #704)

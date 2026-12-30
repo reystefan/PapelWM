@@ -16,16 +16,19 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
   - `core/blur/` (strict DAG, 0 cycles): `blurShaders.js`, `blurEffects.js`, `bmsAdapter.js`, `blurCacheManager.js`, `blurOverview.js`, `blurDesktop.js`.
 - **`niri/`**: Analytical spring motion engine, GPU shaders, and modular manual resize transitions:
   - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
-- **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, interactive mini-minimap, resize transitions, and window/app DnD (strict DAG, 0 cycles):
-  - Pure-JS math/state: `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`.
+- **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, theme-adaptive interactive mini-minimap, resize transitions, and window/app DnD (strict DAG, 0 cycles):
+  - Pure-JS math/state: `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/overviewMinimapMath.js`, `overview/minimapThemeMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`.
   - Layout strategies: `overview/unalignedLayout.js`, `overview/overviewLayout.js`.
-  - Strip state & visual controllers: `overview/stripScrollController.js`, `overview/stripState.js`, `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`.
+  - Strip state & visual controllers: `overview/stripScrollController.js`, `overview/stripState.js`, `overview/minimapTheme.js`, `overview/overviewMinimapTiles.js`, `overview/overviewMinimapTooltip.js`, `overview/overviewMinimap.js`, `overview/edgeEffects.js`, `overview/dragFeedback.js`.
   - Motion, resize & DnD orchestration: `overview/overviewSlotMotion.js`, `overview/overviewResize.js`, `overview/overviewAppDnd.js`, `overview/overviewWindowDnd.js`, `overview/overviewDnd.js` (facade/orchestrator).
 - **`tiling/`**: Core scrollable tiling engine split into a facade and focused submodules (`tiling/tiling.js`, `tiling/constants.js` pure JS, `tiling/windowPredicates.js`, `tiling/viewport.js`, `tiling/resizeCommands.js`, `tiling/windowCommands.js`, `tiling/windowLifecycle.js`, `tiling/spaceLayout.js`, `tiling/space.js`, `tiling/spaces.js`), plus `tiling/scratch.js`, `tiling/grabMath.js` (pure JS), `tiling/grab.js`, `tiling/navigator.js`, and `tiling/app.js`.
 - **`ui/`**: Topbar menu/workspace pill, tiling minimap, edge stack overlays, live Alt-Tab, and workspace backgrounds.
 - **`shell/`**: Reversible Shell/Mutter monkey patches (`shell/patches.js` with scope tracking), keybindings, gestures, and local pointer watcher.
-- **`prefs/`**: GTK4/Adwaita preferences panes and `.ui` templates.
-- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`, `tiling/constants.js`, `tiling/grabMath.js`).
+- **`prefs/`**: Programmatic Libadwaita 1.10 preferences UI (strict DAG, 0 cycles, 0 `.ui` files, every module `< 500` lines):
+  - Pure-JS helpers: `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`.
+  - Shell, search & widget helpers: `prefs/prefsWidgets.js`, `prefs/prefsSearch.js`, `prefs/prefsShell.js`.
+  - 7 pages & rows: `prefs/tilingPage.js`, `prefs/interfacePage.js`, `prefs/navigationPage.js`, `prefs/workspacesPage.js`, `prefs/keybindingsModel.js`, `prefs/keybindingsRow.js`, `prefs/keybindingsPage.js`, `prefs/winpropsRow.js`, `prefs/winpropsPage.js`, `prefs/aboutPage.js`.
+- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/overviewMinimapMath.js`, `overview/minimapThemeMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`, `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`, `tiling/constants.js`, `tiling/grabMath.js`).
 - **`scripts/`**: Static verification (`scripts/check.sh`, `scripts/check-graph.mjs`).
 
 ## Development & Verification Workflow
@@ -39,9 +42,9 @@ make check
 `make check` runs 6 gates:
 1. `node --check` syntax validation on all runtime `.js` files.
 2. `glib-compile-schemas --strict --dry-run` and `xmllint` on `schemas/*.gschema.xml`.
-3. `xmllint` (and `gtk4-builder-tool validate` when a display is available) on `prefs/*.ui`.
+3. `xmllint` (and `gtk4-builder-tool validate` when a display is available) if any `prefs/*.ui` files are present (skipped with `0` `.ui` files).
 4. `node scripts/check-graph.mjs`:
-   - Dependency cycle ratchet (Tarjan SCC; **0 cycles** permitted in `shared/`, `core/`, `niri/`, `overview/`).
+   - Dependency cycle ratchet (Tarjan SCC; **0 cycles** permitted in `shared/`, `core/`, `niri/`, `overview/`, `prefs/`).
    - Strict process isolation (`prefs.js` cannot transitively import `Meta`/`Shell`/`Clutter`/`St`/`Cogl` or `resource:///org/gnome/shell/`; `extension.js` cannot transitively import `Gtk`/`Gdk`/`Adw`).
    - EGO compliance checks (no `eval(`, `new Function`, `Mainloop`, `ByteArray`, `ExtensionUtils`, or legacy `imports`).
    - Cross-check between `shared/schema.js`, `metadata.json`, and `schemas/*.gschema.xml`.
@@ -68,7 +71,7 @@ make release
 - Keep `disable()` **100% synchronous** (`async disable()` is rejected by GNOME Shell).
 - Never create timers, signals, `Gio.Settings` instances, actors, or `global.*` hooks at module top-level or in `Extension`/`ExtensionPreferences` constructors.
 - Clean up every `GLib.timeout_add`/`idle_add`, `Meta.Later` (`later_add`), signal handler, Clutter timeline/effect, and prototype override in `disable()`.
-- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`, `tiling/constants.js`, `tiling/grabMath.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
+- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blurCompatParams.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/overviewMinimapMath.js`, `overview/minimapThemeMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`, `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`, `tiling/constants.js`, `tiling/grabMath.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
 
 ## Extension Identity & GType Invariants
 
@@ -76,14 +79,15 @@ make release
 - **UUID**: `papelwm@reystefan.github.com`
 - **Slug (`shared/schema.js`)**: `papelwm` (user config dir `~/.config/papelwm/`)
 - **GSettings Schema**: `org.gnome.shell.extensions.papelwm` (`schemas/org.gnome.shell.extensions.papelwm.gschema.xml`)
-- **All 22 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit, unique, and matched 1:1 with `prefs/*.ui` templates/objects:
+- **All 20 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit and unique:
   - `core/blur/blurEffects.js` (3): `PapelWMXrayCacheEffect`, `PapelWMPipelineCaptureEffect`, `PapelWMXrayBackdrop`
   - `niri/shaders.js` (1): `PapelWMNiriOverviewEdgeFadeEffect`
   - `ui/background.js` (2): `PapelWMBackground`, `PapelWMBackgroundAnimation`
   - `ui/topbar.js` (7): `PapelWMPopupMenuEntry`, `PapelWMBaseIcon`, `PapelWMFocusIcon`, `PapelWMFocusButton`, `PapelWMOpenPositionIcon`, `PapelWMOpenPositionButton`, `PapelWMWorkspaceMenu`
   - `ui/liveAltTab.js` (1): `PapelWMLiveAltTab`
-  - `prefs/prefsKeybinding.js` (6): `PapelWMCombo`, `PapelWMKeybinding`, `PapelWMKeybindingsModel`, `PapelWMComboRow`, `PapelWMKeybindingsRow`, `PapelWMKeybindingsPane`
-  - `prefs/winpropsPane.js` (2): `PapelWMWinpropsPane`, `PapelWMWinpropsRow`
+  - `prefs/keybindingsModel.js` (3): `PapelWMCombo`, `PapelWMKeybinding`, `PapelWMKeybindingsModel`
+  - `prefs/keybindingsRow.js` (2): `PapelWMComboRow`, `PapelWMKeybindingsRow`
+  - `prefs/winpropsRow.js` (1): `PapelWMWinpropsRow`
 
 ## Upstream History & Credits
 

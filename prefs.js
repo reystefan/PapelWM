@@ -109,11 +109,25 @@ export default class PapelWMPrefs extends ExtensionPreferences {
         if (selectedWorkspace !== null)
             shell.selectPage('workspaces');
 
+        const selectedWsSignalId = settings.connect(
+            `changed::${PREFS_SELECTED_WORKSPACE_KEY}`,
+            () => {
+                const requested = settings.get_int(PREFS_SELECTED_WORKSPACE_KEY);
+                if (requested < 0)
+                    return;
+                settings.reset(PREFS_SELECTED_WORKSPACE_KEY);
+                workspaces.selectWorkspace(requested);
+                shell.selectPage('workspaces');
+                window.present();
+            }
+        );
+
         const pageControllers = [tiling, iface, navigation, workspaces, keybindings, winprops, about];
         window._papelwmPrefs = { shell, pages: pageControllers };
 
         const closeRequestId = window.connect('close-request', () => {
             window.disconnect(closeRequestId);
+            settings.disconnect(selectedWsSignalId);
             for (const controller of pageControllers)
                 controller.destroy();
             shell.destroy();

@@ -14,6 +14,7 @@ import * as popupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Settings from '../shared/settings.js';
 import { PREFS_SELECTED_WORKSPACE_KEY } from '../shared/schema.js';
 import * as Utils from '../core/utils.js';
+import * as WindowState from '../core/windowState.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Navigator from '../tiling/navigator.js';
 import * as Scratch from '../tiling/scratch.js';
@@ -22,9 +23,26 @@ import * as Scratch from '../tiling/scratch.js';
   Functionality related to the top bar, often called the statusbar.
  */
 
+const EXTENSIONS_PREFS_WM_CLASS = 'org.gnome.Shell.Extensions';
+
 export let menu, focusButton, openPositionButton;
-let openPrefs, screenSignals, signals, gsettings;
+let openWorkspacePrefs, screenSignals, signals, gsettings;
 let activeOpenWindowPositions;
+
+function findOpenPrefsWindow(extensionName) {
+    let otherPrefsWindow = null;
+    for (const actor of global.get_window_actors()) {
+        const metaWindow = actor.meta_window;
+        if (!metaWindow || WindowState.isUnmanaging(metaWindow) ||
+            metaWindow.get_wm_class() !== EXTENSIONS_PREFS_WM_CLASS)
+            continue;
+        if (metaWindow.get_title() === extensionName)
+            return { window: metaWindow, isOwn: true };
+        if (!otherPrefsWindow)
+            otherPrefsWindow = metaWindow;
+    }
+    return otherPrefsWindow ? { window: otherPrefsWindow, isOwn: false } : null;
+}
 
 export function enable (extension) {
     activeOpenWindowPositions = [
@@ -54,8 +72,40 @@ export function enable (extension) {
         },
     ];
 
-    openPrefs = () => extension.openPreferences();
     gsettings = extension.getSettings();
+    openWorkspacePrefs = workspaceIndex => {
+        const openPrefs = findOpenPrefsWindow(extension.metadata.name);
+        if (openPrefs) {
+            if (!openPrefs.isOwn) {
+                Main.notify(
+                    'PapelWM',
+                    'Close the open extension preferences window before opening PapelWM preferences.'
+                );
+                return;
+            }
+
+            gsettings.set_int(PREFS_SELECTED_WORKSPACE_KEY, workspaceIndex);
+
+            const prefsWindow = openPrefs.window;
+            const activeWorkspace = global.workspace_manager.get_active_workspace();
+            if (!prefsWindow.is_on_all_workspaces() &&
+                !prefsWindow.get_transient_for() &&
+                prefsWindow.get_workspace() !== activeWorkspace)
+                prefsWindow.change_workspace(activeWorkspace);
+
+            const targetWorkspace = prefsWindow.is_on_all_workspaces()
+                ? null
+                : prefsWindow.get_workspace();
+            const wsIndex = targetWorkspace !== null
+                ? targetWorkspace.index()
+                : global.workspace_manager.get_active_workspace_index();
+            Main.activateWindow(prefsWindow, global.get_current_time(), wsIndex);
+            return;
+        }
+
+        gsettings.set_int(PREFS_SELECTED_WORKSPACE_KEY, workspaceIndex);
+        extension.openPreferences();
+    };
 
     screenSignals = [];
     signals = new Utils.Signals();
@@ -148,7 +198,7 @@ export function disable() {
 
     screenSignals.forEach(id => global.workspace_manager.disconnect(id));
     screenSignals = [];
-    openPrefs = null;
+    openWorkspacePrefs = null;
     gsettings = null;
 }
 
@@ -692,9 +742,7 @@ export const WorkspaceMenu = GObject.registerClass({
 
             this._prefItem.connect('activate', () => {
                 this.menu.close(true);
-                const wi = Tiling.spaces.activeWorkspaceIndex;
-                gsettings.set_int(PREFS_SELECTED_WORKSPACE_KEY, wi);
-                openPrefs();
+                openWorkspacePrefs(Tiling.spaces.activeWorkspaceIndex);
             });
 
             this.state = "NORMAL";

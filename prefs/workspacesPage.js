@@ -325,7 +325,8 @@ export function createWorkspacesPage({
         },
     });
 
-    for (const row of [nameRow, colorRow, wsWallpaper.row, showTopBarRow, showPositionBarRow])
+    const perWsRows = [nameRow, colorRow, wsWallpaper.row, showTopBarRow, showPositionBarRow];
+    for (const row of perWsRows)
         row.sensitive = nWorkspaces > 0;
 
     function updateSelectorLabel(index) {
@@ -423,7 +424,7 @@ export function createWorkspacesPage({
     });
 
     resetNamesBtn.connect('clicked', () => {
-        if (!cancellable || nWorkspaces === 0)
+        if (!cancellable || wsSettingsList.length === 0)
             return;
         const dialog = new Adw.AlertDialog({
             heading: 'Reset All Workspace Names?',
@@ -465,7 +466,34 @@ export function createWorkspacesPage({
         });
     });
 
+    function syncWorkspaceList() {
+        const count = workspaceSettings.getWorkspaceList().get_strv('list').length;
+        if (count <= wsSettingsList.length)
+            return;
+
+        const wasEmpty = wsSettingsList.length === 0;
+        syncingSelector = true;
+        for (let i = wsSettingsList.length; i < count; i++) {
+            const [, wsSettings] = workspaceSettings.getWorkspaceSettings(i);
+            wsSettingsList.push(wsSettings);
+            wsModel.append(workspaceSettings.getWorkspaceName(wsSettings, i));
+        }
+        syncingSelector = false;
+
+        if (wasEmpty) {
+            resetNamesBtn.sensitive = true;
+            selectorRow.sensitive = true;
+            selectorRow.subtitle = 'Select a workspace to edit its settings';
+            for (const row of perWsRows)
+                row.sensitive = true;
+        }
+
+        if (onWorkspacesChanged)
+            onWorkspacesChanged(getWorkspaceNames());
+    }
+
     function selectWorkspace(index) {
+        syncWorkspaceList();
         if (wsSettingsList.length === 0)
             return;
         const clamped = Math.max(0, Math.min(index, wsSettingsList.length - 1));

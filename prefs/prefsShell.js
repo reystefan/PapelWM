@@ -392,6 +392,7 @@ export class PrefsShell {
         this._syncingSelection = false;
 
         this._showPage(pageId);
+        this._hoverController.onItemActivated();
     }
 
     createSearchRegistrar(pageId, pageTitle) {

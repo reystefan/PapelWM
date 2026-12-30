@@ -49,11 +49,11 @@ make uninstall
 
 ### Testing in an isolated Wayland session
 
-You can test the extension in a nested GNOME Shell 51 Wayland devkit session without restarting your host session (`GSETTINGS_BACKEND=keyfile` with an isolated `XDG_CONFIG_HOME` keeps your host preferences untouched and avoids sharing `~/.config/glib-2.0/settings/keyfile` across processes):
+You can test the extension in a nested GNOME Shell 51 Wayland devkit session without restarting your host session. Running `dbus-run-session` with an isolated `XDG_CONFIG_HOME` starts a dedicated `ca.desrt.dconf` daemon that persists only to `$XDG_CONFIG_HOME/dconf/user` with atomic per-key writes, keeping your host `~/.config/dconf/user` untouched (optionally isolate `XDG_DATA_HOME` too with a symlink to the extension directory to isolate installed extensions). Avoid `GSETTINGS_BACKEND=keyfile` in DevKit sessions: `GKeyfileSettingsBackend` rewrites the entire keyfile without locking or per-key merging, so concurrent writers such as `gnome-shell`, `Extension Manager`, and `Nautilus` file dialogs can overwrite each other's changes:
 
 ```bash
 rm -rf /tmp/devkit-iso && mkdir -p /tmp/devkit-iso/cfg
-XDG_CONFIG_HOME=/tmp/devkit-iso/cfg GSETTINGS_BACKEND=keyfile dbus-run-session gnome-shell --devkit --wayland
+XDG_CONFIG_HOME=/tmp/devkit-iso/cfg dbus-run-session gnome-shell --devkit --wayland
 ```
 
 ## Contributing

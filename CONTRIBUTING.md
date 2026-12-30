@@ -52,12 +52,12 @@ make check
 5. `gnome-extensions pack` dry-run validating that required runtime files are bundled and dev/test files or `gschemas.compiled` are excluded.
 6. `node --test tests/unit/*.test.mjs`.
 
-To test runtime changes in an isolated GNOME Shell 51 Wayland session (isolating `XDG_CONFIG_HOME` avoids sharing `~/.config/glib-2.0/settings/keyfile` across processes under `GSETTINGS_BACKEND=keyfile`):
+To test runtime changes in an isolated GNOME Shell 51 Wayland session, run `dbus-run-session` with an isolated `XDG_CONFIG_HOME` (and optionally `XDG_DATA_HOME` with a symlink to the repo). This spawns an isolated `ca.desrt.dconf` daemon persisting only to `$XDG_CONFIG_HOME/dconf/user` with atomic per-key writes and never touches `~/.config/dconf/user` on the host — avoid `GSETTINGS_BACKEND=keyfile`, because `GKeyfileSettingsBackend` rewrites the whole file without locking or per-key merging across concurrent processes (`gnome-shell`, `Extension Manager`, `Nautilus` file dialogs):
 
 ```bash
 make install
 rm -rf /tmp/devkit-iso && mkdir -p /tmp/devkit-iso/cfg
-XDG_CONFIG_HOME=/tmp/devkit-iso/cfg GSETTINGS_BACKEND=keyfile dbus-run-session gnome-shell --devkit --wayland
+XDG_CONFIG_HOME=/tmp/devkit-iso/cfg dbus-run-session gnome-shell --devkit --wayland
 ```
 
 To build a clean `.shell-extension.zip` bundle for EGO:

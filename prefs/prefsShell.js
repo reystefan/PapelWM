@@ -209,23 +209,23 @@ export class PrefsShell {
         });
 
         const sidebarMotion = new Gtk.EventControllerMotion();
-        sidebarMotion.connect('enter', () => this._hoverController.onSidebarEnter());
-        sidebarMotion.connect('leave', () => this._hoverController.onSidebarLeave());
+        this._scope.connect(sidebarMotion, 'enter', () => this._hoverController.onSidebarEnter());
+        this._scope.connect(sidebarMotion, 'leave', () => this._hoverController.onSidebarLeave());
         this._sidebarToolbarView.add_controller(sidebarMotion);
 
         const sidebarFocus = new Gtk.EventControllerFocus();
-        sidebarFocus.connect('enter', () => this._hoverController.setFocusLocked(true));
-        sidebarFocus.connect('leave', () => this._hoverController.setFocusLocked(false));
+        this._scope.connect(sidebarFocus, 'enter', () => this._hoverController.setFocusLocked(true));
+        this._scope.connect(sidebarFocus, 'leave', () => this._hoverController.setFocusLocked(false));
         this._sidebarToolbarView.add_controller(sidebarFocus);
 
         const toggleMotion = new Gtk.EventControllerMotion();
-        toggleMotion.connect('enter', () => this._hoverController.onTriggerEnter('button'));
-        toggleMotion.connect('leave', () => this._hoverController.onTriggerLeave('button'));
+        this._scope.connect(toggleMotion, 'enter', () => this._hoverController.onTriggerEnter('button'));
+        this._scope.connect(toggleMotion, 'leave', () => this._hoverController.onTriggerLeave('button'));
         this._sidebarToggleButton.add_controller(toggleMotion);
 
         const edgeMotion = new Gtk.EventControllerMotion();
-        edgeMotion.connect('enter', () => this._hoverController.onTriggerEnter('edge'));
-        edgeMotion.connect('leave', () => this._hoverController.onTriggerLeave('edge'));
+        this._scope.connect(edgeMotion, 'enter', () => this._hoverController.onTriggerEnter('edge'));
+        this._scope.connect(edgeMotion, 'leave', () => this._hoverController.onTriggerLeave('edge'));
         this._edgeHoverStrip.add_controller(edgeMotion);
     }
 
@@ -407,6 +407,7 @@ export class PrefsShell {
                 pageId,
                 pageTitle,
             }),
+            clear: () => this.clearSearchEntriesForPage(pageId),
         };
     }
 

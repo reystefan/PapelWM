@@ -1,6 +1,4 @@
-import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
-import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -9,91 +7,12 @@ import { PREFS_SELECTED_WORKSPACE_KEY } from './shared/schema.js';
 import { WorkspaceSettings } from './shared/workspace.js';
 import { createAboutPage } from './prefs/aboutPage.js';
 import { createInterfacePage } from './prefs/interfacePage.js';
+import { createKeybindingsPage } from './prefs/keybindingsPage.js';
 import { createNavigationPage } from './prefs/navigationPage.js';
-import { KeybindingsPane } from './prefs/prefsKeybinding.js';
 import { PrefsShell } from './prefs/prefsShell.js';
-import { compareWinprops } from './prefs/prefsValidation.js';
 import { createTilingPage } from './prefs/tilingPage.js';
-import { WinpropsPane } from './prefs/winpropsPane.js';
+import { createWinpropsPage } from './prefs/winpropsPage.js';
 import { createWorkspacesPage } from './prefs/workspacesPage.js';
-
-function createLegacyKeybindingsPage(extension, search) {
-    const pane = new KeybindingsPane();
-    // Clear legacy 580px width_request from the .ui template so the collapsible layout stays responsive.
-    pane.set_size_request(-1, -1);
-    pane.init(extension);
-
-    const group = new Adw.PreferencesGroup();
-    group.add(pane);
-
-    const page = new Adw.PreferencesPage({
-        title: 'Keybindings',
-        icon_name: 'input-keyboard-symbolic',
-    });
-    page.add(group);
-
-    search.register({
-        groupTitle: '',
-        title: 'Keybindings',
-        subtitle: 'Configure keyboard shortcuts and resolve shortcut conflicts',
-        keywords: ['keybindings', 'shortcuts', 'hotkeys', 'keys', 'bindings'],
-        widget: pane,
-    });
-
-    return {
-        page,
-        destroy() {
-            pane.destroy();
-        },
-    };
-}
-
-function createLegacyWinpropsPage(settings, workspaces, search) {
-    const pane = new WinpropsPane();
-    // Clear legacy 580px width_request from the .ui template so the collapsible layout stays responsive.
-    pane.set_size_request(-1, -1);
-    pane.setWorkspaces(workspaces);
-
-    const winprops = settings.get_value('winprops')
-        .deep_unpack()
-        .map(raw => JSON.parse(raw))
-        .sort(compareWinprops);
-    pane.addWinprops(winprops);
-
-    const changedId = pane.connect('changed', () => {
-        const serialized = pane.rows
-            .filter(row => row.checkHasWmClassOrTitle())
-            .map(row => JSON.stringify(row.winprop));
-        settings.set_value('winprops', new GLib.Variant('as', serialized));
-    });
-
-    const group = new Adw.PreferencesGroup();
-    group.add(pane);
-
-    const page = new Adw.PreferencesPage({
-        title: 'Winprops',
-        icon_name: 'preferences-system-windows-symbolic',
-    });
-    page.add(group);
-
-    search.register({
-        groupTitle: '',
-        title: 'Winprops',
-        subtitle: 'Per-window rules for scratch layer, preferred width, workspace, and focus',
-        keywords: ['winprops', 'rules', 'wm_class', 'title', 'scratch', 'window'],
-        widget: pane,
-    });
-
-    return {
-        page,
-        setWorkspaces(names) {
-            pane.setWorkspaces(names);
-        },
-        destroy() {
-            pane.disconnect(changedId);
-        },
-    };
-}
 
 export default class PapelWMPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -147,15 +66,15 @@ export default class PapelWMPrefs extends ExtensionPreferences {
             },
             search: shell.createSearchRegistrar('workspaces', 'Workspaces'),
         });
-        const keybindings = createLegacyKeybindingsPage(
-            this,
-            shell.createSearchRegistrar('keybindings', 'Keybindings')
-        );
-        winprops = createLegacyWinpropsPage(
+        const keybindings = createKeybindingsPage({
+            extension: this,
+            search: shell.createSearchRegistrar('keybindings', 'Keybindings'),
+        });
+        winprops = createWinpropsPage({
             settings,
-            workspaces.getWorkspaceNames(),
-            shell.createSearchRegistrar('winprops', 'Winprops')
-        );
+            workspaces: workspaces.getWorkspaceNames(),
+            search: shell.createSearchRegistrar('winprops', 'Winprops'),
+        });
         const about = createAboutPage({
             extension: this,
             window,

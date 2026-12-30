@@ -30,7 +30,7 @@ const CYCLE_BASELINE = Object.freeze({
 });
 
 // Refactored/new module directories must remain strictly acyclic (0 SCC participation).
-const PROTECTED_PREFIXES = ['niri/', 'overview/', 'core/', 'shared/'];
+const PROTECTED_PREFIXES = ['niri/', 'overview/', 'core/', 'shared/', 'prefs/'];
 
 // Soft line-count warning for runtime JS modules to keep reviews manageable.
 const FILE_LINE_WARNING_THRESHOLD = 700;

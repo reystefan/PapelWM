@@ -23,31 +23,38 @@ xmllint --noout schemas/*.gschema.xml
 echo "  -> schemas OK"
 
 echo "[3/6] Validating GTK4 .ui files..."
-xmllint --noout prefs/*.ui
-echo "  -> xmllint OK"
-
-if command -v gtk4-builder-tool >/dev/null 2>&1 && { [[ -n "${DISPLAY:-}" ]] || [[ -n "${WAYLAND_DISPLAY:-}" ]]; }; then
-    ui_skipped=0
-    for ui in prefs/*.ui; do
-        set +e
-        out=$(gtk4-builder-tool validate "$ui" 2>&1)
-        rc=$?
-        set -e
-        if [[ $rc -ne 0 ]]; then
-            if [[ "$out" == *"Could not initialize windowing system"* ]] || [[ "$out" == *"Cannot open display"* ]]; then
-                echo "  -> [WARN] gtk4-builder-tool validate skipped: no accessible graphical windowing system ($out)"
-                ui_skipped=1
-                break
-            fi
-            echo "$out" >&2
-            exit $rc
-        fi
-    done
-    if [[ $ui_skipped -eq 0 ]]; then
-        echo "  -> gtk4-builder-tool validate OK"
-    fi
+shopt -s nullglob
+UI_FILES=(prefs/*.ui)
+shopt -u nullglob
+if [[ ${#UI_FILES[@]} -eq 0 ]]; then
+    echo "  -> no .ui files (skipped)"
 else
-    echo "  -> [WARN] gtk4-builder-tool validate skipped: no active DISPLAY or WAYLAND_DISPLAY"
+    xmllint --noout "${UI_FILES[@]}"
+    echo "  -> xmllint OK"
+
+    if command -v gtk4-builder-tool >/dev/null 2>&1 && { [[ -n "${DISPLAY:-}" ]] || [[ -n "${WAYLAND_DISPLAY:-}" ]]; }; then
+        ui_skipped=0
+        for ui in "${UI_FILES[@]}"; do
+            set +e
+            out=$(gtk4-builder-tool validate "$ui" 2>&1)
+            rc=$?
+            set -e
+            if [[ $rc -ne 0 ]]; then
+                if [[ "$out" == *"Could not initialize windowing system"* ]] || [[ "$out" == *"Cannot open display"* ]]; then
+                    echo "  -> [WARN] gtk4-builder-tool validate skipped: no accessible graphical windowing system ($out)"
+                    ui_skipped=1
+                    break
+                fi
+                echo "$out" >&2
+                exit $rc
+            fi
+        done
+        if [[ $ui_skipped -eq 0 ]]; then
+            echo "  -> gtk4-builder-tool validate OK"
+        fi
+    else
+        echo "  -> [WARN] gtk4-builder-tool validate skipped: no active DISPLAY or WAYLAND_DISPLAY"
+    fi
 fi
 
 echo "[4/6] Running static graph and EGO compliance checks..."
@@ -106,7 +113,13 @@ const required = [
     "prefs/interfacePage.js",
     "prefs/navigationPage.js",
     "prefs/workspacesPage.js",
+    "prefs/keybindingsModel.js",
+    "prefs/keybindingsRow.js",
+    "prefs/keybindingsPage.js",
+    "prefs/winpropsRow.js",
+    "prefs/winpropsPage.js",
     "prefs/aboutPage.js",
+    "resources/prefs.css",
     `schemas/${schemaId}.gschema.xml`,
 ];
 const forbidden = [

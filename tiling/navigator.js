@@ -388,7 +388,7 @@ class NavigatorClass {
             this.takeHint.set_position(x, y);
 
             Utils.Easer.addEase(this.takeHint, {
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 opacity: 255,
             });
         } else {
@@ -396,7 +396,7 @@ class NavigatorClass {
             // global.stage.add_child(this.takeHint);
             Utils.actor_add_child(global.stage, this.takeHint);
             Utils.Easer.addEase(this.takeHint, {
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 opacity: 0,
                 onComplete: () => {
                     // global.stage.remove_child(this.takeHint);

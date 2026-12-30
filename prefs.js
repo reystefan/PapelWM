@@ -227,12 +227,11 @@ class SettingsWidget {
         vFric.connect('value-changed', fricChanged);
         hFric.connect('value-changed', fricChanged);
 
-        doubleValueChanged('animation_time_spin', 'animation-time');
+        doubleValueChanged('animation_time_spin', 'animation-speed');
         intValueChanged('drift_speed_spin', 'drift-speed');
         intValueChanged('drag_drift_speed_spin', 'drag-drift-speed');
         percentValueChanged('minimap_scale_spin', 'minimap-scale');
         percentValueChanged('window_switcher_preview_scale_spin', 'window-switcher-preview-scale');
-        percentValueChanged('overview_max_window_scale_spin', 'overview-max-window-scale');
         booleanStateChanged('overview-adaptive-zoom');
         percentValueChanged('overview_min_zoom_spin', 'overview-min-zoom');
         booleanStateChanged('overview-edge-fade');
@@ -456,17 +455,6 @@ class SettingsWidget {
             'default',
             0);
 
-        enumOptionsChanged(
-            'overview-ensure-viewport-animation',
-            {
-                'none': 0,
-                'translate': 1,
-                'fade': 2,
-            },
-            'translate',
-            1);
-
-        intValueChanged('overview_min_windows_per_row_spin', 'overview-min-windows-per-row');
         booleanStateChanged('show-focus-mode-icon');
         booleanStateChanged('show-open-position-icon');
         booleanStateChanged('disable-topbar-styling', true);
@@ -630,11 +618,11 @@ class SettingsWidget {
     }
 
     /**
-     * Returns the last used display server (Wayland / X11).
+     * Returns the display server (Wayland-only on GNOME Shell 51).
      * @returns String
      */
     _getLastDisplayServer() {
-        return this._settings.get_string('last-used-display-server');
+        return 'Wayland';
     }
 
     /**
@@ -734,34 +722,11 @@ class SettingsWidget {
         const hideTopBarSwitch = new Gtk.Switch({ active: !settings.get_boolean('show-top-bar') });
         const hidePositionBarSwitch = new Gtk.Switch({ active: !settings.get_boolean('show-position-bar') });
 
-        const directoryBox = new Gtk.Box({ spacing: 16 });
-        const directoryChooser = this.createFileChooserButton(
-            settings,
-            'directory',
-            'folder',
-            'folder-open-symbolic',
-            {
-                action: Gtk.FileChooserAction.SELECT_FOLDER,
-                title: 'Select workspace directory',
-                select_multiple: false,
-                modal: true,
-                transient_for: this.window.get_root(),
-            }
-        );
-        const clearDirectory = new Gtk.Button({
-            icon_name: 'edit-clear-symbolic',
-            tooltip_text: 'Clear workspace directory',
-            sensitive: settings.get_string('directory') !== '',
-        });
-        directoryBox.append(directoryChooser);
-        directoryBox.append(clearDirectory);
-
         list.append(this.createRow('Name', nameEntry));
         list.append(this.createRow('Color', colorButton));
         list.append(this.createRow('Background', backgroundBox));
         list.append(this.createRow('Hide Gnome Top Bar', hideTopBarSwitch));
         list.append(this.createRow('Hide Window Position Bar', hidePositionBarSwitch));
-        list.append(this.createRow('Directory', directoryBox));
 
         const rgba = new Gdk.RGBA();
         let color = settings.get_string('color');
@@ -820,15 +785,6 @@ class SettingsWidget {
         });
         this._connectSetting(settings, 'changed::show-position-bar', () => {
             hidePositionBarSwitch.set_active(!settings.get_boolean('show-position-bar'));
-        });
-
-
-        clearDirectory.connect('clicked', () => {
-            settings.reset('directory');
-        });
-        this._connectSetting(settings, 'changed::directory', () => {
-            // eslint-disable-next-line eqeqeq
-            clearDirectory.sensitive = settings.get_string('directory') != '';
         });
 
         return list;

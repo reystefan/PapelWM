@@ -583,7 +583,7 @@ export function updateVertical(dy, t) {
         Easer.removeEase(selected.actor);
         Easer.addEase(selected.actor, {
             scale_x: 0.9, scale_y: 0.9, time:
-                Settings.prefs.animation_time, transition,
+                Utils.getAuxAnimationTime(), transition,
         });
     } else if (dy < 0 &&
         (selected.actor.y - dy > StackPositions.down * monitor.height)) {
@@ -595,7 +595,7 @@ export function updateVertical(dy, t) {
         Easer.removeEase(selected.actor);
         Easer.addEase(selected.actor, {
             scale_x: 0.9, scale_y: 0.9, time:
-                Settings.prefs.animation_time, transition,
+                Utils.getAuxAnimationTime(), transition,
         });
     } else if (Number.isFinite(v)) {
         vy = v;

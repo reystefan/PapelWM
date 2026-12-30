@@ -375,7 +375,6 @@ export class Space extends Array {
                     ensureViewport(global.display.focus_window, this, {
                         moveto: true,
                         force: true,
-                        ensureAnimation: Settings.prefs.overview_ensure_viewport_animation,
                     });
                 });
                 return GLib.SOURCE_REMOVE;
@@ -911,7 +910,7 @@ export class Space extends Array {
             Easer.addEase(this.cloneContainer,
                 {
                     x: snappedX,
-                    time: Settings.prefs.animation_time,
+                    time: Utils.getAuxAnimationTime(),
                     scaleFactor,
                     onComplete: this.moveDone.bind(this),
                 });
@@ -1359,7 +1358,7 @@ border-radius: ${BORDER_WIDTH}px;
             this.workspaceIndicator.show();
             Easer.addEase(this.workspaceIndicator, {
                 opacity: 255,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
             });
         } else {
             // if already shown then do nothing
@@ -1369,7 +1368,7 @@ border-radius: ${BORDER_WIDTH}px;
 
             Easer.addEase(this.workspaceIndicator, {
                 opacity: 0,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 onComplete: () => this.workspaceIndicator.hide(),
             });
         }
@@ -1391,7 +1390,7 @@ border-radius: ${BORDER_WIDTH}px;
             this.focusModeIcon.show();
             Easer.addEase(this.focusModeIcon, {
                 opacity: 255,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
             });
         } else {
             // if already hidden then do nothing
@@ -1400,7 +1399,7 @@ border-radius: ${BORDER_WIDTH}px;
             }
             Easer.addEase(this.focusModeIcon, {
                 opacity: 0,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 onComplete: () => this.focusModeIcon.hide(),
             });
         }
@@ -1522,7 +1521,7 @@ border-radius: ${BORDER_WIDTH}px;
         this.width = monitor.width;
         this.height = monitor.height;
 
-        let time = animate ? Settings.prefs.animation_time : 0;
+        let time = animate ? Utils.getAuxAnimationTime() : 0;
 
         Easer.addEase(this.actor,
             {

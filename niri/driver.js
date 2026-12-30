@@ -6,6 +6,10 @@ import {
     NIRI_PRESETS,
     EasingCurves,
     SpringSolver,
+    DEFAULT_ANIMATION_SPEED,
+    clampAnimationSpeed,
+    scaleSpringPreset,
+    scaleDurationMs,
     clutterPropName,
     computeTrackStepSec,
     snapValue,
@@ -37,6 +41,15 @@ export class NiriMotionDriver {
         this._destroyIds = null;
         this._timeline = null;
         this._frameSignalId = 0;
+        this._animationSpeed = DEFAULT_ANIMATION_SPEED;
+    }
+
+    setAnimationSpeed(speed) {
+        this._animationSpeed = clampAnimationSpeed(speed);
+    }
+
+    getAnimationSpeed() {
+        return this._animationSpeed;
     }
 
     enable() {
@@ -53,6 +66,7 @@ export class NiriMotionDriver {
         const destroyIds = this._destroyIds ? [...this._destroyIds.entries()] : [];
         this._tracks = null;
         this._destroyIds = null;
+        this._animationSpeed = DEFAULT_ANIMATION_SPEED;
 
         for (const [actor, id] of destroyIds)
             actor.disconnect(id);
@@ -207,13 +221,14 @@ export class NiriMotionDriver {
             return;
         }
 
+        const scaledPreset = scaleSpringPreset(preset, this._animationSpeed);
         const solver = new SpringSolver({
             from: currentVal,
             to: target,
             initialVelocity: v0,
-            dampingRatio: preset.dampingRatio,
-            stiffness: preset.stiffness,
-            epsilon: preset.epsilon,
+            dampingRatio: scaledPreset.dampingRatio,
+            stiffness: scaledPreset.stiffness,
+            epsilon: scaledPreset.epsilon,
             minPosTol,
             minVelTol,
         });
@@ -283,11 +298,12 @@ export class NiriMotionDriver {
             this._tracks.set(actor, propMap);
         }
 
+        const durationMs = scaleDurationMs(preset.durationMs || 150, this._animationSpeed);
         propMap.set(key, {
             kind: 'easing',
             from,
             to,
-            durationSec: Math.max(0.01, (preset.durationMs || 150) / 1000.0),
+            durationSec: Math.max(0.01, durationMs / 1000.0),
             curveFn,
             lastUs: GLib.get_monotonic_time(),
             elapsedSec: 0.0,

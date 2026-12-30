@@ -9,7 +9,8 @@ import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 
-import * as Settings from '../shared/settings.js';
+const OVERVIEW_MAX_WINDOW_SCALE = 0.95;
+const OVERVIEW_MIN_WINDOWS_PER_ROW = 5;
 
 /**
  * Gnome 45's UnalignedLayoutStrategy is not exported. Hence, we recreate this class
@@ -73,7 +74,7 @@ export class UnalignedLayoutStrategy extends Workspace.LayoutStrategy {
 
     _keepSameRow(row, window, width, idealRowWidth) {
         // enforce a minimum number of windows per overview row
-        if (row.windows.length < Settings.prefs.overview_min_windows_per_row)
+        if (row.windows.length < OVERVIEW_MIN_WINDOWS_PER_ROW)
             return true;
 
         if (row.fullWidth + width <= idealRowWidth)
@@ -162,7 +163,7 @@ export class UnalignedLayoutStrategy extends Workspace.LayoutStrategy {
 
         // Thumbnails should be less than 70% of the original size
         const scale = Math.min(
-            horizontalScale, verticalScale, Settings.prefs.overview_max_window_scale);
+            horizontalScale, verticalScale, OVERVIEW_MAX_WINDOW_SCALE);
 
         const scaledLayoutWidth = layout.gridWidth * scale + hspacing;
         const scaledLayoutHeight = layout.gridHeight * scale + vspacing;
@@ -240,7 +241,7 @@ export class UnalignedLayoutStrategy extends Workspace.LayoutStrategy {
                 const cellWidth = window.boundingBox.width * s;
                 const cellHeight = window.boundingBox.height * s;
 
-                s = Math.min(s, Settings.prefs.overview_max_window_scale);
+                s = Math.min(s, OVERVIEW_MAX_WINDOW_SCALE);
                 const cloneWidth = window.boundingBox.width * s;
                 const cloneHeight = window.boundingBox.height * s;
 

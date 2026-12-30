@@ -18,9 +18,6 @@ const META_KEY_ABOVE_TAB = 0x2f7259c9;
 // position to open window at (e.g. to the right of current window)
 export const OpenWindowPositions = { RIGHT: 0, LEFT: 1, START: 2, END: 3, DOWN: 4, UP: 5 };
 
-// Animation used when ensuring viewport on a window
-export const EnsureViewportAnimation = { NONE: 0, TRANSLATE: 1, FADE: 2 };
-
 export let prefs;
 let gsettings, keybindSettings, _overriddingConflicts;
 let acceleratorParse;
@@ -41,7 +38,7 @@ export function enable(extension) {
         'horizontal-margin',
         'workspace-colors',
         'default-background',
-        'animation-time',
+        'animation-speed',
         'drift-speed',
         'drag-drift-speed',
         'default-show-top-bar',
@@ -71,9 +68,6 @@ export function enable(extension) {
         'gesture-horizontal-fingers',
         'gesture-workspace-fingers',
         'open-window-position',
-        'overview-ensure-viewport-animation',
-        'overview-min-windows-per-row',
-        'overview-max-window-scale',
         'overview-adaptive-zoom',
         'overview-min-zoom',
         'overview-edge-fade',

@@ -384,6 +384,7 @@ export function enable(extension) {
             return false; // on return false destroys timeout
         });
     };
+    signals.connect(gsettings, 'changed::horizontal-margin', marginsGapChanged);
     signals.connect(gsettings, 'changed::vertical-margin', marginsGapChanged);
     signals.connect(gsettings, 'changed::vertical-margin-bottom', marginsGapChanged);
     signals.connect(gsettings, 'changed::window-gap', marginsGapChanged);

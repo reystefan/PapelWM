@@ -6,6 +6,13 @@ import {
     EasingCurves,
     SpringSolver,
     MAX_FIRST_TICK_SEC,
+    MIN_ANIMATION_SPEED,
+    MAX_ANIMATION_SPEED,
+    DEFAULT_ANIMATION_SPEED,
+    clampAnimationSpeed,
+    scaleSpringPreset,
+    scaleDurationMs,
+    scaleDurationSec,
     clutterPropName,
     computeTrackStepSec,
     snapValue,
@@ -377,5 +384,109 @@ describe('clutterPropName and snapValue', () => {
         assert.equal(snapValue(10.5, 1.25), 10.4);
         assert.equal(snapValue(10.34, 1.5), 16 / 1.5);
         assert.equal(snapValue(10.26, 2), 10.5);
+    });
+});
+
+describe('animation-speed helpers', () => {
+    it('clamps animation speed to [0.25, 3.0] and falls back to 1.0 for invalid values', () => {
+        assert.equal(MIN_ANIMATION_SPEED, 0.25);
+        assert.equal(MAX_ANIMATION_SPEED, 3.0);
+        assert.equal(DEFAULT_ANIMATION_SPEED, 1.0);
+
+        assert.equal(clampAnimationSpeed(1.0), 1.0);
+        assert.equal(clampAnimationSpeed(0.25), 0.25);
+        assert.equal(clampAnimationSpeed(3.0), 3.0);
+        assert.equal(clampAnimationSpeed(1.4), 1.4);
+
+        assert.equal(clampAnimationSpeed(0), 0.25);
+        assert.equal(clampAnimationSpeed(-5), 0.25);
+        assert.equal(clampAnimationSpeed(0.1), 0.25);
+        assert.equal(clampAnimationSpeed(5.0), 3.0);
+        assert.equal(clampAnimationSpeed(100), 3.0);
+
+        assert.equal(clampAnimationSpeed(NaN), 1.0);
+        assert.equal(clampAnimationSpeed(Infinity), 1.0);
+        assert.equal(clampAnimationSpeed(-Infinity), 1.0);
+        assert.equal(clampAnimationSpeed(undefined), 1.0);
+        assert.equal(clampAnimationSpeed(null), 1.0);
+        assert.equal(clampAnimationSpeed('2.0'), 1.0);
+    });
+
+    it('scales spring stiffness by speed^2 while preserving dampingRatio, C1 velocity, and 1/speed settle time', () => {
+        const base = NIRI_PRESETS.horizontalViewMovement;
+
+        // Identity at 1.0 returns the preset unchanged without mutating frozen preset
+        assert.equal(scaleSpringPreset(base, 1.0), base);
+        assert.equal(scaleSpringPreset(base, NaN), base);
+
+        const slow = scaleSpringPreset(base, 0.5);
+        const fast = scaleSpringPreset(base, 2.0);
+        assert.equal(slow.stiffness, base.stiffness * 0.25);
+        assert.equal(fast.stiffness, base.stiffness * 4.0);
+        assert.equal(slow.dampingRatio, base.dampingRatio);
+        assert.equal(fast.dampingRatio, base.dampingRatio);
+        assert.equal(slow.epsilon, base.epsilon);
+        assert.equal(fast.epsilon, base.epsilon);
+        assert.equal(base.stiffness, 800.0);
+
+        // Zero initial velocity: trajectory at speed s satisfies y_s(t) == y_1(s * t)
+        const solverBase = new SpringSolver({ from: 0, to: 1000, ...base });
+        const solverSlow = new SpringSolver({ from: 0, to: 1000, ...slow });
+        const solverFast = new SpringSolver({ from: 0, to: 1000, ...fast });
+
+        for (const t of [0.02, 0.05, 0.1, 0.2]) {
+            assert.ok(Math.abs(solverFast.evaluate(t / 2).value - solverBase.evaluate(t).value) < 1e-6);
+            assert.ok(Math.abs(solverSlow.evaluate(t * 2).value - solverBase.evaluate(t).value) < 1e-6);
+        }
+
+        // Non-zero initial velocity stays exact in px/s at t -> 0 (C1 continuity)
+        const v0 = -900;
+        const dt = 1e-6;
+        for (const speed of [0.25, 0.5, 1.0, 2.0, 3.0]) {
+            const solver = new SpringSolver({
+                from: 200,
+                to: 700,
+                initialVelocity: v0,
+                ...scaleSpringPreset(base, speed),
+            });
+            const nearZero = solver.evaluate(dt);
+            const empiricalVel = (nearZero.value - 200) / dt;
+            assert.ok(Math.abs(empiricalVel - v0) < 2.0, `speed=${speed}: got v=${empiricalVel}`);
+
+            // Even at slowest 0.25x, spring settles naturally well before 4.0s safety cap
+            let settleT = null;
+            for (let i = 1; i <= 750; i++) {
+                const t = i * 0.005;
+                if (solver.evaluate(t).settled) {
+                    settleT = t;
+                    break;
+                }
+            }
+            assert.ok(settleT !== null && settleT < 3.5, `speed=${speed} failed to settle cleanly: ${settleT}`);
+        }
+    });
+
+    it('scales millisecond and second durations inversely with speed and enforces safe floors', () => {
+        assert.equal(scaleDurationMs(150, 1.0), 150);
+        assert.equal(scaleDurationMs(150, 2.0), 75);
+        assert.equal(scaleDurationMs(150, 0.5), 300);
+        assert.equal(scaleDurationMs(150, 0.25), 600);
+        assert.equal(scaleDurationMs(150, 3.0), 50);
+        assert.equal(scaleDurationMs(15, 3.0), 10); // floor at 10 ms
+        assert.equal(scaleDurationMs(250, 10.0), 83); // speed clamped to 3.0
+        assert.equal(scaleDurationMs(250, 0.01), 1000); // speed clamped to 0.25
+        assert.equal(scaleDurationMs(0, 1.0), 0);
+        assert.equal(scaleDurationMs(-100, 1.0), 0);
+        assert.equal(scaleDurationMs(NaN, 1.0), 0);
+
+        assert.equal(scaleDurationSec(0.25, 1.0), 0.25);
+        assert.equal(scaleDurationSec(0.25, 2.0), 0.125);
+        assert.equal(scaleDurationSec(0.25, 0.5), 0.5);
+        assert.equal(scaleDurationSec(0.25, 0.25), 1.0);
+        assert.ok(Math.abs(scaleDurationSec(0.25, 3.0) - (0.25 / 3.0)) < 1e-12);
+        assert.equal(scaleDurationSec(0.015, 3.0), 0.01); // floor at 0.01 s
+        assert.equal(scaleDurationSec(0, 1.0), 0);
+        assert.equal(scaleDurationSec(-1, 1.0), 0);
+        assert.equal(scaleDurationSec(NaN, 1.0), 0);
     });
 });

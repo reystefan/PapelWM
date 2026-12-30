@@ -409,7 +409,7 @@ export function takeWindow(metaWindow, space, options = {}) {
         Easer.addEase(window.clone,
             {
                 x, y,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
             });
     };
 

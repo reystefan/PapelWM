@@ -1068,7 +1068,7 @@ export const Spaces = class Spaces extends Map {
         if (selected && selected.fullscreen) {
             Easer.addEase(selected.clone, {
                 y: Main.panel.height + Settings.prefs.vertical_margin,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
             });
         }
     }
@@ -1153,7 +1153,7 @@ export const Spaces = class Spaces extends Map {
             space.show();
             Easer.addEase(space.actor, {
                 y: space_y,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 scale_x: scale,
                 scale_y: scale,
                 niriPreset: NIRI_PRESETS.workspaceSwitch,
@@ -1245,7 +1245,7 @@ export const Spaces = class Spaces extends Map {
         if (selected && selected.fullscreen) {
             Easer.addEase(selected.clone, {
                 y: Main.panel.height + Settings.prefs.vertical_margin,
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
             });
         }
     }
@@ -1328,7 +1328,7 @@ export const Spaces = class Spaces extends Map {
             Easer.addEase(actor,
                 {
                     y: h * s.height,
-                    time: Settings.prefs.animation_time,
+                    time: Utils.getAuxAnimationTime(),
                     scale_x: scale + (to - i) * 0.01,
                     scale_y: scale + (to - i) * 0.01,
                     niriPreset: NIRI_PRESETS.workspaceSwitch,
@@ -1367,7 +1367,7 @@ export const Spaces = class Spaces extends Map {
             visible.set(space, true);
         }
 
-        let time = animate ? Settings.prefs.animation_time : 0;
+        let time = animate ? Utils.getAuxAnimationTime() : 0;
         let onComplete = () => {
             // Hide any spaces that aren't visible This
             // avoids a nasty preformance degregration in some

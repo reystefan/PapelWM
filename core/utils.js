@@ -10,7 +10,11 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Ripples from 'resource:///org/gnome/shell/ui/ripples.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 
-import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
+import {
+    driver as NiriDriver,
+    NIRI_PRESETS,
+    scaleDurationSec,
+} from '../niri/animator.js';
 import {
     DEFAULT_DISPLAY_CONFIG_DEBOUNCE_MS,
     createDisplayConfigController,
@@ -496,6 +500,12 @@ export class Signals extends Map {
             signals.forEach(id => this._disconnect(object, id));
         }
     }
+}
+
+export const DEFAULT_AUX_ANIMATION_SEC = 0.25;
+
+export function getAuxAnimationTime(baseSec = DEFAULT_AUX_ANIMATION_SEC) {
+    return scaleDurationSec(baseSec, NiriDriver.getAnimationSpeed());
 }
 
 /**

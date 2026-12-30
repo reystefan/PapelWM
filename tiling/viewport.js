@@ -65,7 +65,7 @@ export function animateDown(metaWindow) {
     let workArea = space.workArea();
     Easer.addEase(metaWindow.clone, {
         y: workArea.y,
-        time: Settings.prefs.animation_time,
+        time: Utils.getAuxAnimationTime(),
     });
 }
 
@@ -144,7 +144,6 @@ export function ensureViewport(meta_window, space, options = {}) {
     let force = options?.force ?? false;
     let moveto = options?.moveto ?? true;
     let animate = options?.animate ?? true;
-    let ensureAnimation = options.ensureAnimation ?? Settings.EnsureViewportAnimation.TRANSLATE;
     let callback = options.callback ?? function () { };
 
     let index = space.indexOf(meta_window);
@@ -179,7 +178,6 @@ export function ensureViewport(meta_window, space, options = {}) {
             x,
             force,
             animate,
-            ensureAnimation,
             preset: options.preset,
             callback,
         });
@@ -229,7 +227,6 @@ export function move_to(space, metaWindow, options = {}) {
     let x = options.x ?? 0;
     let force = options.force ?? false;
     let animate = options.animate ?? true;
-    let ensureAnimation = options.ensureAnimation ?? Settings.EnsureViewportAnimation.TRANSLATE;
     let callback = options.callback ?? function () { };
     if (!space?.monitor || space.indexOf(metaWindow) === -1)
         return;
@@ -269,23 +266,11 @@ export function move_to(space, metaWindow, options = {}) {
 
     // if here need to animate
     space.startAnimate();
-    if (!animate ||
-        ensureAnimation === Settings.EnsureViewportAnimation.NONE) {
+    if (!animate) {
         Easer.removeEase(space.cloneContainer);
         space.cloneContainer.x = target;
         Easer.addEase(space.cloneContainer, {
             instant: true,
-            onStopped: options.onStopped,
-            onComplete: () => done(),
-        });
-    }
-    else if (ensureAnimation === Settings.EnsureViewportAnimation.FADE) {
-        Easer.removeEase(space.cloneContainer);
-        space.cloneContainer.x = target;
-        space.cloneContainer.opacity = 0;
-        Easer.addEase(space.cloneContainer, {
-            opacity: 255,
-            time: Settings.prefs.animation_time,
             onStopped: options.onStopped,
             onComplete: () => done(),
         });

@@ -30,7 +30,7 @@ export class Minimap extends Array {
                 }
 
                 Easer.addEase(w.clone?.shade, {
-                    time: Settings.prefs.animation_time,
+                    time: Utils.getAuxAnimationTime(),
                     opacity: Settings.prefs.minimap_shade_opacity,
                 });
             });
@@ -127,7 +127,7 @@ export class Minimap extends Array {
         }
 
         this.layout();
-        let time = animate ? Settings.prefs.animation_time : 0;
+        let time = animate ? Utils.getAuxAnimationTime() : 0;
         this.actor.show();
         Easer.addEase(this.actor,
             { opacity: 255, time, mode: Clutter.AnimationMode.EASE_OUT_EXPO });
@@ -136,7 +136,7 @@ export class Minimap extends Array {
     hide(animate) {
         if (!this.actor)
             return;
-        let time = animate ? Settings.prefs.animation_time : 0;
+        let time = animate ? Utils.getAuxAnimationTime() : 0;
         Easer.addEase(this.actor,
             {
                 opacity: 0, time, mode: Clutter.AnimationMode.EASE_OUT_EXPO,
@@ -231,7 +231,7 @@ export class Minimap extends Array {
 
             // others
             Easer.addEase(shade, {
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 opacity: Settings.prefs.minimap_shade_opacity,
             });
         });
@@ -281,7 +281,7 @@ export class Minimap extends Array {
         this.space.getWindows()
             .forEach(w => {
                 Easer.addEase(w.clone?.shade, {
-                    time: Settings.prefs.animation_time,
+                    time: Utils.getAuxAnimationTime(),
                     opacity: 0,
                     onComplete: () => w.clone?.shade.hide(),
                 });

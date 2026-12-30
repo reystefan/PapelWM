@@ -5,7 +5,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
-import { NIRI_PRESETS } from '../niri/math.js';
+import { NIRI_PRESETS, scaleDurationMs } from '../niri/math.js';
 import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
 import {
     clamp,
@@ -19,6 +19,7 @@ const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
 const EDGE_TRIGGER_PX = 36;
 const EDGE_DELAY_US = 100_000;      // 100 ms checked inside Clutter.Timeline new-frame tick
 const EDGE_MAX_SPEED = 1500;        // px/s in logical strip coordinates
+const DROP_INDICATOR_DURATION_MS = 110;
 
 const windowTrackIds = new WeakMap();
 let nextWindowTrackId = 1;
@@ -290,7 +291,7 @@ export class StripDragFeedback {
                 indicator.opacity = 0;
                 indicator.ease({
                     opacity: 255,
-                    duration: 110,
+                    duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, NiriDriver.getAnimationSpeed()),
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 });
             } else {
@@ -303,7 +304,7 @@ export class StripDragFeedback {
                 width,
                 height,
                 opacity: 255,
-                duration: 110,
+                duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, NiriDriver.getAnimationSpeed()),
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         }

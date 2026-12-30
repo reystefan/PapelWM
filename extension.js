@@ -74,11 +74,23 @@ export default class PapelWM extends Extension {
     ];
 
     #userStylesheet = null;
+    #gsettings = null;
+    #animationSpeedSignalId = 0;
 
     enable() {
         console.debug('#PapelWM enabled');
         this.enableUserConfig();
         this.enableUserStylesheet();
+
+        this.#gsettings = this.getSettings();
+        const syncAnimationSpeed = () => {
+            NiriAnimator.driver.setAnimationSpeed(this.#gsettings.get_double('animation-speed'));
+        };
+        syncAnimationSpeed();
+        this.#animationSpeedSignalId = this.#gsettings.connect(
+            'changed::animation-speed',
+            syncAnimationSpeed
+        );
 
         WindowState.setPurgeScheduler(callback => {
             let id = GLib.idle_add(GLib.PRIORITY_LOW, () => {
@@ -138,6 +150,11 @@ export default class PapelWM extends Extension {
 
     disable() {
         console.debug('#PapelWM disabled');
+        if (this.#gsettings && this.#animationSpeedSignalId) {
+            this.#gsettings.disconnect(this.#animationSpeedSignalId);
+            this.#animationSpeedSignalId = 0;
+        }
+        this.#gsettings = null;
         this.prepareForDisable();
         [...this.modules].reverse().forEach(m => {
             if (m['disable']) {

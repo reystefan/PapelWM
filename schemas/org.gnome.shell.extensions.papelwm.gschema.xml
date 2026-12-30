@@ -476,10 +476,6 @@
           <default>''</default>
           <summary>The background color</summary>
       </key>
-      <key type="s" name="directory">
-          <default>''</default>
-          <summary>Affect various integrations. An empty string means use PWD. (usually ~)</summary>
-      </key>
   </schema>
 
   <schema id="org.gnome.shell.extensions.papelwm.workspacelist"
@@ -490,11 +486,6 @@
   </schema>
 
   <schema id="org.gnome.shell.extensions.papelwm" path="/org/gnome/shell/extensions/papelwm/">
-    <key type="s" name="last-used-display-server">
-        <default>''</default>
-        <summary>Saves the last display server used for PapelWM (Wayland / X11)</summary>
-    </key>
-
     <key type="i" name="prefs-selected-workspace">
         <range min="-1" max="1000"/>
         <default>-1</default>
@@ -734,9 +725,10 @@
       <summary>Enables mouse scrolling on topbar to switch window (left/right)</summary>
     </key>
 
-    <key type="d" name="animation-time">
-        <default>0.25</default>
-        <summary>Duration of animations in seconds</summary>
+    <key type="d" name="animation-speed">
+        <range min="0.25" max="3.0"/>
+        <default>1.0</default>
+        <summary>Animation speed multiplier for springs and transitions (0.25 to 3.0)</summary>
     </key>
 
     <key type="i" name="drift-speed">
@@ -747,21 +739,6 @@
     <key type="i" name="drag-drift-speed">
         <default>2</default>
         <summary>Drift speed (px/ms) when mouse is at edge of monitor when dragging windows</summary>
-    </key>
-
-    <key type="d" name="overview-max-window-scale">
-        <default>0.95</default>
-        <summary>Sets the maximum window scale (compared to actual window size) of Gnome overview windows</summary>
-    </key>
-
-    <key type="i" name="overview-min-windows-per-row">
-        <default>5</default>
-        <summary>Sets the minimum number or windows per row before adding a new window row</summary>
-    </key>
-
-    <key type="i" name="overview-ensure-viewport-animation">
-        <default>1</default>
-        <summary>Sets the animation when exiting GNOME overview and ensuring selected window is in view. 0:NONE, 1:TRANSLATE, 2:FADE</summary>
     </key>
 
     <key type="b" name="overview-adaptive-zoom">

@@ -136,7 +136,7 @@ export const LiveAltTab = GObject.registerClass({
 
             Main.uiGroup.insert_child_above(fog, global.window_group);
             Easer.addEase(fog, {
-                time: Settings.prefs.animation_time,
+                time: Utils.getAuxAnimationTime(),
                 opacity: 100,
             });
             this.fog = fog;
@@ -247,7 +247,7 @@ export const LiveAltTab = GObject.registerClass({
                 const entry = { fog, clone, space };
                 pendingFadeOuts.add(entry);
                 Easer.addEase(fog, {
-                    time: Settings.prefs.animation_time,
+                    time: Utils.getAuxAnimationTime(),
                     opacity: 0,
                     onStopped: () => cleanupFadeOut(entry, true),
                 });

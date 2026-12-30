@@ -18,7 +18,11 @@ import {
     isGeometryConverged,
     hasCommittedWindowGeometry,
 } from './windowStabilizerGuards.js';
-import { animationsAllowed } from '../niri/animator.js';
+import {
+    animationsAllowed,
+    driver as NiriDriver,
+    scaleDurationMs,
+} from '../niri/animator.js';
 import * as Navigator from '../tiling/navigator.js';
 import * as Scratch from '../tiling/scratch.js';
 import * as Tiling from '../tiling/tiling.js';
@@ -732,7 +736,7 @@ function revealWindow(rec) {
         opacity: 255,
         scale_x: 1.0,
         scale_y: 1.0,
-        duration: OPEN_ANIMATION_DURATION_MS,
+        duration: scaleDurationMs(OPEN_ANIMATION_DURATION_MS, NiriDriver.getAnimationSpeed()),
         mode: Clutter.AnimationMode.EASE_OUT_EXPO,
         onStopped: isFinished => {
             if (settled)

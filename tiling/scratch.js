@@ -58,7 +58,7 @@ export function easeScratch(metaWindow, targetX, targetY, params = {}) {
     Easer.addEase(metaWindow.get_compositor_private(), {
         x: targetX - dx,
         y: targetY - dy,
-        time: Settings.prefs.animation_time,
+        time: Utils.getAuxAnimationTime(),
         onComplete: () => {
             metaWindow.move_frame(true, targetX, targetY);
             complete();

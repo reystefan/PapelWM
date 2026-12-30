@@ -176,6 +176,41 @@ export class SpringSolver {
 }
 
 export const MAX_FIRST_TICK_SEC = 1.0 / 60.0;
+export const MIN_ANIMATION_SPEED = 0.25;
+export const MAX_ANIMATION_SPEED = 3.0;
+export const DEFAULT_ANIMATION_SPEED = 1.0;
+
+export function clampAnimationSpeed(speed) {
+    if (typeof speed !== 'number' || !Number.isFinite(speed))
+        return DEFAULT_ANIMATION_SPEED;
+    return Math.max(MIN_ANIMATION_SPEED, Math.min(MAX_ANIMATION_SPEED, speed));
+}
+
+export function scaleSpringPreset(preset, speed = DEFAULT_ANIMATION_SPEED) {
+    const s = clampAnimationSpeed(speed);
+    if (s === 1.0)
+        return preset;
+    // Scaling stiffness by s^2 multiplies omega0 = sqrt(k) by s (settling time by 1/s)
+    // while keeping dampingRatio exact and preserving C1 initialVelocity in px/s.
+    return {
+        ...preset,
+        stiffness: preset.stiffness * s * s,
+    };
+}
+
+export function scaleDurationMs(baseMs, speed = DEFAULT_ANIMATION_SPEED) {
+    if (!Number.isFinite(baseMs) || baseMs <= 0)
+        return 0;
+    const s = clampAnimationSpeed(speed);
+    return Math.max(10, Math.round(baseMs / s));
+}
+
+export function scaleDurationSec(baseSec, speed = DEFAULT_ANIMATION_SPEED) {
+    if (!Number.isFinite(baseSec) || baseSec <= 0)
+        return 0;
+    const s = clampAnimationSpeed(speed);
+    return Math.max(0.01, baseSec / s);
+}
 
 export function computeTrackStepSec(deltaUs, firstTick, slowDown = 1.0) {
     let dtSec = Math.max(0.0, deltaUs / 1e6);

@@ -500,7 +500,7 @@ export class MoveGrab {
         let newScale = clone.scale_x * space.actor.scale_x;
         clone.set_scale(newScale, newScale);
 
-        let params = { time: Settings.prefs.animation_time, scale_x: 0.5, scale_y: 0.5, opacity: 240 };
+        let params = { time: Utils.getAuxAnimationTime(), scale_x: 0.5, scale_y: 0.5, opacity: 240 };
         if (center) {
             this.pointerOffset = [0, 0];
             clone.set_pivot_point(0, 0);
@@ -787,7 +787,7 @@ export class MoveGrab {
         let floatingTarget = null;
         let onFloatingSettled = null;
         let params = {
-            time: Settings.prefs.animation_time,
+            time: Utils.getAuxAnimationTime(),
             scale_x: 1,
             scale_y: 1,
             opacity: 255,
@@ -921,7 +921,7 @@ export class MoveGrab {
                 activeEndEases.add(clone);
                 params.x = floatingTarget.x;
                 params.y = floatingTarget.y;
-                params.time = 0.5 * Settings.prefs.animation_time;
+                params.time = Utils.getAuxAnimationTime(0.125);
                 params.onStopped = () => {
                     if (!activeEndEases.delete(clone))
                         return;
@@ -1040,7 +1040,7 @@ export class MoveGrab {
         const raise = () => Utils.actor_raise(zone.actor);
 
         let params = {
-            time: Settings.prefs.animation_time,
+            time: Utils.getAuxAnimationTime(),
             [zone.originProp]: zone.center - zone.marginA,
             [zone.sizeProp]: zone.marginA + zone.marginB,
             onComplete: raise,
@@ -1076,7 +1076,7 @@ export class MoveGrab {
         if (!actor || !this.zoneActors.has(actor))
             return;
         Easer.addEase(actor, {
-            time: Settings.prefs.animation_time,
+            time: Utils.getAuxAnimationTime(),
             [zone.originProp]: zone.center,
             [zone.sizeProp]: 0,
             onComplete: () => {

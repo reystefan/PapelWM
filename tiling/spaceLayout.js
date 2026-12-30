@@ -293,7 +293,7 @@ export function layoutSpace(space, animate = true, options = {}) {
     space._inLayout = true;
 
     const inGrab = host.getInGrab();
-    let time = (!animate || Main.overview.visible) ? 0 : Settings.prefs.animation_time;
+    let time = (!animate || Main.overview.visible) ? 0 : Utils.getAuxAnimationTime();
     const allowOverviewResizes = Main.overview.visible &&
         !Main.overview.closing &&
         !Main.overview.animationInProgress;

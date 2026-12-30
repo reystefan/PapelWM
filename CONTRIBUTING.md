@@ -48,7 +48,7 @@ make check
    - Strict process isolation (`prefs.js` cannot transitively import `Meta`/`Shell`/`Clutter`/`St`/`Cogl` or `resource:///org/gnome/shell/`; `extension.js` cannot transitively import `Gtk`/`Gdk`/`Adw`).
    - EGO compliance checks (no `eval(`, `new Function`, `Mainloop`, `ByteArray`, `ExtensionUtils`, or legacy `imports`).
    - Cross-check between `shared/schema.js`, `metadata.json`, and `schemas/*.gschema.xml`.
-   - Non-blocking soft warning for runtime `.js` modules exceeding 700 lines.
+   - Non-blocking soft warning for runtime `.js` modules exceeding 1200 lines.
 5. `gnome-extensions pack` dry-run validating that required runtime files are bundled and dev/test files or `gschemas.compiled` are excluded.
 6. `node --test tests/unit/*.test.mjs`.
 

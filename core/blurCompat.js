@@ -20,12 +20,16 @@ import {
 import {
     cancelPendingLevel1Fallbacks,
     destroyAllSpaceCaches,
+    destroySpaceCache as destroySpaceCacheEntry,
     disableCacheManager,
     enableCacheManager,
+    syncSpaceBackground as syncSpaceBackgroundCache,
+    syncSpaceMonitor as syncSpaceMonitorCache,
     teardownAllSpaceDelegatedSlots,
 } from './blur/blurCacheManager.js';
 import {
     cancelPendingOverviewSync,
+    clearOverviewBackground,
     clearOverviewEdgeFades,
     destroyAllOverviewBackdrops,
     destroyAllOverviewCaches,
@@ -34,9 +38,21 @@ import {
     handleOverviewHidden,
     hasAnyOverviewBackdrops,
     scheduleOverviewSync,
+    syncOverviewSpaceBackground,
     teardownAllOverviewDelegatedSlots,
     updateOverviewCornerConfigs,
 } from './blur/blurOverview.js';
+import {
+    activateStaticSync,
+    clearStaticSyncBackground,
+    deactivateStaticSync,
+    disableStaticSync,
+    enableStaticSync,
+    handleBmsExtensionStateChanged,
+    scheduleStaticSync,
+    syncStaticMonitor,
+    syncStaticSpaceBackground,
+} from './blur/bmsStaticSync.js';
 import {
     destroyAllDesktopBackdrops,
     destroyAllFloatingBackdrops,
@@ -141,6 +157,13 @@ function syncAllVisibleRestBackdrops() {
     }
 }
 
+function syncRestBackdropsForSpace(space) {
+    if (!isEnabled() || Main.overview.visible || !space)
+        return;
+    for (const w of space.getWindows())
+        syncRestBackdrop(w);
+}
+
 function cancelDeferredWork() {
     if (pendingTripLaterId) {
         global.compositor.get_laters().remove(pendingTripLaterId);
@@ -168,10 +191,13 @@ function deactivateAllForOverview() {
     destroyAllRestBackdrops({ restoreBms: false });
     destroyAllFloatingBackdrops();
     destroyAllOverviewBackdrops({ restoreBms: false });
+    destroyAllOverviewCaches();
     clearOverviewEdgeFades();
     restoreAllSuppressedBlurActors();
-    if (isEnabled())
+    if (isEnabled()) {
         scheduleOverviewSync(null, true);
+        scheduleStaticSync();
+    }
 }
 
 function executeTripTeardown(shouldNotify) {
@@ -179,6 +205,7 @@ function executeTripTeardown(shouldNotify) {
         return;
 
     cancelDeferredWork();
+    deactivateStaticSync();
     destroyAllBackdrops();
     clearOverviewEdgeFades();
     destroyAllSpaceCaches();
@@ -227,6 +254,7 @@ function tripBlurCompat(reason, { deferred = false } = {}) {
  * Inject runtime host lookups from `extension.js` to keep `core/` acyclic.
  * @param {{
  *   getSpaceForWindow: (metaWindow: Meta.Window) => object | null,
+ *   getSpaceForWorkspace: (metaWorkspace: Meta.Workspace) => object | null,
  *   getActiveSpaceForMonitor: (monitorIndex: number) => object | null,
  * } | null} newHost
  */
@@ -267,6 +295,7 @@ export function enable(extension) {
         isEnabled,
         isTripped,
         onTrip,
+        getSpaceForWorkspace: metaWorkspace => host?.getSpaceForWorkspace(metaWorkspace) ?? null,
         getActiveSpaceForMonitor: monitorIndex => host?.getActiveSpaceForMonitor(monitorIndex) ?? null,
     });
     enableDesktop({
@@ -276,9 +305,22 @@ export function enable(extension) {
         getSpaceForWindow: metaWindow => host?.getSpaceForWindow(metaWindow) ?? null,
         getActiveSpaceForMonitor: monitorIndex => host?.getActiveSpaceForMonitor(monitorIndex) ?? null,
     });
+    enableStaticSync({
+        isEnabled,
+        isTripped,
+        onTrip,
+        getSpaceForWindow: metaWindow => host?.getSpaceForWindow(metaWindow) ?? null,
+        getActiveSpaceForMonitor: monitorIndex => host?.getActiveSpaceForMonitor(monitorIndex) ?? null,
+    });
 
     overviewShowingId = Main.overview.connect('showing', () => deactivateAllForOverview());
-    overviewHiddenId = Main.overview.connect('hidden', () => handleOverviewHidden());
+    overviewHiddenId = Main.overview.connect('hidden', () => {
+        handleOverviewHidden();
+        if (isEnabled()) {
+            scheduleStaticSync();
+            syncAllVisibleRestBackdrops();
+        }
+    });
     extensionStateChangedId = Main.extensionManager.connect(
         'extension-state-changed',
         (_mgr, ext) => {
@@ -286,6 +328,13 @@ export function enable(extension) {
                 teardownAllSpaceDelegatedSlots();
                 teardownAllOverviewDelegatedSlots();
                 fallbackTracker.resetLevel1();
+                handleBmsExtensionStateChanged();
+                if (isEnabled()) {
+                    if (Main.overview.visible)
+                        scheduleOverviewSync(null, true);
+                    else
+                        syncAllVisibleRestBackdrops();
+                }
             }
         }
     );
@@ -307,6 +356,7 @@ export function enable(extension) {
                 return;
             if (!gsettings.get_boolean('blur-my-shell-compat')) {
                 cancelDeferredWork();
+                deactivateStaticSync();
                 fallbackTracker.resetLevel1();
                 destroyAllBackdrops();
                 clearOverviewEdgeFades();
@@ -316,6 +366,7 @@ export function enable(extension) {
                 fallbackTracker.resetForReenable();
                 if (gsettings.get_boolean('blur-my-shell-compat-failed'))
                     gsettings.set_boolean('blur-my-shell-compat-failed', false);
+                activateStaticSync();
                 if (Main.overview.visible)
                     scheduleOverviewSync(null, true);
                 else
@@ -360,6 +411,7 @@ export function disable() {
         windowEnteredMonitorId = 0;
     }
 
+    disableStaticSync();
     disableOverview();
     disableDesktop();
     disableCacheManager();
@@ -388,13 +440,57 @@ export function hasAnyBackdrops() {
     return hasAnyDesktopBackdrops() || hasAnyOverviewBackdrops();
 }
 
+/**
+ * Update desktop, Overview, and BMS static blur caches when a Space switches
+ * or finishes loading a background.
+ * @param {object} space
+ */
+export function syncSpaceBackground(space) {
+    syncSpaceBackgroundCache(space);
+    redrawBackdropsForSpace(space);
+    syncOverviewSpaceBackground(space);
+    syncStaticSpaceBackground(space);
+    syncRestBackdropsForSpace(space);
+}
+
+/**
+ * Synchronize BMS Static Blur surfaces for `monitorIndex` when its active Space changes.
+ * @param {number} monitorIndex
+ */
+export function syncActiveSpaceForMonitor(monitorIndex) {
+    if (!isEnabled())
+        return;
+    syncStaticMonitor(monitorIndex);
+    const activeSpace = host?.getActiveSpaceForMonitor(monitorIndex) ?? null;
+    if (activeSpace)
+        syncRestBackdropsForSpace(activeSpace);
+}
+
+/**
+ * Update desktop, Overview, and BMS static blur caches when a Space moves to another monitor.
+ * @param {object} space
+ */
+export function syncSpaceMonitor(space) {
+    syncSpaceMonitorCache(space);
+    if (space?.monitor)
+        syncStaticMonitor(space.monitor.index);
+    if (Main.overview.visible && isEnabled())
+        scheduleOverviewSync(null, true);
+}
+
+/**
+ * Destroy desktop, Overview, and BMS static sync references holding a Space's
+ * Meta.Background before disposal.
+ * @param {object} space
+ */
+export function destroySpaceCache(space) {
+    destroySpaceCacheEntry(space);
+    clearOverviewBackground(space?.metaBackground ?? null);
+    clearStaticSyncBackground(space?.metaBackground ?? null);
+}
+
 export { hasLiveDynamicBlur } from './blur/bmsAdapter.js';
-export {
-    destroySpaceCache,
-    releaseSpaceCache,
-    syncSpaceBackground,
-    syncSpaceMonitor,
-} from './blur/blurCacheManager.js';
+export { releaseSpaceCache } from './blur/blurCacheManager.js';
 export {
     scheduleOverviewSyncForWorkspace,
     setOverviewBackdropEdgeFade,

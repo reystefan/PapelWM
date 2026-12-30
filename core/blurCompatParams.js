@@ -651,6 +651,7 @@ export function normalizeEdgeFadeParams(fade) {
  *   hasExisting: boolean,
  *   sameWorkspace: boolean,
  *   sameMonitor: boolean,
+ *   sameSourceBackground?: boolean,
  *   samePipelineId: boolean,
  *   sameShouldDelegate: boolean,
  *   sameRadius: boolean,
@@ -666,6 +667,7 @@ export function shouldResyncOverviewEntry(state) {
     return !state.hasExisting ||
         !state.sameWorkspace ||
         !state.sameMonitor ||
+        state.sameSourceBackground === false ||
         !state.samePipelineId ||
         !state.sameShouldDelegate ||
         !state.sameRadius ||
@@ -689,5 +691,7 @@ export function needsRestStaticBackdrop(state) {
     if (typeof winMon === 'number' && Number.isInteger(winMon) && winMon >= 0 && winMon !== spaceMon)
         return true;
     const blurMon = state.blurActorMonitorIndex;
-    return typeof blurMon === 'number' && Number.isInteger(blurMon) && blurMon >= 0 && blurMon !== spaceMon;
+    if (typeof blurMon === 'number' && Number.isInteger(blurMon) && blurMon >= 0 && blurMon !== spaceMon)
+        return true;
+    return Boolean(state.spaceUsesCustomBackground) && state.bmsStaticSynced === false;
 }

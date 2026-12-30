@@ -20,6 +20,7 @@ import {
     suppressBmsBlurActor,
 } from './bmsAdapter.js';
 import { ensureSpaceCache, getSpaceCacheSample } from './blurCacheManager.js';
+import { ensureStaticBlurActorSynced } from './bmsStaticSync.js';
 
 let tiledBackdrops = null;
 let restBackdrops = null;
@@ -466,11 +467,19 @@ export function syncRestBackdrop(metaWindow) {
         }
 
         const blurInfo = inspectWindowBlur(metaWindow);
+        const winMon = metaWindow.get_monitor();
+        const bmsStaticSynced = Boolean(
+            blurInfo && !blurInfo.isDynamic && winMon === space.monitor.index &&
+            (blurInfo.blurActorMonitorIndex === null || blurInfo.blurActorMonitorIndex === space.monitor.index) &&
+            ensureStaticBlurActorSynced(blurInfo.blurActor, metaWindow, space)
+        );
         if (!blurInfo || !needsRestStaticBackdrop({
             isDynamic: blurInfo.isDynamic,
-            windowMonitorIndex: metaWindow.get_monitor(),
+            windowMonitorIndex: winMon,
             blurActorMonitorIndex: blurInfo.blurActorMonitorIndex,
             spaceMonitorIndex: space.monitor.index,
+            spaceUsesCustomBackground: Boolean(space.usesCustomBackground),
+            bmsStaticSynced,
         })) {
             destroyRestBackdrop(metaWindow);
             return false;

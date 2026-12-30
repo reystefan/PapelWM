@@ -599,6 +599,7 @@ describe('core/blurCompatParams', () => {
             hasExisting: true,
             sameWorkspace: true,
             sameMonitor: true,
+            sameSourceBackground: true,
             samePipelineId: true,
             sameShouldDelegate: true,
             sameRadius: true,
@@ -612,6 +613,7 @@ describe('core/blurCompatParams', () => {
             'hasExisting',
             'sameWorkspace',
             'sameMonitor',
+            'sameSourceBackground',
             'samePipelineId',
             'sameShouldDelegate',
             'sameRadius',
@@ -725,6 +727,51 @@ describe('core/blurCompatParams', () => {
             blurActorMonitorIndex: 1,
             spaceMonitorIndex: 0,
         }), true);
+
+        // Same-monitor Static Blur on a custom Space background only falls back to restBackdrop
+        // when BMS static sync does not cover the window's StaticBlur actor
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: 0,
+            spaceMonitorIndex: 0,
+            spaceUsesCustomBackground: true,
+            bmsStaticSynced: true,
+        }), false);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: 0,
+            spaceMonitorIndex: 0,
+            spaceUsesCustomBackground: true,
+            bmsStaticSynced: false,
+        }), true);
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: 0,
+            spaceMonitorIndex: 0,
+            spaceUsesCustomBackground: false,
+            bmsStaticSynced: false,
+        }), false);
+        // Monitor mismatch always takes precedence even when bmsStaticSynced is true
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: false,
+            windowMonitorIndex: 1,
+            blurActorMonitorIndex: 1,
+            spaceMonitorIndex: 0,
+            spaceUsesCustomBackground: true,
+            bmsStaticSynced: true,
+        }), true);
+        // Dynamic Blur never falls back to restBackdrop even with custom background
+        assert.equal(needsRestStaticBackdrop({
+            isDynamic: true,
+            windowMonitorIndex: 0,
+            blurActorMonitorIndex: 0,
+            spaceMonitorIndex: 0,
+            spaceUsesCustomBackground: true,
+            bmsStaticSynced: false,
+        }), false);
 
         // Invalid/missing/non-integer spaceMonitorIndex or negative window/blur indices
         assert.equal(needsRestStaticBackdrop(null), false);

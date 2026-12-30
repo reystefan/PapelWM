@@ -21,6 +21,7 @@ import {
     stack_margin,
     FocusModes,
     getMonitorScaleFactor,
+    isCustomSpaceBackground,
     resolveSpaceBackgroundPath,
     snapToPhysicalPixel,
 } from './constants.js';
@@ -169,6 +170,8 @@ export class Space extends Array {
         this._floating = [];
         this._populated = false;
         this._pendingBackgroundLoadedId = 0;
+        this._metaBackgroundLoadedId = 0;
+        this.usesCustomBackground = false;
         this._driftTimeline = null;
         this._driftFrameId = 0;
         this._driftLastTickUs = 0;
@@ -1240,6 +1243,13 @@ border-radius: ${BORDER_WIDTH}px;
 `);
     }
 
+    _disconnectMetaBackgroundLoaded() {
+        if (this.metaBackground && this._metaBackgroundLoadedId) {
+            this.metaBackground.disconnect(this._metaBackgroundLoadedId);
+            this._metaBackgroundLoadedId = 0;
+        }
+    }
+
     updateBackground() {
         if (!this.monitor) {
             return;
@@ -1274,7 +1284,7 @@ border-radius: ${BORDER_WIDTH}px;
             this._pendingBackground = null;
         }
 
-        const path = resolveSpaceBackgroundPath({
+        const bgConfig = {
             workspaceBackground: this.settings.get_string('background'),
             defaultBackground: gsettings.get_string('default-background'),
             useGnomeDefault: gsettings.get_boolean('use-default-background'),
@@ -1282,7 +1292,9 @@ border-radius: ${BORDER_WIDTH}px;
             gnomePictureUriDark: backgroundSettings.get_string('picture-uri-dark'),
             colorScheme: interfaceSettings.get_string('color-scheme'),
             gnomePictureOptions: backgroundSettings.get_string('picture-options'),
-        });
+        };
+        const path = resolveSpaceBackgroundPath(bgConfig);
+        const customBackground = isCustomSpaceBackground(bgConfig);
 
         const newMetaBackground = new Background.Background({
             monitorIndex: this.monitor.index,
@@ -1294,12 +1306,24 @@ border-radius: ${BORDER_WIDTH}px;
 
         if (!this.metaBackground) {
             // First load: switch instantly, nothing to crossfade from
+            this.usesCustomBackground = customBackground;
             this.metaBackground = newMetaBackground;
             this.background.content.set({ background: this.metaBackground });
             if (this.color) {
                 this.metaBackground.set_color(Utils.color_from_string(this.color)[1]);
             }
+            OverviewDnd.syncSpaceBackground(this);
             BlurCompat.syncSpaceBackground(this);
+            if (!newMetaBackground.isLoaded) {
+                this._metaBackgroundLoadedId = newMetaBackground.connect('loaded', () => {
+                    if (this.metaBackground === newMetaBackground && this._metaBackgroundLoadedId) {
+                        newMetaBackground.disconnect(this._metaBackgroundLoadedId);
+                        this._metaBackgroundLoadedId = 0;
+                    }
+                    OverviewDnd.syncSpaceBackground(this);
+                    BlurCompat.syncSpaceBackground(this);
+                });
+            }
             return;
         }
 
@@ -1313,6 +1337,7 @@ border-radius: ${BORDER_WIDTH}px;
 
             if (!this.background || !this.monitor) return; // space was destroyed or monitor detached while loading
 
+            this._disconnectMetaBackgroundLoaded();
             const oldMetaBackground = this.metaBackground;
 
             // Overlay the old background on top so it stays visible during the swap
@@ -1327,11 +1352,13 @@ border-radius: ${BORDER_WIDTH}px;
             this.actor.insert_child_above(oldOverlay, this.background);
 
             // Swap the main background to the new image (hidden under the overlay)
+            this.usesCustomBackground = customBackground;
             this.metaBackground = newMetaBackground;
             this.background.content.set({ background: this.metaBackground });
             if (this.color) {
                 this.metaBackground.set_color(Utils.color_from_string(this.color)[1]);
             }
+            OverviewDnd.syncSpaceBackground(this);
             BlurCompat.syncSpaceBackground(this);
 
             // Fade out the old overlay to reveal the new background beneath
@@ -1712,6 +1739,8 @@ border-radius: ${BORDER_WIDTH}px;
             monitor.height + scale * BORDER_WIDTH * 2);
 
         background.set_size(this.width, this.height);
+        if (Main.overview.visible)
+            OverviewDnd.syncSpaceBackground(this);
         BlurCompat.syncSpaceMonitor(this);
 
         this.cloneClip.set_size(monitor.width, monitor.height);
@@ -1745,6 +1774,8 @@ border-radius: ${BORDER_WIDTH}px;
         Utils.later_remove(this._layoutLaterId);
         this._layoutLaterId = 0;
         WindowState.clearOverviewFocusOverride(this);
+        this._disconnectMetaBackgroundLoaded();
+        OverviewDnd.clearSpaceBackground(this);
         BlurCompat.destroySpaceCache(this);
         this.getWindows().forEach(w => {
             removePaperWMFlags(w);

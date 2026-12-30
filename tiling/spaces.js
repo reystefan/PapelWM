@@ -17,6 +17,7 @@ import {
     resolveWindowWorkspaceTargets,
 } from '../core/sessionSnapshot.js';
 import * as WindowState from '../core/windowState.js';
+import * as BlurCompat from '../core/blurCompat.js';
 import { hasCommittedWindowGeometry } from '../core/windowStabilizerGuards.js';
 import { NIRI_PRESETS } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
@@ -351,6 +352,8 @@ export const Spaces = class Spaces extends Map {
         if (!Main.overview.visible || Main.overview.closing)
             return;
 
+        OverviewDnd.syncOverviewBackgrounds();
+
         this.forEach(space => {
             space.syncWindowFrames();
             const synced = new Set();
@@ -608,6 +611,9 @@ export const Spaces = class Spaces extends Map {
      */
     setMonitors(monitor, space, save = false) {
         this.monitors.set(monitor, space);
+        if (Main.overview.visible)
+            OverviewDnd.syncOverviewBackgrounds();
+        BlurCompat.syncActiveSpaceForMonitor(monitor.index);
         host.getSaveState().update(save);
     }
 
@@ -1432,6 +1438,8 @@ export const Spaces = class Spaces extends Map {
         let space = new Space(workspace, this.spaceContainer, this._initDone);
         this.set(workspace, space);
         this.stack.push(space);
+        if (Main.overview.visible)
+            OverviewDnd.syncSpaceBackground(space);
     }
 
     removeSpace(space) {

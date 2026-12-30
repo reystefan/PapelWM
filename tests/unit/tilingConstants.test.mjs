@@ -19,6 +19,7 @@ import {
     computeClampedSpaceTargetX,
     reconcileColumnHeights,
     resolveSpaceBackgroundPath,
+    isCustomSpaceBackground,
 } from '../../tiling/constants.js';
 
 describe('tiling/constants enums and constants', () => {
@@ -681,5 +682,81 @@ describe('resolveSpaceBackgroundPath', () => {
             defaultBackground: null,
             useGnomeDefault: false,
         }), null);
+    });
+});
+
+describe('isCustomSpaceBackground', () => {
+    const gnomeLight = 'file:///usr/share/backgrounds/gnome-light.png';
+    const gnomeDark = 'file:///usr/share/backgrounds/gnome-dark.png';
+    const customWs = '/home/user/Pictures/ws.png';
+
+    it('returns true when workspace has its own background regardless of useGnomeDefault', () => {
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: customWs,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureOptions: 'zoom',
+        }), true);
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: customWs,
+            useGnomeDefault: false,
+            gnomePictureUri: gnomeLight,
+            gnomePictureOptions: 'zoom',
+        }), true);
+    });
+
+    it('returns true when useGnomeDefault is false (PapelWM default or solid color)', () => {
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: '',
+            useGnomeDefault: false,
+            gnomePictureUri: gnomeLight,
+            gnomePictureOptions: 'zoom',
+        }), true);
+    });
+
+    it('returns false when useGnomeDefault is true and GNOME provides a visible wallpaper URI', () => {
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: '',
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'default',
+            gnomePictureOptions: 'zoom',
+        }), false);
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: '   ',
+            useGnomeDefault: true,
+            gnomePictureUri: '',
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'zoom',
+        }), false);
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: '',
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: '',
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'zoom',
+        }), false);
+    });
+
+    it('returns true when useGnomeDefault is true but GNOME picture-options is none or URI is empty', () => {
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: '',
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureOptions: 'none',
+        }), true);
+        assert.equal(isCustomSpaceBackground({
+            workspaceBackground: '',
+            useGnomeDefault: true,
+            gnomePictureUri: '',
+            gnomePictureUriDark: '',
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'zoom',
+        }), true);
+        assert.equal(isCustomSpaceBackground(), true);
+        assert.equal(isCustomSpaceBackground({}), true);
     });
 });

@@ -10,6 +10,7 @@ import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
 import * as MinimapTheme from './minimapTheme.js';
 import * as OverviewAppDnd from './overviewAppDnd.js';
+import * as OverviewBackground from './overviewBackground.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 import * as OverviewWindowDnd from './overviewWindowDnd.js';
@@ -177,6 +178,18 @@ export function isWindowResizingInOverview(metaWindow) {
 
 export function cancelOverviewResize(metaWindow) {
     OverviewResize.finishForWindow(metaWindow, { rebuildTopology: false });
+}
+
+export function syncOverviewBackgrounds() {
+    OverviewBackground.syncAllCards();
+}
+
+export function syncSpaceBackground(space) {
+    OverviewBackground.syncSpaceBackground(space);
+}
+
+export function clearSpaceBackground(space) {
+    OverviewBackground.clearSpaceBackground(space);
 }
 
 function collectOverviewContainers() {
@@ -547,6 +560,16 @@ export function enable(extension) {
         for (const state of workspaceStates.values())
             state.applyMinimapTheme();
     }, extension.dir.get_child('stylesheet.css'));
+    OverviewBackground.enable({
+        getSpaceForWorkspace: metaWorkspace => host?.getSpaces()?.spaceOf(metaWorkspace) ?? null,
+        getActiveSpaceForMonitor: monitorIndex =>
+            host?.getSpaces()?.getVisibleSpaceForMonitorIndex(monitorIndex) ?? null,
+        registerOverridePrototype: (cls, name, override, scope) =>
+            host?.registerOverridePrototype(cls, name, override, scope),
+        enableOverride: (proto, name) => host?.enableOverride(proto, name),
+        getSavedPrototype: (cls, name) => host?.getSavedPrototype(cls, name),
+        unregisterScope: scope => host?.unregisterScope(scope),
+    });
     OverviewSlotMotion.setHost({ invalidateStripSlots });
     OverviewSlotMotion.enable();
     OverviewResize.setHost({
@@ -600,6 +623,7 @@ export function disable() {
     OverviewAppDnd.disable();
     OverviewResize.disable();
     OverviewSlotMotion.disable();
+    OverviewBackground.disable();
     MinimapTheme.disable();
 
     if (stSettings) {

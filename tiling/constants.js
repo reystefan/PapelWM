@@ -340,3 +340,41 @@ export function resolveSpaceBackgroundPath({
 
     return nonEmptyBackgroundPath(defaultBackground);
 }
+
+/**
+ * Return whether a workspace's effective background diverges from GNOME's global
+ * desktop wallpaper (custom workspace image, PapelWM default image, solid
+ * workspace color, or GNOME picture-options='none'/empty URI).
+ * @param {{
+ *   workspaceBackground?: string | null,
+ *   defaultBackground?: string | null,
+ *   useGnomeDefault?: boolean,
+ *   gnomePictureUri?: string | null,
+ *   gnomePictureUriDark?: string | null,
+ *   colorScheme?: string | null,
+ *   gnomePictureOptions?: string | null,
+ * }} [params]
+ * @returns {boolean}
+ */
+export function isCustomSpaceBackground({
+    workspaceBackground = '',
+    useGnomeDefault = true,
+    gnomePictureUri = '',
+    gnomePictureUriDark = '',
+    colorScheme = 'default',
+    gnomePictureOptions = 'zoom',
+} = {}) {
+    if (nonEmptyBackgroundPath(workspaceBackground))
+        return true;
+
+    if (!useGnomeDefault)
+        return true;
+
+    if (gnomePictureOptions === 'none')
+        return true;
+
+    const gnomePath = colorScheme === 'prefer-dark'
+        ? (nonEmptyBackgroundPath(gnomePictureUriDark) ?? nonEmptyBackgroundPath(gnomePictureUri))
+        : nonEmptyBackgroundPath(gnomePictureUri);
+    return gnomePath === null;
+}

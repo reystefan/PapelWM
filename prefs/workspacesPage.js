@@ -43,9 +43,14 @@ function pickWallpaperFile({ window, cancellable, title, currentPath, onPicked, 
 
     dialog.open(window, cancellable, (source, res) => {
         try {
-            const path = source.open_finish(res)?.get_path();
+            const file = source.open_finish(res);
+            if (!file)
+                return;
+            const path = file.get_path();
             if (path)
                 onPicked(path);
+            else if (onError)
+                onError();
         } catch (error) {
             if (isDialogCancelled(error))
                 return;

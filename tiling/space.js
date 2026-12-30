@@ -26,9 +26,17 @@ import {
 } from './constants.js';
 import { isMaximized, sortWindows } from './windowPredicates.js';
 import {
+    animateDown,
     ensureViewport,
     getDefaultFocusMode,
+    updateSelection,
 } from './viewport.js';
+import {
+    MAX_DRIFT_DT_MS,
+    computeDriftBounds,
+    stepDriftPosition,
+    selectDriftColumn,
+} from './driftMath.js';
 import {
     setFocusMode,
     switchToNextFocusMode,
@@ -73,8 +81,9 @@ let host = null;
  *   getGsettings: () => Gio.Settings | null,
  *   getBackgroundSettings: () => Gio.Settings | null,
  *   getInterfaceSettings: () => Gio.Settings | null,
- *   setDriftTimeout: (timeout: number | null) => void,
- *   clearDriftTimeout: () => void,
+ *   setActiveDriftSpace: (space: Space) => void,
+ *   clearActiveDriftSpace: (space: Space) => void,
+ *   stopActiveDrift: () => void,
  *   createFocusIcon: (props: object) => St.Widget,
  *   topBarScrollAction: (event: Clutter.Event) => void,
  *   getPanelBoxHeight: () => number,
@@ -90,8 +99,6 @@ let host = null;
  *   finishNavigation: () => void,
  *   getActionDispatcher: (mode: number) => object,
  *   isGliding: () => boolean,
- *   gesturesUpdate: (space: Space, dx: number, dt: number) => void,
- *   gesturesFindTargetWindow: (space: Space, dir: number) => Meta.Window,
  *   gesturesHorizontalScroll: (space: Space, actor: Clutter.Actor, event: Clutter.Event) => boolean,
  * } | null} newHost
  */
@@ -162,6 +169,15 @@ export class Space extends Array {
         this._floating = [];
         this._populated = false;
         this._pendingBackgroundLoadedId = 0;
+        this._driftTimeline = null;
+        this._driftFrameId = 0;
+        this._driftLastTickUs = 0;
+        this._driftX = 0;
+        this._driftSpeed = 0;
+        this._driftDirection = 0;
+        this._driftActionName = null;
+        this._driftDispatcher = null;
+        this._driftKeyReleaseHandler = null;
 
         // default focusMode (can be overriden by saved user pref in Space.init method)
         this.focusMode = FocusModes.DEFAULT;
@@ -286,6 +302,7 @@ export class Space extends Array {
     }
 
     clearMonitor() {
+        this.stopDrift();
         Utils.later_remove(this._layoutLaterId);
         this._layoutLaterId = 0;
         this._layoutQueued = false;
@@ -454,6 +471,7 @@ export class Space extends Array {
     }
 
     hide() {
+        this.stopDrift();
         if (!this._visible)
             return;
         this._visible = false;
@@ -814,33 +832,182 @@ export class Space extends Array {
         switchGlobal(this, direction);
     }
 
-    _drift(dx) {
-        if (dx === 0) {
-            return;
-        }
-        if (this.drifting) {
-            return;
-        }
-        this.drifting = true;
-
-        // stop drifting on key_release
-        host.getActionDispatcher(DispatcherMode.KEYBOARD)
-            .addKeyReleaseCallback(() => {
-                host?.clearDriftTimeout();
-                this.drifting = null;
-            });
-
-        host.clearDriftTimeout();
-        host.setDriftTimeout(GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1, () => {
-            host.gesturesUpdate(this, dx, 1);
-            this.selectedWindow = host.gesturesFindTargetWindow(this, dx < 0 ? -1 : 1);
-            ensureViewport(this.selectedWindow, this);
-            return true;
-        }));
+    get drifting() {
+        return this._driftTimeline !== null;
     }
 
-    driftLeft() { this._drift(-1 * Settings.prefs.drift_speed); }
-    driftRight() { this._drift(Settings.prefs.drift_speed); }
+    stopDrift() {
+        const timeline = this._driftTimeline;
+        if (timeline) {
+            this._driftTimeline = null;
+            if (this._driftFrameId !== 0) {
+                const frameId = this._driftFrameId;
+                this._driftFrameId = 0;
+                timeline.disconnect(frameId);
+            }
+            timeline.stop();
+        }
+
+        if (this._driftDispatcher && this._driftKeyReleaseHandler)
+            this._driftDispatcher.removeKeyReleaseCallback(this._driftKeyReleaseHandler);
+        this._driftDispatcher = null;
+        this._driftKeyReleaseHandler = null;
+
+        this._driftLastTickUs = 0;
+        this._driftSpeed = 0;
+        this._driftDirection = 0;
+        this._driftActionName = null;
+        if (host)
+            host.clearActiveDriftSpace(this);
+    }
+
+    _drift(direction) {
+        const speedMagnitude = Settings.prefs.drift_speed;
+        if (!Number.isFinite(speedMagnitude) || speedMagnitude <= 0 ||
+            this.length === 0 || !this.monitor || Main.overview.visible) {
+            return;
+        }
+
+        const speed = direction * speedMagnitude;
+        const actionName = direction < 0 ? 'drift-left' : 'drift-right';
+
+        if (this._driftTimeline) {
+            this._driftSpeed = speed;
+            this._driftDirection = direction;
+            this._driftActionName = actionName;
+            return;
+        }
+
+        host.stopActiveDrift();
+        Easer.removeEase(this.cloneContainer);
+        this.startAnimate();
+
+        this._driftX = this.cloneContainer.x;
+        this.targetX = this.cloneContainer.x;
+        this._driftSpeed = speed;
+        this._driftDirection = direction;
+        this._driftActionName = actionName;
+        this._driftLastTickUs = GLib.get_monotonic_time();
+
+        if (host.isNavigating()) {
+            const dispatcher = host.getActionDispatcher(DispatcherMode.KEYBOARD);
+            const onKeyRelease = (_event, releasedAction) => {
+                // Ignore stale release of the opposite drift key during roll-over.
+                if ((releasedAction === 'drift-left' || releasedAction === 'drift-right') &&
+                    releasedAction !== this._driftActionName) {
+                    return;
+                }
+                this.stopDrift();
+            };
+            this._driftDispatcher = dispatcher;
+            this._driftKeyReleaseHandler = onKeyRelease;
+            dispatcher.addKeyReleaseCallback(onKeyRelease);
+        }
+
+        host.setActiveDriftSpace(this);
+
+        this._driftTimeline = new Clutter.Timeline({
+            actor: global.stage,
+            duration: 1000,
+            repeat_count: -1,
+        });
+        this._driftFrameId = this._driftTimeline.connect('new-frame', () => this._tickDrift());
+        this._driftTimeline.start();
+    }
+
+    _tickDrift() {
+        if (!this.signals || !this.monitor || !this.cloneContainer ||
+            this.length === 0 || Main.overview.visible) {
+            this.stopDrift();
+            return;
+        }
+
+        const nowUs = GLib.get_monotonic_time();
+        const dtMs = (nowUs - this._driftLastTickUs) / 1000;
+        this._driftLastTickUs = nowUs;
+
+        const workArea = this.workArea();
+        const columns = [];
+        for (let i = 0; i < this.length; i++) {
+            const column = this[i];
+            const firstClone = column.find(w => w.clone)?.clone;
+            if (!firstClone)
+                continue;
+            const width = column.reduce(
+                (maxW, w) => Math.max(maxW, w.clone ? w.clone.width : 0),
+                firstClone.width
+            );
+            columns.push({
+                index: i,
+                targetX: firstClone.targetX,
+                width,
+            });
+        }
+
+        const bounds = computeDriftBounds({
+            columns,
+            workAreaX: workArea.x,
+            workAreaWidth: workArea.width,
+            focusMode: this.focusMode,
+            horizontalMargin: Settings.prefs.horizontal_margin,
+        });
+        if (!bounds) {
+            this.stopDrift();
+            return;
+        }
+
+        const nextX = stepDriftPosition({
+            currentX: this._driftX,
+            speedPxPerMs: this._driftSpeed,
+            dtMs,
+            bounds,
+            maxDtMs: MAX_DRIFT_DT_MS,
+        });
+        this._driftX = nextX;
+
+        const scaleFactor = getMonitorScaleFactor(this.monitor, Main.layoutManager.monitors);
+        const snappedX = snapToPhysicalPixel(nextX, scaleFactor);
+        this.cloneContainer.x = snappedX;
+        this.targetX = snappedX;
+
+        const currentSpaceColIndex = this.selectedWindow ? this.indexOf(this.selectedWindow) : -1;
+        const currentColumnPos = currentSpaceColIndex !== -1
+            ? columns.findIndex(col => col.index === currentSpaceColIndex)
+            : -1;
+        const nextColumnPos = selectDriftColumn({
+            columns,
+            targetX: snappedX,
+            workAreaX: workArea.x,
+            workAreaWidth: workArea.width,
+            direction: this._driftDirection,
+            currentColIndex: currentColumnPos,
+            focusMode: this.focusMode,
+        });
+        if (nextColumnPos < 0 || nextColumnPos >= columns.length)
+            return;
+
+        const nextSpaceColIndex = columns[nextColumnPos].index;
+        const column = this[nextSpaceColIndex];
+        let nextSelected;
+        if (this.selectedWindow && column.includes(this.selectedWindow)) {
+            nextSelected = this.selectedWindow;
+        } else {
+            const stacked = sortWindows(this, column);
+            nextSelected = stacked[stacked.length - 1] ?? column[0];
+        }
+
+        if (nextSelected && nextSelected !== this.selectedWindow) {
+            const prevSelected = this.selectedWindow;
+            if (prevSelected?.fullscreen && !nextSelected.fullscreen)
+                animateDown(prevSelected);
+            this.selectedWindow = nextSelected;
+            updateSelection(this, nextSelected);
+            this.emit('select');
+        }
+    }
+
+    driftLeft() { this._drift(-1); }
+    driftRight() { this._drift(1); }
 
     /**
      * Return the x position of the visible element of this window.
@@ -1572,6 +1739,7 @@ border-radius: ${BORDER_WIDTH}px;
     }
 
     destroy() {
+        this.stopDrift();
         Utils.later_remove(this._overviewHiddenLaterId);
         this._overviewHiddenLaterId = 0;
         Utils.later_remove(this._layoutLaterId);

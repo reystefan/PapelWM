@@ -142,8 +142,15 @@ let gsettings, backgroundSettings, interfaceSettings;
 let displayConfig;
 let saveState;
 let startupTimeoutId, timerId, fullscreenStartTimeout, stackSlurpTimeout, workspaceChangeTimeouts;
-let driftTimeout, initIdleLaterId, activeLaters;
+let activeDriftSpace, initIdleLaterId, activeLaters;
 let workspaceSettings;
+
+export function stopActiveDrift() {
+    const driftingSpace = activeDriftSpace;
+    activeDriftSpace = null;
+    if (driftingSpace)
+        driftingSpace.stopDrift();
+}
 
 function scheduleLater(type, callback) {
     if (!activeLaters)
@@ -242,11 +249,16 @@ function wireSubmoduleHosts() {
         getGsettings: () => gsettings,
         getBackgroundSettings: () => backgroundSettings,
         getInterfaceSettings: () => interfaceSettings,
-        setDriftTimeout: timeout => { driftTimeout = timeout; },
-        clearDriftTimeout: () => {
-            Utils.timeout_remove(driftTimeout);
-            driftTimeout = null;
+        setActiveDriftSpace: space => {
+            if (activeDriftSpace && activeDriftSpace !== space)
+                activeDriftSpace.stopDrift();
+            activeDriftSpace = space;
         },
+        clearActiveDriftSpace: space => {
+            if (activeDriftSpace === space)
+                activeDriftSpace = null;
+        },
+        stopActiveDrift,
         createFocusIcon: props => new Topbar.FocusIcon(props),
         topBarScrollAction: event => Topbar.topBarScrollAction(event),
         getPanelBoxHeight: () => Main.layoutManager.panelBox.height,
@@ -262,8 +274,6 @@ function wireSubmoduleHosts() {
         finishNavigation: () => Navigator.finishNavigation(),
         getActionDispatcher: mode => Navigator.getActionDispatcher(mode),
         isGliding: () => Gestures.gliding,
-        gesturesUpdate: (space, dx, dt) => Gestures.update(space, dx, dt),
-        gesturesFindTargetWindow: (space, dir) => Gestures.findTargetWindow(space, dir),
         gesturesHorizontalScroll: (space, actor, event) => Gestures.horizontalScroll(space, actor, event),
     });
     setSpacesHost({
@@ -321,13 +331,13 @@ function cancelPendingAsyncWork() {
     workspaceChangeTimeouts?.forEach(t => Utils.timeout_remove(t));
     if (workspaceChangeTimeouts)
         workspaceChangeTimeouts.length = 0;
-    Utils.timeout_remove(driftTimeout);
-    driftTimeout = null;
+    stopActiveDrift();
     displayConfig?.cancelPending();
     if (spaces) {
         Utils.later_remove(spaces._monitorsRestoreLaterId);
         spaces._monitorsRestoreLaterId = 0;
         spaces.forEach(space => {
+            space.stopDrift();
             Utils.later_remove(space._overviewHiddenLaterId);
             space._overviewHiddenLaterId = 0;
             Utils.later_remove(space._layoutLaterId);

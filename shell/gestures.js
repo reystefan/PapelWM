@@ -232,6 +232,9 @@ export function disable() {
     smoothedVx = 0;
     lastSwipeUs = 0;
     pendingDx = 0;
+    dxs = [];
+    dts = [];
+    start = undefined;
 }
 
 export function gestureEnabled() {
@@ -492,10 +495,10 @@ export function done(space, event = null) {
 }
 
 /**
- * Finds a target window given a space and direction (-1 is left, 1 is right)
+ * Finds a target window given a space and scroll direction.
  * @param {Tiling.Space} space
- * @param {Boolean} direction
- * @returns
+ * @param {boolean} direction - `true` when scrolling right, `false` when scrolling left.
+ * @returns {Meta.Window | undefined}
  */
 export function findTargetWindow(space, direction) {
     let selected = space.selectedWindow?.clone;

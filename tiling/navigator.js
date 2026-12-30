@@ -82,6 +82,10 @@ class ActionDispatcher {
         this.actor = Tiling.spaces.spaceContainer;
         this.actor.reactive = true;
         this.navigator = getNavigator();
+        this.keyPressCallbacks = [];
+        this.keyReleaseCallbacks = new Set();
+        this._noModsTimeoutId = null;
+        this._doActionTimeout = null;
 
         if (grab) {
             return;
@@ -98,12 +102,6 @@ class ActionDispatcher {
         });
         this.signals.connect(this.actor, 'key-press-event', this._keyPressEvent.bind(this));
         this.signals.connect(this.actor, 'key-release-event', this._keyReleaseEvent.bind(this));
-
-        this.keyPressCallbacks = [];
-        this.keyReleaseCallbacks = [];
-
-        this._noModsTimeoutId = null;
-        this._doActionTimeout = null;
     }
 
     /**
@@ -116,11 +114,19 @@ class ActionDispatcher {
     }
 
     /**
-     * Adds a signal to this dispatcher.  Will be destroyed when this
-     * dispatcher is destroyed.
+     * Adds a key-release callback to this dispatcher.
+     * Cleared when this dispatcher is destroyed.
      */
     addKeyReleaseCallback(handler) {
-        this.keyReleaseCallbacks.push(handler);
+        this.keyReleaseCallbacks.add(handler);
+        return this;
+    }
+
+    /**
+     * Removes a previously registered key-release callback.
+     */
+    removeKeyReleaseCallback(handler) {
+        this.keyReleaseCallbacks.delete(handler);
         return this;
     }
 
@@ -192,6 +198,7 @@ class ActionDispatcher {
         // https://github.com/paperwm/PaperWM/issues/70
         if (keysym === Clutter.KEY_Escape) {
             this._destroy = true;
+            Tiling.stopActiveDrift();
             getNavigator().accept();
             getNavigator().destroy();
             return Clutter.EVENT_STOP;
@@ -204,6 +211,7 @@ class ActionDispatcher {
 
     _keyReleaseEvent(_actor, event) {
         if (this._destroy) {
+            Tiling.stopActiveDrift();
             dismissDispatcher(DispatcherMode.KEYBOARD);
             return Clutter.EVENT_STOP;
         }
@@ -213,14 +221,22 @@ class ActionDispatcher {
                 let [, , mods] = global.get_pointer();
                 let state = mods & this._modifierMask;
 
-                if (state === 0)
+                if (state === 0) {
                     this._finish(event.get_time());
+                    return Clutter.EVENT_STOP;
+                }
             } else {
                 this._resetNoModsTimeout();
             }
         }
 
-        this.keyReleaseCallbacks.forEach(callback => callback());
+        const actionId = global.display.get_keybinding_action(
+            event.get_key_code(),
+            event.get_state()
+        );
+        const actionName = Keybindings.byId(actionId)?.name ?? null;
+        for (const callback of [...this.keyReleaseCallbacks])
+            callback(event, actionName);
         return Clutter.EVENT_STOP;
     }
 
@@ -229,6 +245,11 @@ class ActionDispatcher {
         let space = Tiling.spaces.selectedSpace;
         let metaWindow = space.selectedWindow;
         const nav = getNavigator();
+
+        const isDriftAction = action &&
+            (action.name === 'drift-left' || action.name === 'drift-right');
+        if ((mutterActionId === Meta.KeyBindingAction.MINIMIZE || action) && !isDriftAction)
+            Tiling.stopActiveDrift();
 
         if (mutterActionId === Meta.KeyBindingAction.MINIMIZE) {
             metaWindow.minimize();
@@ -269,6 +290,7 @@ class ActionDispatcher {
     }
 
     _finish(_timestamp) {
+        Tiling.stopActiveDrift();
         let nav = getNavigator();
         nav.accept();
         !this._destroy && nav.destroy();
@@ -283,9 +305,12 @@ class ActionDispatcher {
     }
 
     destroy() {
+        Tiling.stopActiveDrift();
         if (dispatcher === this) {
             dispatcher = null;
         }
+        this.keyPressCallbacks.length = 0;
+        this.keyReleaseCallbacks.clear();
         Utils.timeout_remove(this._noModsTimeoutId);
         this._noModsTimeoutId = null;
         Utils.timeout_remove(this._doActionTimeout);
@@ -421,6 +446,7 @@ class NavigatorClass {
     }
 
     destroy() {
+        Tiling.stopActiveDrift();
         if (this.takeHint) {
             Utils.Easer.removeEase(this.takeHint);
             this.takeHint.destroy();

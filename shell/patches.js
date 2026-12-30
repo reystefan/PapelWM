@@ -266,9 +266,8 @@ export function setupOverrides() {
     });
 
     /**
-     * Used on overview layout.  UnalignedLayoutStrategy is not exported in Gnome 45, and hence
-     * we need to override this function and call PaperWM customised UnalignedLayoutStrategy found
-     * in overlayout.js.
+     * Select StripLayoutStrategy (or the customized UnalignedLayoutStrategy fallback in
+     * overview/overviewLayout.js / overview/unalignedLayout.js) for Overview workspaces.
      */
     registerOverridePrototype(Workspace.WorkspaceLayout, '_createBestLayout', function(area) {
         // Delegate non-Workspace subclasses (e.g. ScreenshotUI's UIWindowSelectorLayout) to native layout

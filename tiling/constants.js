@@ -296,3 +296,47 @@ export function computeClampedSpaceTargetX({
     const maxTargetX = workAreaX + extraMargin;
     return Math.max(minTargetX, Math.min(targetX, maxTargetX));
 }
+
+function nonEmptyBackgroundPath(value) {
+    return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+/**
+ * Resolve the effective background path/URI for a workspace, or `null` when
+ * the workspace should fall back to its solid color.
+ * @param {{
+ *   workspaceBackground?: string | null,
+ *   defaultBackground?: string | null,
+ *   useGnomeDefault?: boolean,
+ *   gnomePictureUri?: string | null,
+ *   gnomePictureUriDark?: string | null,
+ *   colorScheme?: string | null,
+ *   gnomePictureOptions?: string | null,
+ * }} [params]
+ * @returns {string | null}
+ */
+export function resolveSpaceBackgroundPath({
+    workspaceBackground = '',
+    defaultBackground = '',
+    useGnomeDefault = true,
+    gnomePictureUri = '',
+    gnomePictureUriDark = '',
+    colorScheme = 'default',
+    gnomePictureOptions = 'zoom',
+} = {}) {
+    const customWorkspacePath = nonEmptyBackgroundPath(workspaceBackground);
+    if (customWorkspacePath)
+        return customWorkspacePath;
+
+    if (useGnomeDefault) {
+        if (gnomePictureOptions === 'none')
+            return null;
+        if (colorScheme === 'prefer-dark') {
+            return nonEmptyBackgroundPath(gnomePictureUriDark) ??
+                nonEmptyBackgroundPath(gnomePictureUri);
+        }
+        return nonEmptyBackgroundPath(gnomePictureUri);
+    }
+
+    return nonEmptyBackgroundPath(defaultBackground);
+}

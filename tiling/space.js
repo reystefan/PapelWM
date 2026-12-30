@@ -21,6 +21,7 @@ import {
     stack_margin,
     FocusModes,
     getMonitorScaleFactor,
+    resolveSpaceBackgroundPath,
     snapToPhysicalPixel,
 } from './constants.js';
 import { isMaximized, sortWindows } from './windowPredicates.js';
@@ -1106,21 +1107,21 @@ border-radius: ${BORDER_WIDTH}px;
             this._pendingBackground = null;
         }
 
-        let path = this.settings.get_string('background') || Settings.prefs.default_background;
-        let useDefault = gsettings.get_boolean('use-default-background');
-        if (!path && useDefault) {
-            if (interfaceSettings.get_string("color-scheme") === "prefer-dark") {
-                path = backgroundSettings.get_string("picture-uri-dark");
-            } else {
-                path = backgroundSettings.get_string("picture-uri");
-            }
-        }
+        const path = resolveSpaceBackgroundPath({
+            workspaceBackground: this.settings.get_string('background'),
+            defaultBackground: gsettings.get_string('default-background'),
+            useGnomeDefault: gsettings.get_boolean('use-default-background'),
+            gnomePictureUri: backgroundSettings.get_string('picture-uri'),
+            gnomePictureUriDark: backgroundSettings.get_string('picture-uri-dark'),
+            colorScheme: interfaceSettings.get_string('color-scheme'),
+            gnomePictureOptions: backgroundSettings.get_string('picture-options'),
+        });
 
         const newMetaBackground = new Background.Background({
             monitorIndex: this.monitor.index,
             layoutManager: Main.layoutManager,
             settings: backgroundSettings,
-            file: Gio.File.new_for_commandline_arg(path),
+            file: path ? Gio.File.new_for_commandline_arg(path) : null,
             style: backgroundSettings.get_enum('picture-options'),
         });
 

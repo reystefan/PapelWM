@@ -18,6 +18,7 @@ import {
     computeMonitorSafeResizeOrigin,
     computeClampedSpaceTargetX,
     reconcileColumnHeights,
+    resolveSpaceBackgroundPath,
 } from '../../tiling/constants.js';
 
 describe('tiling/constants enums and constants', () => {
@@ -527,5 +528,158 @@ describe('computeClampedSpaceTargetX', () => {
             workAreaX: 0,
             workAreaWidth: 0,
         }), -123);
+    });
+});
+
+describe('resolveSpaceBackgroundPath', () => {
+    const gnomeLight = 'file:///usr/share/backgrounds/gnome-light.jxl';
+    const gnomeDark = 'file:///usr/share/backgrounds/gnome-dark.jxl';
+    const papelDefault = '/home/user/Pictures/papelwm-default.png';
+    const workspaceCustom = '/home/user/Pictures/ws-custom.jpg';
+
+    it('prioritizes workspaceBackground over GNOME default, defaultBackground, and picture-options none', () => {
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: workspaceCustom,
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'none',
+        }), workspaceCustom);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: workspaceCustom,
+            defaultBackground: papelDefault,
+            useGnomeDefault: false,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'default',
+            gnomePictureOptions: 'zoom',
+        }), workspaceCustom);
+    });
+
+    it('ignores defaultBackground when useGnomeDefault is true and follows color-scheme', () => {
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: '',
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'default',
+            gnomePictureOptions: 'zoom',
+        }), gnomeLight);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: '   ',
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'prefer-light',
+            gnomePictureOptions: 'scaled',
+        }), gnomeLight);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: '',
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'zoom',
+        }), gnomeDark);
+    });
+
+    it('falls back from gnomePictureUriDark to gnomePictureUri under prefer-dark, or null if both empty', () => {
+        assert.equal(resolveSpaceBackgroundPath({
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: '',
+            colorScheme: 'prefer-dark',
+        }), gnomeLight);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: '  \t ',
+            colorScheme: 'prefer-dark',
+        }), gnomeLight);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: '',
+            gnomePictureUriDark: '',
+            colorScheme: 'prefer-dark',
+        }), null);
+    });
+
+    it('returns null when useGnomeDefault is true and gnomePictureOptions is none', () => {
+        assert.equal(resolveSpaceBackgroundPath({
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'default',
+            gnomePictureOptions: 'none',
+        }), null);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            defaultBackground: papelDefault,
+            useGnomeDefault: true,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'none',
+        }), null);
+    });
+
+    it('uses defaultBackground when useGnomeDefault is false, returning null when empty or whitespace', () => {
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: '',
+            defaultBackground: papelDefault,
+            useGnomeDefault: false,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+            colorScheme: 'prefer-dark',
+            gnomePictureOptions: 'none',
+        }), papelDefault);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: '',
+            defaultBackground: '',
+            useGnomeDefault: false,
+            gnomePictureUri: gnomeLight,
+            gnomePictureUriDark: gnomeDark,
+        }), null);
+
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: ' ',
+            defaultBackground: '  \n ',
+            useGnomeDefault: false,
+            gnomePictureUri: gnomeLight,
+        }), null);
+    });
+
+    it('handles missing, null, or whitespace inputs safely without throwing', () => {
+        assert.equal(resolveSpaceBackgroundPath(), null);
+        assert.equal(resolveSpaceBackgroundPath({}), null);
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: null,
+            defaultBackground: null,
+            useGnomeDefault: true,
+            gnomePictureUri: null,
+            gnomePictureUriDark: null,
+            colorScheme: null,
+            gnomePictureOptions: null,
+        }), null);
+        assert.equal(resolveSpaceBackgroundPath({
+            workspaceBackground: undefined,
+            defaultBackground: null,
+            useGnomeDefault: false,
+        }), null);
     });
 });

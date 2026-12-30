@@ -237,6 +237,7 @@ export function enable(extension, hostCallbacks) {
             source,
             currentWorkspace: null,
         };
+        host.onDragStarted(null);
     });
 
     signals.connect(Main.overview, 'item-drag-cancelled', () => clearActiveDrag(false));
@@ -294,6 +295,33 @@ export function getActiveAppDrag() {
     return activeAppDrag;
 }
 
+export function clearCurrentWorkspace() {
+    if (activeAppDrag)
+        activeAppDrag.currentWorkspace = null;
+}
+
+/**
+ * Lazily initialize app drag state from a DND drag source (for docks that skip item-drag-begin).
+ * @param {object} source
+ * @returns {boolean}
+ */
+export function ensureAppDragFromSource(source) {
+    if (!isFeatureEnabled())
+        return false;
+    const app = getLaunchableApp(source);
+    if (!app)
+        return false;
+    if (!activeAppDrag || activeAppDrag.source !== source) {
+        activeAppDrag = {
+            app,
+            appId: app.get_id(),
+            source,
+            currentWorkspace: null,
+        };
+    }
+    return true;
+}
+
 /**
  * Clear only the active drag and its visual feedback, preserving pending queued drops
  * so slow apps still land in their chosen slot after closing Overview.
@@ -306,6 +334,7 @@ export function clearActiveDrag(immediate = false) {
     activeAppDrag = null;
     if (prevWs)
         clearWorkspaceFeedback(prevWs, immediate);
+    host?.onDragEnded(immediate);
 }
 
 export function onDragMotionTargetChanged(hoveredWorkspace) {
@@ -326,13 +355,15 @@ export function handleDragOver(workspace, source, _actor, _x, _y, _time) {
     // Lazy-init supports third-party docks (e.g. Dash to Dock) that skip item-drag-begin.
     if (activeAppDrag?.currentWorkspace && activeAppDrag.currentWorkspace !== workspace)
         clearWorkspaceFeedback(activeAppDrag.currentWorkspace, false);
-    if (!activeAppDrag || activeAppDrag.source !== source) {
+    const isNewDrag = !activeAppDrag || activeAppDrag.source !== source;
+    if (isNewDrag) {
         activeAppDrag = {
             app,
             appId: app.get_id(),
             source,
             currentWorkspace: workspace,
         };
+        host.onDragStarted(workspace);
     } else {
         activeAppDrag.currentWorkspace = workspace;
     }
@@ -350,7 +381,6 @@ export function handleDragOver(workspace, source, _actor, _x, _y, _time) {
     if (!ok)
         return DND.DragMotionResult.NO_DROP;
 
-    state.updateEdgeAutoScroll(xWs, stageX, stageY);
     const dropTarget = host.resolveDropTarget(state, xWs, yWs);
     state.setDropTarget(dropTarget);
 
@@ -380,6 +410,7 @@ export function acceptDrop(workspace, source, actor, x, y, time, origAcceptDrop)
     if (activeAppDrag?.currentWorkspace && activeAppDrag.currentWorkspace !== workspace)
         clearWorkspaceFeedback(activeAppDrag.currentWorkspace, false);
     activeAppDrag = null;
+    host.onDragEnded(false);
     state.unfreezeZoom();
     state.syncMinimapInteractivity();
 

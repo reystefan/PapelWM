@@ -13,17 +13,18 @@ import {
     PENDING_INDICATOR_STATIC_OPACITY,
     clamp,
     sameDropTarget,
-    resolveDropTarget,
     resolvePendingDropTarget,
     computeNeighborShifts,
     resolveDropIndicatorPresentation,
     computePendingIndicatorPulseOpacity,
 } from './dropTarget.js';
+import {
+    EDGE_SCROLL_BOUNDS_EPSILON,
+    EDGE_SCROLL_DELAY_US,
+    computeEdgeScrollVelocity,
+} from './edgeScrollMath.js';
 
 const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
-const EDGE_TRIGGER_PX = 36;
-const EDGE_DELAY_US = 100_000;      // 100 ms checked inside Clutter.Timeline new-frame tick
-const EDGE_MAX_SPEED = 1500;        // px/s in logical strip coordinates
 const DROP_INDICATOR_DURATION_MS = 110;
 
 const windowTrackIds = new WeakMap();
@@ -68,11 +69,10 @@ export class StripDragFeedback {
         this._edgeTimeline = null;
         this._edgeFrameId = 0;
         this._edgeDir = 0;
-        this._edgePenetration = 0;
+        this._edgeSpeedFraction = 0;
         this._edgeEnterUs = 0;
         this._edgeLastTickUs = 0;
-        this._lastStageX = 0;
-        this._lastStageY = 0;
+        this._edgeScrollChanged = null;
     }
 
     getIndicatorLayer() {
@@ -552,40 +552,35 @@ export class StripDragFeedback {
         this.dropIndicator.hide();
     }
 
-    updateEdgeAutoScroll(xWs, stageX, stageY) {
-        this._lastStageX = stageX;
-        this._lastStageY = stageY;
+    clearDropTargetForEdgeScroll() {
+        this._stopPendingPulse();
+        const hadTarget = Boolean(this.dropTarget || this._resolvedPendingTarget);
+        this.dropTarget = null;
+        this._resolvedPendingTarget = null;
+        this.hideDropIndicator();
+        if (hadTarget || this._state.windowOffsets.size > 0)
+            this.setNeighborShiftTargets(new Map());
+    }
 
-        const area = this._state.area;
-        if (!this._state.canScroll() || area.width <= EDGE_TRIGGER_PX * 2) {
+    updateExternalEdgeAutoScroll({ dir = 0, speedFraction = 0, onScrollChanged = null } = {}) {
+        if (!this._state.canScroll() || dir === 0 || speedFraction <= 0) {
             this.stopEdgeAutoScroll();
             return;
         }
 
-        const leftBound = area.x + EDGE_TRIGGER_PX;
-        const rightBound = area.x + area.width - EDGE_TRIGGER_PX;
-
-        let dir = 0;
-        let penetration = 0;
-
-        if (xWs < leftBound && this._state.scrollX > this._state.minScrollX) {
-            dir = -1;
-            penetration = clamp((leftBound - xWs) / EDGE_TRIGGER_PX, 0, 1);
-        } else if (xWs > rightBound && this._state.scrollX < this._state.maxScrollX) {
-            dir = 1;
-            penetration = clamp((xWs - rightBound) / EDGE_TRIGGER_PX, 0, 1);
-        }
-
-        if (dir === 0 || penetration <= 0) {
+        if ((dir < 0 && this._state.scrollX <= this._state.minScrollX + EDGE_SCROLL_BOUNDS_EPSILON) ||
+            (dir > 0 && this._state.scrollX >= this._state.maxScrollX - EDGE_SCROLL_BOUNDS_EPSILON)) {
             this.stopEdgeAutoScroll();
             return;
         }
 
-        if (this._edgeDir !== dir) {
-            this._edgeDir = dir;
+        const signDir = dir < 0 ? -1 : 1;
+        if (this._edgeDir !== signDir) {
+            this._edgeDir = signDir;
             this._edgeEnterUs = GLib.get_monotonic_time();
         }
-        this._edgePenetration = penetration;
+        this._edgeSpeedFraction = clamp(speedFraction, 0, 1);
+        this._edgeScrollChanged = onScrollChanged;
 
         if (!this._edgeTimeline) {
             this._edgeLastTickUs = GLib.get_monotonic_time();
@@ -600,13 +595,15 @@ export class StripDragFeedback {
     }
 
     _tickEdgeAutoScroll() {
-        if (!this._host.isDragActive() || !Main.overview.visible || this._edgeDir === 0 || !this._state.workspace) {
+        const onScrollChanged = this._edgeScrollChanged;
+        if (!this._host.isDragActive() || !Main.overview.visible || Main.overview.closing ||
+            this._edgeDir === 0 || !this._state.workspace) {
             this.stopEdgeAutoScroll();
             return;
         }
 
         const nowUs = GLib.get_monotonic_time();
-        if (nowUs - this._edgeEnterUs < EDGE_DELAY_US) {
+        if (nowUs - this._edgeEnterUs < EDGE_SCROLL_DELAY_US) {
             this._edgeLastTickUs = nowUs;
             return;
         }
@@ -614,31 +611,25 @@ export class StripDragFeedback {
         const dt = Math.min(0.05, Math.max(0.001, (nowUs - this._edgeLastTickUs) / 1_000_000));
         this._edgeLastTickUs = nowUs;
 
-        const speed = this._edgeDir * this._edgePenetration * EDGE_MAX_SPEED;
+        const speed = computeEdgeScrollVelocity(this._edgeDir, this._edgeSpeedFraction);
         const nextScroll = clamp(this._state.scrollX + speed * dt, this._state.minScrollX, this._state.maxScrollX);
 
         if (Math.abs(nextScroll - this._state.scrollX) < 0.05) {
             this.stopEdgeAutoScroll();
+            if (onScrollChanged)
+                onScrollChanged();
             return;
         }
 
         this._state.setScrollImmediate(nextScroll);
 
-        // Re-evaluate drop target even while pointer stays still at the card edge
-        const container = this._state.workspace?._container;
-        if (container) {
-            const [ok, xWs, yWs] = container.transform_stage_point(
-                this._lastStageX,
-                this._lastStageY
-            );
-            if (ok) {
-                const target = resolveDropTarget(this._state, xWs, yWs, {
-                    windowGap: Settings.prefs?.window_gap ?? 16,
-                    verticalMargin: Settings.prefs?.vertical_margin ?? 0,
-                });
-                this.setDropTarget(target);
-            }
-        }
+        const hitEdge = (this._edgeDir < 0 && nextScroll <= this._state.minScrollX + EDGE_SCROLL_BOUNDS_EPSILON) ||
+            (this._edgeDir > 0 && nextScroll >= this._state.maxScrollX - EDGE_SCROLL_BOUNDS_EPSILON);
+        if (hitEdge)
+            this.stopEdgeAutoScroll();
+
+        if (onScrollChanged)
+            onScrollChanged();
     }
 
     stopEdgeAutoScroll() {
@@ -653,9 +644,10 @@ export class StripDragFeedback {
             timeline.stop();
         }
         this._edgeDir = 0;
-        this._edgePenetration = 0;
+        this._edgeSpeedFraction = 0;
         this._edgeEnterUs = 0;
         this._edgeLastTickUs = 0;
+        this._edgeScrollChanged = null;
     }
 
     clearDragFeedback(immediate = false) {

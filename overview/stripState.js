@@ -430,8 +430,30 @@ export class WorkspaceStripState {
         this.dragFeedback.schedulePendingDropSync();
     }
 
-    updateEdgeAutoScroll(xWs, stageX, stageY) {
-        this.dragFeedback.updateEdgeAutoScroll(xWs, stageX, stageY);
+    clearDropTargetForEdgeScroll() {
+        this.dragFeedback.clearDropTargetForEdgeScroll();
+    }
+
+    updateExternalEdgeAutoScroll(params) {
+        this.dragFeedback.updateExternalEdgeAutoScroll(params);
+    }
+
+    stopEdgeAutoScroll() {
+        this.dragFeedback.stopEdgeAutoScroll();
+    }
+
+    getWallpaperStageRect() {
+        const bg = this.workspace?._background;
+        if (!bg || !bg.visible || !bg.mapped)
+            return null;
+        const [x, y] = bg.get_transformed_position();
+        const [width, height] = bg.get_transformed_size();
+        if (!Number.isFinite(x) || !Number.isFinite(y) ||
+            !Number.isFinite(width) || !Number.isFinite(height) ||
+            width <= 80 || height <= 80) {
+            return null;
+        }
+        return { x, y, width, height };
     }
 
     clearDragFeedback(immediate = false) {

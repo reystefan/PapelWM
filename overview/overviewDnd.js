@@ -8,6 +8,7 @@ import * as BlurCompat from '../core/blurCompat.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
+import { OverviewEdgeScrollIndicators } from './edgeScrollIndicators.js';
 import * as MinimapTheme from './minimapTheme.js';
 import * as OverviewAppDnd from './overviewAppDnd.js';
 import * as OverviewBackground from './overviewBackground.js';
@@ -39,6 +40,9 @@ let cursorTracker = null;
 /** @type {Map<Workspace.Workspace, WorkspaceStripState> | null} */
 let workspaceStates = null;
 
+/** @type {OverviewEdgeScrollIndicators | null} */
+let edgeScrollIndicators = null;
+
 let host = null;
 
 /**
@@ -58,8 +62,31 @@ const stripHost = {
     getActiveDrag: () => OverviewWindowDnd.getActiveDrag() ?? OverviewAppDnd.getActiveAppDrag(),
     getPointerCoordsAndMods: () => getPointerCoordsAndMods(),
     getMinimapPalette: () => MinimapTheme.getPalette(),
-    onWorkspaceDestroyed: ws => workspaceStates?.delete(ws),
+    onWorkspaceDestroyed: ws => {
+        workspaceStates?.delete(ws);
+        edgeScrollIndicators?.onWorkspaceDestroyed(ws);
+    },
 };
+
+function onDragStarted(preferredWorkspace = null) {
+    edgeScrollIndicators?.onDragStarted(preferredWorkspace);
+}
+
+function onDragEnded(immediate = false) {
+    edgeScrollIndicators?.onDragEnded(immediate);
+}
+
+function handleDragMotionEdgeScroll(dragEvent) {
+    return Boolean(edgeScrollIndicators?.handleDragMotion(dragEvent));
+}
+
+function isPointerInActiveEdgeScrollZone() {
+    return Boolean(edgeScrollIndicators?.isPointerInActiveZone());
+}
+
+function getActiveEdgeScrollWorkspace() {
+    return edgeScrollIndicators?.getActiveWorkspace() ?? null;
+}
 
 /**
  * Evaluate whether Overview strip animations are permitted under GNOME Shell 51 settings.
@@ -349,6 +376,7 @@ function connectSettingsSignals() {
         if (!shouldAnimate()) {
             OverviewResize.finishAll({ rebuildTopology: true });
             OverviewSlotMotion.finishAll();
+            edgeScrollIndicators?.settleMotionNow();
             if (workspaceStates) {
                 for (const st of workspaceStates.values())
                     st.settleMotionNow();
@@ -424,6 +452,8 @@ function registerLayoutOverrides() {
             state.syncEdgeFades(slots);
             state.syncPreviewSizeListeners(slots);
             state.scheduleMinimapSync();
+            if (stripHost.isDragActive())
+                edgeScrollIndicators?.scheduleSync(ws);
             if (state.hasPendingDropTarget())
                 state.schedulePendingDropSync();
             state.flushPendingEnsureWindow();
@@ -486,6 +516,7 @@ function registerOverviewLifecycleSignals() {
     });
 
     signals.connect(Main.overview, 'hiding', () => {
+        onDragEnded(true);
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
         OverviewWindowDnd.clearAllDragStates(true);
@@ -527,6 +558,7 @@ function registerOverviewLifecycleSignals() {
     });
 
     signals.connect(Main.overview, 'hidden', () => {
+        onDragEnded(true);
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
         OverviewWindowDnd.clearAllDragStates(true);
@@ -559,12 +591,22 @@ export function enable(extension) {
     workspaceStates = new Map();
     cursorTracker = global.backend.get_cursor_tracker();
 
-    MinimapTheme.enable(() => {
+    MinimapTheme.enable(palette => {
+        edgeScrollIndicators?.applyTheme(palette);
         if (!workspaceStates)
             return;
         for (const state of workspaceStates.values())
             state.applyMinimapTheme();
     }, extension.dir.get_child('stylesheet.css'));
+    edgeScrollIndicators = new OverviewEdgeScrollIndicators({
+        getWorkspaceStates: () => workspaceStates,
+        getSpaceForWorkspace: metaWorkspace => host?.getSpaces()?.spaceOf(metaWorkspace) ?? null,
+        isPaperStripWorkspace,
+        isDragActive: () => stripHost.isDragActive(),
+        getPointerCoordsAndMods,
+        getMinimapPalette: () => MinimapTheme.getPalette(),
+        laterAdd: (laterType, cb) => Utils.later_add(laterType, cb),
+    });
     OverviewBackground.enable({
         getSpaceForWorkspace: metaWorkspace => host?.getSpaces()?.spaceOf(metaWorkspace) ?? null,
         getActiveSpaceForMonitor: monitorIndex =>
@@ -594,6 +636,8 @@ export function enable(extension) {
         getPointerCoordsAndMods,
         resolveDropTarget,
         isOnlyScratchInOverview: () => extSettings.get_boolean('only-scratch-in-overview'),
+        onDragStarted,
+        onDragEnded,
     });
     OverviewWindowDnd.enable({
         getSpaces: () => host?.getSpaces() ?? null,
@@ -612,6 +656,11 @@ export function enable(extension) {
         installPrototypeOverride,
         getSavedPrototype: (cls, name) => host?.getSavedPrototype(cls, name),
         unregisterScope: scope => host?.unregisterScope(scope),
+        onDragStarted,
+        onDragEnded,
+        handleDragMotionEdgeScroll,
+        isPointerInActiveEdgeScrollZone,
+        getActiveEdgeScrollWorkspace,
     });
 
     connectSettingsSignals();
@@ -629,6 +678,10 @@ export function disable() {
     OverviewResize.disable();
     OverviewSlotMotion.disable();
     OverviewBackground.disable();
+    if (edgeScrollIndicators) {
+        edgeScrollIndicators.destroy();
+        edgeScrollIndicators = null;
+    }
     MinimapTheme.disable();
 
     if (stSettings) {

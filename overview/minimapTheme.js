@@ -85,7 +85,7 @@ function readExternalMinimapOverrides(theme) {
                 continue;
             const overrides = detectUserMinimapOverrides(TEXT_DECODER.decode(bytes));
             if (overrides.track || overrides.window || overrides.viewport ||
-                overrides.tooltip || overrides.tooltipFont) {
+                overrides.tooltip || overrides.tooltipFont || overrides.edgeScroll) {
                 detected.push(overrides);
             }
         } catch {

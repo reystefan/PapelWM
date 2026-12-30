@@ -169,3 +169,23 @@ NOTE: please update `./config/user.css` with any new styles added here.
     height: 6px;
     border-radius: 999px;
 }
+
+/*
+ * Edge auto-scroll indicator colors are applied dynamically by overview/minimapTheme.js
+ * from the active Shell theme's dock surface unless overridden in user.css/custom CSS.
+ */
+.papelwm-overview-edge-scroll {
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 20px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    transition-duration: 120ms;
+}
+
+.papelwm-overview-edge-scroll.active {
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.30);
+}
+
+.papelwm-overview-edge-scroll-icon {
+    -st-icon-style: symbolic;
+}

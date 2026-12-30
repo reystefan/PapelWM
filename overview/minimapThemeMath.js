@@ -361,10 +361,13 @@ export function detectUserMinimapOverrides(cssText) {
         viewport: false,
         tooltip: false,
         tooltipFont: false,
+        edgeScroll: false,
     };
     const activeCss = stripCssComments(cssText);
-    if (!activeCss.includes('.papelwm-overview-minimap'))
+    if (!activeCss.includes('.papelwm-overview-minimap') &&
+        !activeCss.includes('.papelwm-overview-edge-scroll')) {
         return overrides;
+    }
 
     const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
     let match;
@@ -394,6 +397,8 @@ export function detectUserMinimapOverrides(cssText) {
                 overrides.tooltip = true;
             if (hasFont && /\.papelwm-overview-minimap-tooltip(?![a-zA-Z0-9_])/.test(subject))
                 overrides.tooltipFont = true;
+            if ((hasBg || hasBorderColor || hasFg) && /\.papelwm-overview-edge-scroll(?![a-zA-Z0-9_])/.test(subject))
+                overrides.edgeScroll = true;
         }
     }
     return overrides;
@@ -409,6 +414,7 @@ export function mergeMinimapOverrides(overrideList) {
         viewport: false,
         tooltip: false,
         tooltipFont: false,
+        edgeScroll: false,
     };
     if (!Array.isArray(overrideList))
         return merged;
@@ -425,6 +431,8 @@ export function mergeMinimapOverrides(overrideList) {
             merged.tooltip = true;
         if (item.tooltipFont)
             merged.tooltipFont = true;
+        if (item.edgeScroll)
+            merged.edgeScroll = true;
     }
     return merged;
 }
@@ -458,6 +466,7 @@ export function deriveMinimapThemePalette({
         viewport: Boolean(userOverrides?.viewport),
         tooltip: Boolean(userOverrides?.tooltip),
         tooltipFont: Boolean(userOverrides?.tooltipFont),
+        edgeScroll: Boolean(userOverrides?.edgeScroll),
     };
 
     const rawSurface = pickFirstVisibleColor(
@@ -558,6 +567,37 @@ export function deriveMinimapThemePalette({
     );
     const tooltipAccent = ensureAccentContrast(accent, rawTooltipBg, ACCENT_MIN_CONTRAST);
 
+    const rawEdgeDock = pickFirstVisibleColor(
+        [dashBg, ...dashFallbackBgs, ...surfaceFallbackBgs, overviewBg],
+        MIN_VISIBLE_ALPHA
+    ) ?? rawSurface;
+    const edgeDockAlpha = rawEdgeDock.a / 255;
+    const edgeRestAlpha = highContrast
+        ? clamp(Math.max(edgeDockAlpha * 0.80, 0.76), 0.76, 0.88)
+        : clamp(edgeDockAlpha * 0.56, 0.10, 0.56);
+    const edgeActiveAlpha = highContrast
+        ? clamp(Math.max(edgeDockAlpha * 0.92, 0.88), 0.88, 0.96)
+        : clamp(edgeDockAlpha * 0.74, 0.16, 0.74);
+    const effectiveEdgeRgb = blendOverRgba(
+        { ...rawEdgeDock, a: Math.round(edgeRestAlpha * 255) },
+        opaqueSurface
+    );
+    const edgeInk = pickContrastingColor(
+        effectiveEdgeRgb,
+        [dashFg, overviewFg, popupFg, tooltipFg, tooltipFallbackFg],
+        TEXT_MIN_CONTRAST
+    );
+    const edgeBorderRestA = highContrast ? 0.42 : 0.12;
+    const edgeBorderActiveA = highContrast ? 0.68 : 0.24;
+    const edgeIconRestA = highContrast ? 0.95 : 0.80;
+    const edgeIconActiveA = 0.98;
+    const edgeScrollRestBg = rgbaToCss(rawEdgeDock, edgeRestAlpha);
+    const edgeScrollActiveBg = rgbaToCss(rawEdgeDock, edgeActiveAlpha);
+    const edgeScrollRestBorder = rgbaToCss(edgeInk, edgeBorderRestA);
+    const edgeScrollActiveBorder = rgbaToCss(edgeInk, edgeBorderActiveA);
+    const edgeScrollRestIcon = rgbaToCss(edgeInk, edgeIconRestA);
+    const edgeScrollActiveIcon = rgbaToCss(edgeInk, edgeIconActiveA);
+
     const colors = {
         trackRest: trackColor,
         trackExpanded: trackColor,
@@ -569,6 +609,10 @@ export function deriveMinimapThemePalette({
         tooltipBg: rgbaToCss(rawTooltipBg, tooltipAlpha),
         tooltipFg: rgbaToCss(resolvedTooltipFg, 1),
         tooltipDot: rgbaToCss(tooltipAccent, 1),
+        edgeScrollRest: edgeScrollRestBg,
+        edgeScrollActive: edgeScrollActiveBg,
+        edgeScrollIconRest: edgeScrollRestIcon,
+        edgeScrollIconActive: edgeScrollActiveIcon,
     };
 
     const labelFont = overrides.tooltipFont ? null : formatSystemFontCss(systemFont);
@@ -606,6 +650,16 @@ export function deriveMinimapThemePalette({
         },
         viewport: overrides.viewport ? null : `border-color: ${colors.accent};`,
         tooltip: tooltipStyle,
+        edgeScroll: overrides.edgeScroll ? null : {
+            rest: {
+                container: `background-color: ${edgeScrollRestBg}; border-color: ${edgeScrollRestBorder};`,
+                icon: `color: ${edgeScrollRestIcon};`,
+            },
+            active: {
+                container: `background-color: ${edgeScrollActiveBg}; border-color: ${edgeScrollActiveBorder};`,
+                icon: `color: ${edgeScrollActiveIcon};`,
+            },
+        },
     };
 
     const signature = [
@@ -619,10 +673,13 @@ export function deriveMinimapThemePalette({
         colors.tooltipBg,
         colors.tooltipFg,
         colors.tooltipDot,
+        colors.edgeScrollRest,
+        colors.edgeScrollActive,
+        colors.edgeScrollIconRest,
         labelFont ?? '',
         highContrast ? 'hc1' : 'hc0',
         `${overrides.track ? 1 : 0}${overrides.window ? 1 : 0}`,
-        `${overrides.viewport ? 1 : 0}${overrides.tooltip ? 1 : 0}${overrides.tooltipFont ? 1 : 0}`,
+        `${overrides.viewport ? 1 : 0}${overrides.tooltip ? 1 : 0}${overrides.tooltipFont ? 1 : 0}${overrides.edgeScroll ? 1 : 0}`,
     ].join('|');
 
     return {
@@ -669,4 +726,14 @@ export function resolveWindowTileStyle(palette, {
     if (isVisibleInViewport)
         return set.visible;
     return set.base;
+}
+
+/**
+ * Resolve inline CSS strings for the Overview edge auto-scroll indicator container and icon.
+ */
+export function resolveEdgeScrollStyle(palette, { isActive = false } = {}) {
+    const edge = palette?.styles?.edgeScroll;
+    if (!edge)
+        return null;
+    return isActive ? edge.active : edge.rest;
 }

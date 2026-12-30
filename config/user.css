@@ -230,4 +230,23 @@ DEFAULT STYLES ARE PROVIDED BELOW FOR REFERENCE:
     color: #fafafb;
 }
 
+.papelwm-overview-edge-scroll {
+    background-color: rgba(56, 56, 59, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 20px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    transition-duration: 120ms;
+}
+
+.papelwm-overview-edge-scroll.active {
+    background-color: rgba(56, 56, 59, 0.74);
+    border-color: rgba(255, 255, 255, 0.24);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.30);
+}
+
+.papelwm-overview-edge-scroll-icon {
+    -st-icon-style: symbolic;
+    color: rgba(255, 255, 255, 0.80);
+}
+
 */

@@ -13,6 +13,7 @@ import {
     pickContrastingColor,
     relativeLuminance,
     resolveAccentColor,
+    resolveEdgeScrollStyle,
     resolveTrackStyle,
     resolveWindowTileStyle,
     stripCssComments,
@@ -342,6 +343,7 @@ describe('deriveMinimapThemePalette', () => {
             viewport: true,
             tooltip: true,
             tooltipFont: false,
+            edgeScroll: false,
         });
         assert.deepEqual(mergeMinimapOverrides(null), {
             track: false,
@@ -349,6 +351,7 @@ describe('deriveMinimapThemePalette', () => {
             viewport: false,
             tooltip: false,
             tooltipFont: false,
+            edgeScroll: false,
         });
 
         const palette = deriveMinimapThemePalette({
@@ -384,6 +387,7 @@ describe('deriveMinimapThemePalette', () => {
             viewport: false,
             tooltip: false,
             tooltipFont: false,
+            edgeScroll: false,
         });
     });
 
@@ -434,6 +438,7 @@ describe('deriveMinimapThemePalette', () => {
             viewport: false,
             tooltip: false,
             tooltipFont: true,
+            edgeScroll: false,
         });
         const pFontOverride = deriveMinimapThemePalette({
             overviewBg: { r: 34, g: 34, b: 38, a: 255 },
@@ -471,5 +476,65 @@ describe('deriveMinimapThemePalette', () => {
             userOverrides: bothOverrides,
         });
         assert.equal(pBoth.styles.tooltip, null);
+    });
+
+    it('derives translucent dock-matched edge scroll indicator styles and respects overrides', () => {
+        const darkPalette = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            dashBg: { r: 56, g: 56, b: 59, a: 255 },
+            overviewFg: { r: 255, g: 255, b: 255, a: 255 },
+            dashFg: { r: 255, g: 255, b: 255, a: 255 },
+        });
+        const rest = resolveEdgeScrollStyle(darkPalette, { isActive: false });
+        const active = resolveEdgeScrollStyle(darkPalette, { isActive: true });
+        assert.ok(rest && active);
+        assert.ok(rest.container.includes('background-color: rgba(56, 56, 59, 0.56);'));
+        assert.ok(active.container.includes('background-color: rgba(56, 56, 59, 0.74);'));
+        assert.ok(extractAlpha(rest.container) < extractAlpha(active.container));
+        assert.ok(extractAlpha(rest.container) < 1);
+        assert.equal(rest.icon, 'color: rgba(255, 255, 255, 0.8);');
+        assert.equal(active.icon, 'color: rgba(255, 255, 255, 0.98);');
+
+        // Translucent frosted dock stays strictly more translucent at rest with a visibility floor
+        const frosted = deriveMinimapThemePalette({
+            overviewBg: { r: 30, g: 30, b: 46, a: 255 },
+            dashBg: { r: 255, g: 255, b: 255, a: 128 },
+            dashFg: { r: 255, g: 255, b: 255, a: 255 },
+        });
+        const frostedRestA = extractAlpha(resolveEdgeScrollStyle(frosted, { isActive: false }).container);
+        const frostedActiveA = extractAlpha(resolveEdgeScrollStyle(frosted, { isActive: true }).container);
+        assert.ok(frostedRestA >= 0.10 && frostedRestA < 128 / 255);
+        assert.ok(frostedActiveA > frostedRestA && frostedActiveA < 128 / 255);
+
+        // Light theme inherits light dock color and picks dark icon ink
+        const lightPalette = deriveMinimapThemePalette({
+            overviewBg: { r: 239, g: 241, b: 245, a: 255 },
+            dashBg: { r: 220, g: 224, b: 232, a: 245 },
+            dashFg: { r: 76, g: 79, b: 105, a: 255 },
+        });
+        const lightRest = resolveEdgeScrollStyle(lightPalette, { isActive: false });
+        assert.ok(lightRest.container.includes('rgba(220, 224, 232,'));
+        assert.equal(lightRest.icon, 'color: rgba(76, 79, 105, 0.8);');
+
+        // High contrast boosts indicator opacity and border/icon legibility
+        const hc = deriveMinimapThemePalette({
+            overviewBg: { r: 0, g: 0, b: 0, a: 255 },
+            dashBg: { r: 37, g: 37, b: 37, a: 255 },
+            dashFg: { r: 255, g: 255, b: 255, a: 255 },
+            highContrast: true,
+        });
+        assert.ok(extractAlpha(resolveEdgeScrollStyle(hc, { isActive: false }).container) >= 0.76);
+
+        // User CSS override on .papelwm-overview-edge-scroll disables inline colors
+        const edgeOverrides = detectUserMinimapOverrides(`
+            .papelwm-overview-edge-scroll { background-color: rgba(10, 20, 30, 0.5); }
+        `);
+        assert.equal(edgeOverrides.edgeScroll, true);
+        const overridden = deriveMinimapThemePalette({
+            overviewBg: { r: 34, g: 34, b: 38, a: 255 },
+            dashBg: { r: 56, g: 56, b: 59, a: 255 },
+            userOverrides: edgeOverrides,
+        });
+        assert.equal(resolveEdgeScrollStyle(overridden, { isActive: false }), null);
     });
 });

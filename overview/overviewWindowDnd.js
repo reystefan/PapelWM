@@ -175,10 +175,13 @@ export function clearAllDragStates(immediate = false) {
             }
         }
     }
-    if (!hasStateToClear)
+    if (!hasStateToClear) {
+        host?.onDragEnded(immediate);
         return;
+    }
 
     activeDrag = null;
+    host?.onDragEnded(immediate);
     if (workspaceStates) {
         for (const state of workspaceStates.values()) {
             state.unfreezeZoom();
@@ -191,12 +194,40 @@ export function clearAllDragStates(immediate = false) {
 }
 
 function registerDragMonitor() {
-    // Global DND monitor: clears local card feedback when pointer leaves the card (e.g. onto ThumbnailsBox)
+    // Global DND monitor: drives external edge auto-scroll and clears local card feedback on exit
     dragMonitor = {
         dragMotion: dragEvent => {
             const workspaceStates = host?.getWorkspaceStates();
             if (!workspaceStates)
                 return DND.DragMotionResult.CONTINUE;
+
+            const isPaperDrag = Boolean(
+                activeDrag ||
+                OverviewAppDnd.isAppDragActive() ||
+                OverviewAppDnd.ensureAppDragFromSource(dragEvent.source)
+            );
+
+            if (isPaperDrag) {
+                const handled = host.handleDragMotionEdgeScroll(dragEvent);
+                if (handled) {
+                    const edgeWs = host.getActiveEdgeScrollWorkspace();
+                    if (activeDrag?.currentWorkspace) {
+                        if (activeDrag.currentWorkspace !== edgeWs) {
+                            const prevState = workspaceStates.get(activeDrag.currentWorkspace);
+                            prevState?.clearDragFeedback(false);
+                        }
+                        activeDrag.currentWorkspace = null;
+                    } else if (OverviewAppDnd.isAppDragActive()) {
+                        const appWs = OverviewAppDnd.getActiveAppDrag()?.currentWorkspace ?? null;
+                        if (appWs && appWs !== edgeWs)
+                            OverviewAppDnd.onDragMotionTargetChanged(null);
+                        else if (appWs === edgeWs)
+                            OverviewAppDnd.clearCurrentWorkspace();
+                    }
+                    return DND.DragMotionResult.NO_DROP;
+                }
+            }
+
             const hoveredWs = findAncestorWorkspace(dragEvent.targetActor);
             if (activeDrag) {
                 if (activeDrag.currentWorkspace && activeDrag.currentWorkspace !== hoveredWs) {
@@ -247,6 +278,7 @@ function registerDragOverrides() {
                     state.syncInitialScrollFromSpace(space);
             }
             host.invalidateStripSlots(ws, true);
+            host.onDragStarted(ws);
         }
 
         return orig.apply(this, args);
@@ -310,7 +342,6 @@ function registerDragOverrides() {
         if (!ok)
             return DND.DragMotionResult.NO_DROP;
 
-        state.updateEdgeAutoScroll(xWs, stageX, stageY);
         const dropTarget = host.resolveDropTarget(state, xWs, yWs);
         state.setDropTarget(dropTarget);
 
@@ -322,6 +353,8 @@ function registerDragOverrides() {
         const workspaceStates = host?.getWorkspaceStates();
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
+        if (host.isPointerInActiveEdgeScrollZone())
+            return false;
         if (!source?.metaWindow) {
             const appAccepted = OverviewAppDnd.acceptDrop(this, source, actor, x, y, time, orig);
             if (appAccepted !== null)
@@ -383,6 +416,7 @@ function registerDragOverrides() {
             restoreWindowPreviewToContainer(this, source, actor);
 
             activeDrag = null;
+            host.onDragEnded(false);
             state.unfreezeZoom();
             state.syncMinimapInteractivity();
 
@@ -432,6 +466,7 @@ function registerDragOverrides() {
             createdUs: GLib.get_monotonic_time(),
         };
         activeDrag = null;
+        host.onDragEnded(false);
         state.unfreezeZoom();
         state.syncMinimapInteractivity();
         if (prevSourceWs && prevSourceWs !== this) {

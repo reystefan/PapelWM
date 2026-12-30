@@ -34,12 +34,12 @@ under GPL-3.0-or-later):
   Adapted from GNOME Shell's js/ui/background.js.
   https://gitlab.gnome.org/GNOME/gnome-shell
 
-- overview/overviewLayout.js
+- overview/unalignedLayout.js (re-exported by overview/overviewLayout.js)
   UnalignedLayoutStrategy adapted from GNOME Shell's js/ui/workspace.js.
   https://gitlab.gnome.org/GNOME/gnome-shell
 
-- prefs/prefsKeybinding.js
-  Shortcut key-capture handling (_onKeyPressed) adapted from GNOME
+- prefs/keybindingsModel.js, prefs/keybindingsRow.js
+  Shortcut validation and key-capture handling adapted from GNOME
   Control Center's cc-keyboard-shortcut-editor.c and GNOME Shell
   keybinding conventions.
   https://gitlab.gnome.org/GNOME/gnome-control-center

@@ -1011,23 +1011,25 @@ const KeybindingsRow = GObject.registerClass({
             () => { this._onCollisionsChanged(); }
         );
 
-        this.connect('destroy', () => {
-            if (this._updateStateIdleId) {
-                GLib.Source.remove(this._updateStateIdleId);
-                this._updateStateIdleId = 0;
-            }
-            if (this._labelChangedId) {
-                this.keybinding.disconnect(this._labelChangedId);
-                this._labelChangedId = 0;
-            }
-            if (this._collisionsChangedId) {
-                this.keybindings.disconnect(this._collisionsChangedId);
-                this._collisionsChangedId = 0;
-            }
-            this.acceleratorParse = null;
-        });
+        this.connect('destroy', () => this.cleanup());
 
         this._updateState();
+    }
+
+    cleanup() {
+        if (this._updateStateIdleId) {
+            GLib.Source.remove(this._updateStateIdleId);
+            this._updateStateIdleId = 0;
+        }
+        if (this._labelChangedId) {
+            this.keybinding.disconnect(this._labelChangedId);
+            this._labelChangedId = 0;
+        }
+        if (this._collisionsChangedId) {
+            this.keybindings.disconnect(this._collisionsChangedId);
+            this._collisionsChangedId = 0;
+        }
+        this.acceleratorParse = null;
     }
 
     get expanded() {
@@ -1132,6 +1134,11 @@ export const KeybindingsPane = GObject.registerClass({
     }
 
     destroy() {
+        for (let row = this._listbox.get_first_child(); row; row = row.get_next_sibling()) {
+            if (row instanceof KeybindingsRow)
+                row.cleanup();
+        }
+        this._listbox.bind_model(null, null);
         if (this._model) {
             this._model.destroy();
             this._model = null;

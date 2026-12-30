@@ -1,19 +1,99 @@
+import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import * as Settings from './shared/settings.js';
 import { PREFS_SELECTED_WORKSPACE_KEY } from './shared/schema.js';
 import { WorkspaceSettings } from './shared/workspace.js';
-// eslint-disable-next-line no-unused-vars
-import * as KeybindingsPane from './prefs/prefsKeybinding.js';
-// eslint-disable-next-line no-unused-vars
-import * as WinpropsPane from './prefs/winpropsPane.js';
+import { createAboutPage } from './prefs/aboutPage.js';
+import { createInterfacePage } from './prefs/interfacePage.js';
+import { createNavigationPage } from './prefs/navigationPage.js';
+import { KeybindingsPane } from './prefs/prefsKeybinding.js';
+import { PrefsShell } from './prefs/prefsShell.js';
+import { compareWinprops } from './prefs/prefsValidation.js';
+import { createTilingPage } from './prefs/tilingPage.js';
+import { WinpropsPane } from './prefs/winpropsPane.js';
+import { createWorkspacesPage } from './prefs/workspacesPage.js';
 
-const _ = s => s;
+function createLegacyKeybindingsPage(extension, search) {
+    const pane = new KeybindingsPane();
+    // Clear legacy 580px width_request from the .ui template so the collapsible layout stays responsive.
+    pane.set_size_request(-1, -1);
+    pane.init(extension);
+
+    const group = new Adw.PreferencesGroup();
+    group.add(pane);
+
+    const page = new Adw.PreferencesPage({
+        title: 'Keybindings',
+        icon_name: 'input-keyboard-symbolic',
+    });
+    page.add(group);
+
+    search.register({
+        groupTitle: '',
+        title: 'Keybindings',
+        subtitle: 'Configure keyboard shortcuts and resolve shortcut conflicts',
+        keywords: ['keybindings', 'shortcuts', 'hotkeys', 'keys', 'bindings'],
+        widget: pane,
+    });
+
+    return {
+        page,
+        destroy() {
+            pane.destroy();
+        },
+    };
+}
+
+function createLegacyWinpropsPage(settings, workspaces, search) {
+    const pane = new WinpropsPane();
+    // Clear legacy 580px width_request from the .ui template so the collapsible layout stays responsive.
+    pane.set_size_request(-1, -1);
+    pane.setWorkspaces(workspaces);
+
+    const winprops = settings.get_value('winprops')
+        .deep_unpack()
+        .map(raw => JSON.parse(raw))
+        .sort(compareWinprops);
+    pane.addWinprops(winprops);
+
+    const changedId = pane.connect('changed', () => {
+        const serialized = pane.rows
+            .filter(row => row.checkHasWmClassOrTitle())
+            .map(row => JSON.stringify(row.winprop));
+        settings.set_value('winprops', new GLib.Variant('as', serialized));
+    });
+
+    const group = new Adw.PreferencesGroup();
+    group.add(pane);
+
+    const page = new Adw.PreferencesPage({
+        title: 'Winprops',
+        icon_name: 'preferences-system-windows-symbolic',
+    });
+    page.add(group);
+
+    search.register({
+        groupTitle: '',
+        title: 'Winprops',
+        subtitle: 'Per-window rules for scratch layer, preferred width, workspace, and focus',
+        keywords: ['winprops', 'rules', 'wm_class', 'title', 'scratch', 'window'],
+        widget: pane,
+    });
+
+    return {
+        page,
+        setWorkspaces(names) {
+            pane.setWorkspaces(names);
+        },
+        destroy() {
+            pane.disconnect(changedId);
+        },
+    };
+}
 
 export default class PapelWMPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -36,823 +116,91 @@ export default class PapelWMPrefs extends ExtensionPreferences {
             settings.reset(PREFS_SELECTED_WORKSPACE_KEY);
         }
 
-        const selectedTab = selectedWorkspace !== null ? 1 : 0;
-        window.set_size_request(700, 750);
-        const widget = new SettingsWidget(
-            this,
+        const shell = new PrefsShell(window, { title: 'PapelWM' });
+        const workspaceSettings = new WorkspaceSettings(this);
+
+        let winprops = null;
+        const tiling = createTilingPage({
+            settings,
+            search: shell.createSearchRegistrar('tiling', 'Tiling'),
+        });
+        const iface = createInterfacePage({
+            settings,
+            extension: this,
             window,
-            selectedTab,
-            selectedWorkspace ?? 0);
-        window._papelwmSettingsWidget = widget;
+            shell,
+            search: shell.createSearchRegistrar('interface', 'Interface'),
+        });
+        const navigation = createNavigationPage({
+            settings,
+            search: shell.createSearchRegistrar('navigation', 'Navigation'),
+        });
+        const workspaces = createWorkspacesPage({
+            settings,
+            window,
+            shell,
+            workspaceSettings,
+            initialWorkspace: selectedWorkspace ?? 0,
+            onWorkspacesChanged: names => {
+                if (winprops)
+                    winprops.setWorkspaces(names);
+            },
+            search: shell.createSearchRegistrar('workspaces', 'Workspaces'),
+        });
+        const keybindings = createLegacyKeybindingsPage(
+            this,
+            shell.createSearchRegistrar('keybindings', 'Keybindings')
+        );
+        winprops = createLegacyWinpropsPage(
+            settings,
+            workspaces.getWorkspaceNames(),
+            shell.createSearchRegistrar('winprops', 'Winprops')
+        );
+        const about = createAboutPage({
+            extension: this,
+            window,
+            shell,
+            search: shell.createSearchRegistrar('about', 'About'),
+        });
+
+        shell.addSection('Behavior & Layout', [
+            { id: 'tiling', title: 'Tiling', iconName: 'view-grid-symbolic', widget: tiling.page },
+            {
+                id: 'interface',
+                title: 'Interface',
+                iconName: 'preferences-desktop-display-symbolic',
+                widget: iface.page,
+            },
+            { id: 'navigation', title: 'Navigation', iconName: 'input-touchpad-symbolic', widget: navigation.page },
+            { id: 'workspaces', title: 'Workspaces', iconName: 'view-list-symbolic', widget: workspaces.page },
+        ]);
+        shell.addSection('Customization', [
+            { id: 'keybindings', title: 'Keybindings', iconName: 'input-keyboard-symbolic', widget: keybindings.page },
+            {
+                id: 'winprops',
+                title: 'Winprops',
+                iconName: 'preferences-system-windows-symbolic',
+                widget: winprops.page,
+            },
+        ]);
+        shell.addSection('Info', [
+            { id: 'about', title: 'About', iconName: 'help-about-symbolic', widget: about.page },
+        ]);
+
+        if (selectedWorkspace !== null)
+            shell.selectPage('workspaces');
+
+        const pageControllers = [tiling, iface, navigation, workspaces, keybindings, winprops, about];
+        window._papelwmPrefs = { shell, pages: pageControllers };
 
         window.connect('close-request', () => {
-            widget.destroy();
-            window._papelwmSettingsWidget = null;
+            for (const controller of pageControllers)
+                controller.destroy();
+            shell.destroy();
+            window._papelwmPrefs = null;
             if (display)
                 Gtk.StyleContext.remove_provider_for_display(display, provider);
             return false;
         });
-    }
-}
-
-class SettingsWidget {
-    /**
-       selectedWorkspace: index of initially selected workspace in workspace settings tab
-       selectedTab: index of initially shown tab
-     */
-    constructor(extension, prefsWindow, selectedPage = 0, selectedWorkspace = 0) {
-        this.extension = extension;
-        this._settings = extension.getSettings();
-        this.workspaceSettings = new WorkspaceSettings(extension);
-        this._wmSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.wm.preferences' });
-        this._cancellable = new Gio.Cancellable();
-        this._settingsConnections = [];
-        this.builder = Gtk.Builder.new_from_file(`${extension.path}/prefs/Settings.ui`);
-        this.window = prefsWindow;
-
-        const pages = [
-            this.builder.get_object('general_page'),
-            this.builder.get_object('workspaces_page'),
-            this.builder.get_object('keybindings_page'),
-            this.builder.get_object('winprops_page'),
-            this.builder.get_object('advanced_page'),
-            this.builder.get_object('about_page'),
-        ];
-
-        pages.forEach(page => prefsWindow.add(page));
-        prefsWindow.set_visible_page(pages[selectedPage]);
-
-        this._backgroundFilter = new Gtk.FileFilter();
-        this._backgroundFilter.add_pixbuf_formats();
-
-        // value-changed methods
-        const booleanStateChanged = (key, inverted = false) => {
-            const builder = this.builder.get_object(key);
-            builder.active = inverted
-                ? !this._settings.get_boolean(key) : this._settings.get_boolean(key);
-            builder.connect('state-set', (obj, state) => {
-                this._settings.set_boolean(key, inverted ? !state : state);
-            });
-        };
-
-        const intValueChanged = (builderKey, settingKey) => {
-            const builder = this.builder.get_object(builderKey);
-            const value = this._settings.get_int(settingKey);
-            builder.set_value(value);
-            builder.connect('value-changed', () => {
-                this._settings.set_int(settingKey, builder.get_value());
-            });
-        };
-
-        const doubleValueChanged = (builderKey, settingKey) => {
-            const builder = this.builder.get_object(builderKey);
-            const value = this._settings.get_double(settingKey);
-            builder.set_value(value);
-            builder.connect('value-changed', () => {
-                this._settings.set_double(settingKey, builder.get_value());
-            });
-        };
-
-        const percentValueChanged = (builderKey, settingKey) => {
-            const builder = this.builder.get_object(builderKey);
-            const value = this._settings.get_double(settingKey);
-            builder.set_value(value * 100.0);
-            builder.connect('value-changed', () => {
-                this._settings.set_double(settingKey, builder.get_value() / 100.0);
-            });
-        };
-
-        const enumOptionsChanged = (settingKey, optionNumberEnum, defaultOption, defaultNumber) => {
-            const builder = this.builder.get_object(settingKey);
-            const setting = this._settings.get_int(settingKey);
-            const numberOptionEnum = Object.fromEntries(
-                Object.entries(optionNumberEnum).map(a => a.reverse())
-            );
-
-            builder.set_active_id(numberOptionEnum[setting] ?? defaultOption);
-            builder.connect('changed', obj => {
-                const value = optionNumberEnum[obj.get_active_id()] ?? defaultNumber;
-                this._settings.set_int(settingKey, value);
-            });
-        };
-
-        // General
-        intValueChanged('selection_size_spin', 'selection-border-size');
-        intValueChanged('selection_radius_top_spin', 'selection-border-radius-top');
-        intValueChanged('selection_radius_bottom_spin', 'selection-border-radius-bottom');
-        intValueChanged('window_gap_spin', 'window-gap');
-        intValueChanged('hmargin_spinner', 'horizontal-margin');
-        intValueChanged('top_margin_spinner', 'vertical-margin');
-        intValueChanged('bottom_margin_spinner', 'vertical-margin-bottom');
-
-        // processing function for cycle values
-        const cycleProcessor = (elementName, settingName, resetElementName) => {
-            const element = this.builder.get_object(elementName);
-            const steps = this._settings.get_value(settingName).deep_unpack();
-
-            // need to check if current values are ratio or pixel ==> assume if all <=1 is ratio
-            const isRatio = steps.every(v => v <= 1);
-            let value;
-            if (isRatio) {
-                value = steps.map(v => `${(v * 100.0).toString()}%`).toString();
-            } else {
-                value = steps.map(v => `${v.toString()}px`).toString();
-            }
-            element.set_text(value.replaceAll(',', '; '));
-
-            element.connect('changed', () => {
-                // process values
-                // check if values are percent or pixel
-                const value = element.get_text();
-                const isPercent = value.split(';').map(v => v.trim()).every(v => /^.*%$/.test(v));
-                const isPixels = value.split(';').map(v => v.trim()).every(v => /^.*px$/.test(v));
-                if (isPercent && isPixels) {
-                    console.error("cycle width/height values cannot mix percentage and pixel values");
-                    element.add_css_class('error');
-                    return;
-                }
-                if (!isPercent && !isPixels) {
-                    console.error("no cycle width/height value units present");
-                    element.add_css_class('error');
-                    return;
-                }
-
-                // now process element value into internal array
-                const varr = value
-                    .split(';')
-                    .map(v => v.trim())
-                    .map(v => v.replaceAll(/[^\d.]/g, '')) // strip everything but digits and period
-                    .filter(v => v.length > 0) // needed to remove invalid inputs
-                    .map(Number) // only accept valid numbers
-                    .map(v => isPercent ? v / 100.0 : v)
-                    .sort((a, b) => a - b); // sort values to ensure monotonicity
-
-                // check to make sure if percent than input cannot be > 100%
-                if (isPercent && varr.some(v => v > 1)) {
-                    console.error("cycle width/height percent inputs cannot be greater than 100%");
-                    element.add_css_class('error');
-                    return;
-                }
-                element.remove_css_class('error');
-
-                this._settings.set_value(settingName, new GLib.Variant('ad', varr));
-            });
-            this.builder.get_object(resetElementName).connect('clicked', () => {
-                // text value here should match the gshema value for cycle-width-steps
-                element.set_text('38.195%; 50%; 61.804%');
-            });
-        };
-        cycleProcessor('cycle_widths_entry', 'cycle-width-steps', 'cycle_widths_reset_button');
-        cycleProcessor('cycle_heights_entry', 'cycle-height-steps', 'cycle_heights_reset_button');
-
-        const vSens = this.builder.get_object('vertical-sensitivity');
-        const hSens = this.builder.get_object('horizontal-sensitivity');
-        const [sx, sy] = this._settings.get_value('swipe-sensitivity').deep_unpack();
-        hSens.set_value(sx);
-        vSens.set_value(sy);
-        const sensChanged = () => {
-            this._settings.set_value('swipe-sensitivity', new GLib.Variant('ad', [hSens.get_value(), vSens.get_value()]));
-        };
-        vSens.connect('value-changed', sensChanged);
-        hSens.connect('value-changed', sensChanged);
-
-        const vFric = this.builder.get_object('vertical-friction');
-        const hFric = this.builder.get_object('horizontal-friction');
-        const [fx, fy] = this._settings.get_value('swipe-friction').deep_unpack();
-        hFric.set_value(fx);
-        vFric.set_value(fy);
-        const fricChanged = () => {
-            this._settings.set_value('swipe-friction', new GLib.Variant('ad', [hFric.get_value(), vFric.get_value()]));
-        };
-        vFric.connect('value-changed', fricChanged);
-        hFric.connect('value-changed', fricChanged);
-
-        doubleValueChanged('animation_time_spin', 'animation-speed');
-        intValueChanged('drift_speed_spin', 'drift-speed');
-        intValueChanged('drag_drift_speed_spin', 'drag-drift-speed');
-        percentValueChanged('minimap_scale_spin', 'minimap-scale');
-        percentValueChanged('window_switcher_preview_scale_spin', 'window-switcher-preview-scale');
-        booleanStateChanged('overview-adaptive-zoom');
-        percentValueChanged('overview_min_zoom_spin', 'overview-min-zoom');
-        booleanStateChanged('overview-edge-fade');
-        booleanStateChanged('overview-show-minimap');
-        booleanStateChanged('overview-app-drop-positioning');
-        intValueChanged('minimap_shade_opacity_spin', 'minimap-shade-opacity');
-
-        // tiling edge preview settings
-        booleanStateChanged('edge-preview-enable');
-        percentValueChanged('edge_scale_spin', 'edge-preview-scale');
-        booleanStateChanged('edge-preview-click-enable');
-        booleanStateChanged('edge-preview-timeout-enable');
-        intValueChanged('edge_preview_timeout_scale', 'edge-preview-timeout');
-        booleanStateChanged('edge-preview-timeout-continual');
-
-        const openWindowPosition = this.builder.get_object('open-window-position');
-        const owpos = this._settings.get_int('open-window-position');
-        switch (owpos) {
-        case Settings.OpenWindowPositions.LEFT:
-            openWindowPosition.set_active_id('left');
-            break;
-        case Settings.OpenWindowPositions.START:
-            openWindowPosition.set_active_id('start');
-            break;
-        case Settings.OpenWindowPositions.END:
-            openWindowPosition.set_active_id('end');
-            break;
-        case Settings.OpenWindowPositions.STACK:
-            openWindowPosition.set_active_id('stack');
-            break;
-        default:
-            openWindowPosition.set_active_id('right');
-        }
-
-        openWindowPosition.connect('changed', obj => {
-            switch (obj.get_active_id()) {
-            case 'left':
-                this._settings.set_int('open-window-position', Settings.OpenWindowPositions.LEFT);
-                break;
-            case 'start':
-                this._settings.set_int('open-window-position', Settings.OpenWindowPositions.START);
-                break;
-            case 'end':
-                this._settings.set_int('open-window-position', Settings.OpenWindowPositions.END);
-                break;
-            case 'down':
-                this._settings.set_int('open-window-position', Settings.OpenWindowPositions.DOWN);
-                break;
-            case 'up':
-                this._settings.set_int('open-window-position', Settings.OpenWindowPositions.UP);
-                break;
-            default:
-                this._settings.set_int('open-window-position', Settings.OpenWindowPositions.RIGHT);
-            }
-        });
-
-        // plug up options
-        booleanStateChanged('open-window-position-option-right');
-        booleanStateChanged('open-window-position-option-left');
-        booleanStateChanged('open-window-position-option-start');
-        booleanStateChanged('open-window-position-option-end');
-        booleanStateChanged('open-window-position-option-down');
-        booleanStateChanged('open-window-position-option-up');
-
-        const scratchOverview = this.builder.get_object('scratch-in-overview');
-        if (this._settings.get_boolean('only-scratch-in-overview'))
-            scratchOverview.set_active_id('only');
-        else if (this._settings.get_boolean('disable-scratch-in-overview'))
-            scratchOverview.set_active_id('never');
-        else
-            scratchOverview.set_active_id('always');
-
-        scratchOverview.connect('changed', obj => {
-            if (obj.get_active_id() === 'only') {
-                this._settings.set_boolean('only-scratch-in-overview', true);
-                this._settings.set_boolean('disable-scratch-in-overview', false);
-            } else if (obj.get_active_id() === 'never') {
-                this._settings.set_boolean('only-scratch-in-overview', false);
-                this._settings.set_boolean('disable-scratch-in-overview', true);
-            } else {
-                this._settings.set_boolean('only-scratch-in-overview', false);
-                this._settings.set_boolean('disable-scratch-in-overview', false);
-            }
-        });
-
-        booleanStateChanged('show-window-position-bar');
-
-        const enableGnomePill = this.builder.get_object('use-gnome-pill');
-        enableGnomePill.active = !this._settings.get_boolean('show-workspace-indicator');
-        enableGnomePill.connect('state-set', (obj, state) => {
-            this._settings.set_boolean('show-workspace-indicator', !state);
-        });
-
-        // Workspaces
-        booleanStateChanged('use-default-background');
-
-        const backgroundPanelButton = this.builder.get_object('gnome-background-panel');
-        backgroundPanelButton.connect('clicked', () => {
-            Gio.Subprocess.new(
-                ['gnome-control-center', 'background'],
-                Gio.SubprocessFlags.NONE
-            );
-        });
-
-        const workspaceCombo = this.builder.get_object('workspace_combo_text');
-        const workspaceStack = this.builder.get_object('workspace_stack');
-        const nWorkspaces = this.workspaceSettings.getWorkspaceList().get_strv('list').length;
-
-        // Note: For some reason we can't set the visible child of the workspace
-        //       stack at construction time.. (!)
-        //       Ensure the initially selected workspace is added to the stack
-        //       first as a workaround.
-        const wsIndices = this.range(nWorkspaces);
-        const wsSettingsByIndex = wsIndices.map(i => this.workspaceSettings.getWorkspaceSettings(i)[1]);
-        const initialWorkspace = nWorkspaces > 0
-            ? Math.max(0, Math.min(selectedWorkspace, nWorkspaces - 1))
-            : 0;
-        const wsIndicesSelectedFirst =
-            this.swapArrayElements(wsIndices.slice(), 0, initialWorkspace);
-
-        for (let i of wsIndicesSelectedFirst) {
-            const view = this.createWorkspacePage(wsSettingsByIndex[i], i);
-            workspaceStack.add_named(view, i.toString());
-        }
-
-        const workspaces = [];
-        for (let i of wsIndices) {
-            // Combo box entries in normal workspace index order
-            const name = this.getWorkspaceName(wsSettingsByIndex[i], i);
-            workspaceCombo.append_text(name);
-            workspaces.push(name);
-        }
-
-        this.builder.get_object('winpropsPane').setWorkspaces(workspaces);
-
-        this.builder.get_object('workspace_reset_button').connect('clicked', () => {
-            this._updatingName = true;
-            this._wmSettings.set_strv('workspace-names', []);
-
-            const settings = i => wsSettingsByIndex[i];
-            const name = (s, i) => this.getWorkspaceName(s, i);
-            workspaceCombo.remove_all();
-            for (let i of wsIndices) {
-                settings(i).reset('name');
-                workspaceCombo.append_text(name(settings(i), i));
-            }
-
-            // update pages
-            for (let j of wsIndicesSelectedFirst) {
-                const view = workspaceStack.get_child_by_name(j.toString());
-                const nameEntry = view.get_first_child().get_last_child();
-                nameEntry.set_text(name(settings(j), j));
-            }
-            this._updatingName = false;
-
-            workspaceCombo.set_active(0);
-        });
-
-        workspaceCombo.connect('changed', () => {
-            if (this._updatingName)
-                return;
-
-            const active = workspaceCombo.get_active();
-            workspaceStack.set_visible_child_name(active.toString());
-        });
-
-        workspaceCombo.set_active(initialWorkspace);
-
-        // Keybindings
-        this._keybindingsPane = this.builder.get_object('keybindings_pane');
-        this._keybindingsPane.init(extension);
-
-        // Winprops
-        const winprops = this._settings.get_value('winprops').deep_unpack()
-            .map(p => JSON.parse(p));
-        // sort a little nicer
-        const valueFn = wp => {
-            if (wp.wm_class) {
-                return wp.wm_class;
-            }
-            if (wp.title) {
-                return wp.title;
-            }
-            return '';
-        };
-        winprops.sort((a, b) => {
-            const aa = valueFn(a).replaceAll(/[/]/g, '');
-            const bb = valueFn(b).replaceAll(/[/]/g, '');
-            return aa.localeCompare(bb);
-        });
-        const winpropsPane = this.builder.get_object('winpropsPane');
-        winpropsPane.addWinprops(winprops);
-        winpropsPane.connect('changed', () => {
-            // update gsettings with changes
-            const rows = winpropsPane.rows
-                .filter(r => r.checkHasWmClassOrTitle())
-                .map(r => JSON.stringify(r.winprop));
-
-            this._settings.set_value('winprops', new GLib.Variant('as', rows));
-        });
-
-        // Advanced
-        booleanStateChanged('gesture-enabled');
-
-        const fingerOptions = {
-            'fingers-disabled': 0,
-            'three-fingers': 3,
-            'four-fingers': 4,
-        };
-        const fingerOptionDefault = 'fingers-disabled';
-        const fingerNumberDefault = 0;
-        enumOptionsChanged('gesture-horizontal-fingers', fingerOptions, fingerOptionDefault, fingerNumberDefault);
-        enumOptionsChanged('gesture-workspace-fingers', fingerOptions, fingerOptionDefault, fingerNumberDefault);
-        enumOptionsChanged(
-            'default-focus-mode',
-            {
-                'default': 0,
-                'center': 1,
-                'edge': 2,
-            },
-            'default',
-            0);
-
-        booleanStateChanged('show-focus-mode-icon');
-        booleanStateChanged('show-open-position-icon');
-        booleanStateChanged('disable-topbar-styling', true);
-        percentValueChanged('maximize-width-percent', 'maximize-width-percent');
-        booleanStateChanged('maximize-within-tiling');
-        booleanStateChanged('topbar-mouse-scroll-enable');
-        let updatingBlurCompatUi = false;
-        const blurCompatSwitch = this.builder.get_object('blur-my-shell-compat');
-        const blurCompatFailedRow = this.builder.get_object('blur_my_shell_compat_failed_row');
-        const blurAutoRadiusRow = this.builder.get_object('blur_my_shell_auto_corner_radius_row');
-        const blurRadiusRow = this.builder.get_object('blur_my_shell_corner_radius_row');
-        const updateBlurCompatUi = () => {
-            if (updatingBlurCompatUi)
-                return;
-            updatingBlurCompatUi = true;
-            try {
-                const compatEnabled = this._settings.get_boolean('blur-my-shell-compat');
-                const compatFailed = this._settings.get_boolean('blur-my-shell-compat-failed');
-                const autoRadius = this._settings.get_boolean('blur-my-shell-auto-corner-radius');
-                if (blurCompatSwitch.active !== compatEnabled)
-                    blurCompatSwitch.active = compatEnabled;
-                blurCompatFailedRow.set_visible(compatFailed);
-                blurAutoRadiusRow.set_sensitive(compatEnabled);
-                blurRadiusRow.set_sensitive(compatEnabled && !autoRadius);
-            } finally {
-                updatingBlurCompatUi = false;
-            }
-        };
-        blurCompatSwitch.active = this._settings.get_boolean('blur-my-shell-compat');
-        blurCompatSwitch.connect('state-set', (_obj, state) => {
-            if (updatingBlurCompatUi)
-                return false;
-            if (state && this._settings.get_boolean('blur-my-shell-compat-failed'))
-                this._settings.set_boolean('blur-my-shell-compat-failed', false);
-            if (this._settings.get_boolean('blur-my-shell-compat') !== state)
-                this._settings.set_boolean('blur-my-shell-compat', state);
-            return false;
-        });
-        booleanStateChanged('blur-my-shell-auto-corner-radius');
-        intValueChanged('blur_my_shell_corner_radius_spin', 'blur-my-shell-corner-radius');
-        updateBlurCompatUi();
-        this._connectSetting(this._settings, 'changed::blur-my-shell-compat', updateBlurCompatUi);
-        this._connectSetting(this._settings, 'changed::blur-my-shell-auto-corner-radius', updateBlurCompatUi);
-        this._connectSetting(this._settings, 'changed::blur-my-shell-compat-failed', updateBlurCompatUi);
-
-        // About
-        this._aboutState = {
-            distribution: `${GLib.get_os_info('NAME') ?? 'UNKNOWN'} ${GLib.get_os_info('VERSION') ?? ''}`.trim(),
-            gnomeVersion: 'Loading...',
-            displayServer: this._getLastDisplayServer(),
-            papelwmVersion: this.extension.metadata['version-name'] ?? 'UNKNOWN',
-            extensions: 'Enabled extensions: Loading...',
-        };
-        this._aboutText = '';
-        this._aboutBuffer = new Gtk.TextBuffer();
-        this._updateAboutText();
-
-        const clipboard = Gdk.Display.get_default()?.get_clipboard();
-        if (clipboard) {
-            const copyToClipboard = this.builder.get_object('about_version_copy_button');
-            copyToClipboard.connect('clicked', () => {
-                clipboard.set_content(Gdk.ContentProvider.new_for_value(this._aboutText));
-            });
-        }
-
-        const aboutVersionView = this.builder.get_object('about_version_textView');
-        aboutVersionView.set_wrap_mode(Gtk.WrapMode.WORD_CHAR);
-        aboutVersionView.set_buffer(this._aboutBuffer);
-
-        this._loadGnomeVersionAsync();
-        this._loadExtensionsAsync();
-    }
-
-    _connectSetting(settings, signal, handler) {
-        const id = settings.connect(signal, handler);
-        this._settingsConnections.push([settings, id]);
-        return id;
-    }
-
-    destroy() {
-        if (this._cancellable) {
-            this._cancellable.cancel();
-            this._cancellable = null;
-        }
-        for (const [settings, id] of this._settingsConnections)
-            settings.disconnect(id);
-        this._settingsConnections = [];
-
-        if (this._keybindingsPane) {
-            this._keybindingsPane.destroy();
-            this._keybindingsPane = null;
-        }
-
-        this._settings = null;
-        this._wmSettings = null;
-        this.workspaceSettings = null;
-        this._backgroundFilter = null;
-        this._aboutBuffer = null;
-        this._aboutState = null;
-        this._aboutText = null;
-        this.builder = null;
-        this.window = null;
-        this.extension = null;
-    }
-
-    _updateAboutText() {
-        if (!this._aboutState || !this._aboutBuffer)
-            return;
-
-        const lines = [
-            `Distribution: ${this._aboutState.distribution}`,
-            `GNOME Shell: ${this._aboutState.gnomeVersion}`,
-        ];
-        if (this._aboutState.displayServer)
-            lines.push(`Display server: ${this._aboutState.displayServer}`);
-        lines.push(`PapelWM version: ${this._aboutState.papelwmVersion}`);
-        if (this._aboutState.extensions)
-            lines.push(this._aboutState.extensions);
-
-        this._aboutText = lines.join('\n');
-        this._aboutBuffer.set_text(this._aboutText, -1);
-    }
-
-    /**
-     * Loads the current detected GNOME Shell version asynchronously.
-     */
-    _loadGnomeVersionAsync() {
-        Gio.DBus.session.call(
-            'org.gnome.Shell',
-            '/org/gnome/Shell',
-            'org.freedesktop.DBus.Properties',
-            'Get',
-            new GLib.Variant('(ss)', [
-                'org.gnome.Shell',
-                'ShellVersion',
-            ]),
-            null,
-            Gio.DBusCallFlags.NONE,
-            -1,
-            this._cancellable,
-            (connection, res) => {
-                try {
-                    const reply = connection.call_finish(res);
-                    if (!this._cancellable || this._cancellable.is_cancelled() || !this._aboutState)
-                        return;
-                    const [version] = reply.deep_unpack();
-                    this._aboutState.gnomeVersion = version.deep_unpack();
-                    this._updateAboutText();
-                } catch (error) {
-                    if (error instanceof GLib.Error &&
-                        error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                        return;
-                    console.error(error);
-                    if (this._aboutState) {
-                        this._aboutState.gnomeVersion = 'UNKNOWN';
-                        this._updateAboutText();
-                    }
-                }
-            }
-        );
-    }
-
-    /**
-     * Returns the display server (Wayland-only on GNOME Shell 51).
-     * @returns String
-     */
-    _getLastDisplayServer() {
-        return 'Wayland';
-    }
-
-    /**
-     * Loads a formatted list of currently active extensions asynchronously.
-     */
-    _loadExtensionsAsync() {
-        Gio.DBus.session.call(
-            'org.gnome.Shell',
-            '/org/gnome/Shell',
-            'org.gnome.Shell.Extensions',
-            'ListExtensions',
-            null,
-            new GLib.VariantType('(a{sa{sv}})'),
-            Gio.DBusCallFlags.NONE,
-            -1,
-            this._cancellable,
-            (connection, res) => {
-                try {
-                    const reply = connection.call_finish(res);
-                    if (!this._cancellable || this._cancellable.is_cancelled() || !this._aboutState)
-                        return;
-                    const [ext] = reply.deep_unpack();
-                    const extensions = Object.keys(ext)
-                        .map(k => ({
-                            uuid: k,
-                            active: ext[k].state.deep_unpack() === 1,
-                        }))
-                        .filter(v => v.active)
-                        .map(v => `- ${v.uuid}`)
-                        .join('\n');
-
-                    this._aboutState.extensions = extensions.length > 0
-                        ? `Enabled extensions:\n${extensions}`
-                        : '';
-                    this._updateAboutText();
-                } catch (error) {
-                    if (error instanceof GLib.Error &&
-                        error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                        return;
-                    console.error(error);
-                    if (this._aboutState) {
-                        this._aboutState.extensions = 'Enabled extensions: UNKNOWN';
-                        this._updateAboutText();
-                    }
-                }
-            }
-        );
-    }
-
-    range(n) {
-        const r = [];
-        for (let i = 0; i < n; i++)
-            r.push(i);
-        return r;
-    }
-
-    swapArrayElements(array, i, j) {
-        const iVal = array[i];
-        array[i] = array[j];
-        array[j] = iVal;
-        return array;
-    }
-
-    createWorkspacePage(settings, index) {
-        const list = new Gtk.Box({
-            orientation: Gtk.Orientation.VERTICAL,
-            focusable: false,
-        });
-        const nameEntry = new Gtk.Entry();
-        const colorButton = new Gtk.ColorButton();
-
-        // Background
-
-        const backgroundBox = new Gtk.Box({ spacing: 16 });
-        const background = this.createFileChooserButton(
-            settings,
-            'background',
-            'image-x-generic',
-            'document-open-symbolic',
-            {
-                action: Gtk.FileChooserAction.OPEN,
-                title: 'Select workspace background',
-                filter: this._backgroundFilter,
-                select_multiple: false,
-                modal: true,
-                transient_for: this.window.get_root(),
-            }
-        );
-        const clearBackground = new Gtk.Button({
-            icon_name: 'edit-clear-symbolic',
-            tooltip_text: 'Clear workspace background',
-            sensitive: settings.get_string('background') !== '',
-        });
-        backgroundBox.append(background);
-        backgroundBox.append(clearBackground);
-
-        const hideTopBarSwitch = new Gtk.Switch({ active: !settings.get_boolean('show-top-bar') });
-        const hidePositionBarSwitch = new Gtk.Switch({ active: !settings.get_boolean('show-position-bar') });
-
-        list.append(this.createRow('Name', nameEntry));
-        list.append(this.createRow('Color', colorButton));
-        list.append(this.createRow('Background', backgroundBox));
-        list.append(this.createRow('Hide Gnome Top Bar', hideTopBarSwitch));
-        list.append(this.createRow('Hide Window Position Bar', hidePositionBarSwitch));
-
-        const rgba = new Gdk.RGBA();
-        let color = settings.get_string('color');
-        const palette = this._settings.get_strv('workspace-colors');
-        if (color === '')
-            color = palette[index % palette.length];
-
-        rgba.parse(color);
-        colorButton.set_rgba(rgba);
-
-        nameEntry.set_text(this.getWorkspaceName(settings, index));
-
-        const workspace_combo = this.builder.get_object('workspace_combo_text');
-
-        nameEntry.connect('changed', () => {
-            if (this._updatingName) {
-                return;
-            }
-            let active = workspace_combo.get_active();
-            let name = nameEntry.get_text();
-
-            this._updatingName = true;
-            workspace_combo.remove(active);
-            workspace_combo.insert_text(active, name);
-
-            workspace_combo.set_active(active);
-            this._updatingName = false;
-
-            settings.set_string('name', name);
-        });
-
-        colorButton.connect('color-set', () => {
-            let color = colorButton.get_rgba().to_string();
-            settings.set_string('color', color);
-            settings.set_string('background', '');
-        });
-
-        clearBackground.connect('clicked', () => {
-            settings.reset('background');
-        });
-
-        this._connectSetting(settings, 'changed::background', () => {
-            // eslint-disable-next-line eqeqeq
-            clearBackground.sensitive = settings.get_string('background') != '';
-        });
-
-        hideTopBarSwitch.connect('state-set', (_switch, state) => {
-            settings.set_boolean('show-top-bar', !state);
-        });
-        this._connectSetting(settings, 'changed::show-top-bar', () => {
-            hideTopBarSwitch.set_active(!settings.get_boolean('show-top-bar'));
-        });
-
-        hidePositionBarSwitch.connect('state-set', (_switch, state) => {
-            settings.set_boolean('show-position-bar', !state);
-        });
-        this._connectSetting(settings, 'changed::show-position-bar', () => {
-            hidePositionBarSwitch.set_active(!settings.get_boolean('show-position-bar'));
-        });
-
-        return list;
-    }
-
-    getWorkspaceName(settings, index) {
-        return this.workspaceSettings.getWorkspaceName(settings, index);
-    }
-
-    createRow(text, widget) {
-        const margin = 12;
-        const box = new Gtk.Box({
-            margin_start: margin, margin_end: margin,
-            margin_top: margin / 2, margin_bottom: margin / 2,
-            orientation: Gtk.Orientation.HORIZONTAL,
-        });
-        const label = new Gtk.Label({
-            label: text, hexpand: true, xalign: 0,
-        });
-
-        box.append(label);
-        box.append(widget);
-
-        return box;
-    }
-
-    createFileChooserButton(settings, key, iconName, symbolicIconName, properties) {
-        const buttonIcon = Gtk.Image.new_from_icon_name(iconName);
-        const buttonLabel = new Gtk.Label();
-        const buttonBox = new Gtk.Box({
-            orientation: Gtk.Orientation.HORIZONTAL,
-            spacing: 8,
-        });
-
-        buttonBox.append(buttonIcon);
-        buttonBox.append(buttonLabel);
-        if (symbolicIconName) {
-            buttonBox.append(new Gtk.Image({ icon_name: symbolicIconName, margin_start: 8 }));
-        }
-
-        const button = new Gtk.Button({ child: buttonBox });
-
-        this.syncStringSetting(settings, key, path => {
-            buttonIcon.visible = path !== '';
-            buttonLabel.label = path === '' ? '(None)' : GLib.filename_display_basename(path);
-        });
-        button.connect('clicked', () => {
-            const chooser = new Gtk.FileChooserDialog(properties);
-            let path = settings.get_string(key);
-            if (path !== '')
-                chooser.set_file(Gio.File.new_for_path(path));
-            chooser.add_button('Open', Gtk.ResponseType.OK);
-            chooser.add_button('Cancel', Gtk.ResponseType.CANCEL);
-            chooser.connect('response', (dialog, response) => {
-                if (response === Gtk.ResponseType.OK) {
-                    settings.set_string(key, chooser.get_file().get_path());
-                }
-                chooser.destroy();
-            });
-            chooser.show();
-        });
-        return button;
-    }
-
-    syncStringSetting(settings, key, callback) {
-        this._connectSetting(settings, `changed::${key}`, () => {
-            callback(settings.get_string(key));
-        });
-        callback(settings.get_string(key));
     }
 }

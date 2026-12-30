@@ -64,3 +64,8 @@ list.combos > .editing {
     border-radius: 8px;
     padding: 10px 12px;
 }
+
+.papelwm-search-highlight {
+    background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
+    transition: background-color 250ms ease;
+}

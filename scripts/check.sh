@@ -100,7 +100,13 @@ const required = [
     "NOTICE",
     "shared/schema.js",
     "config/user.css",
-    "prefs/Settings.ui",
+    "prefs/prefsShell.js",
+    "prefs/prefsWidgets.js",
+    "prefs/tilingPage.js",
+    "prefs/interfacePage.js",
+    "prefs/navigationPage.js",
+    "prefs/workspacesPage.js",
+    "prefs/aboutPage.js",
     `schemas/${schemaId}.gschema.xml`,
 ];
 const forbidden = [

@@ -230,21 +230,26 @@ export function formatWinpropSubtitle(winprop, workspaces = []) {
     if (!winprop || typeof winprop !== 'object')
         return 'No properties set';
 
-    const parts = [];
     if (winprop.scratch_layer)
-        parts.push('Scratch Layer');
-    else if (typeof winprop.preferredWidth === 'string' && winprop.preferredWidth.trim() !== '')
+        return 'Scratch Layer';
+
+    const parts = [];
+    if (typeof winprop.preferredWidth === 'string' && winprop.preferredWidth.trim() !== '')
         parts.push(winprop.preferredWidth.trim());
 
-    if (typeof winprop.spaceIndex === 'number' && Number.isInteger(winprop.spaceIndex) && winprop.spaceIndex >= 0) {
+    const hasTargetWorkspace =
+        typeof winprop.spaceIndex === 'number' &&
+        Number.isInteger(winprop.spaceIndex) &&
+        winprop.spaceIndex >= 0;
+    if (hasTargetWorkspace) {
         const wsName = Array.isArray(workspaces) ? workspaces[winprop.spaceIndex] : '';
         parts.push(wsName && wsName.trim() !== '' ? wsName.trim() : `Workspace ${winprop.spaceIndex + 1}`);
-    }
 
-    if (winprop.focus === true)
-        parts.push('Focus');
-    else if (winprop.focus === false)
-        parts.push('No Focus');
+        if (winprop.focus === true)
+            parts.push('Focus');
+        else if (winprop.focus === false)
+            parts.push('No Focus');
+    }
 
     return parts.length > 0 ? parts.join(' · ') : 'No properties set';
 }

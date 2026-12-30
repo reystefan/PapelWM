@@ -120,10 +120,14 @@ describe('prefs/prefsValidation — winprops', () => {
         assert.equal(formatWinpropTitle({}), 'New Rule');
     });
 
-    it('formats full active winprop subtitle summary', () => {
+    it('formats active winprop subtitle summary matching runtime behavior', () => {
         assert.equal(
             formatWinpropSubtitle({ scratch_layer: true, focus: true }),
-            'Scratch Layer · Focus'
+            'Scratch Layer'
+        );
+        assert.equal(
+            formatWinpropSubtitle({ scratch_layer: true, preferredWidth: '50%', spaceIndex: 0, focus: false }, ['Main']),
+            'Scratch Layer'
         );
         assert.equal(
             formatWinpropSubtitle({ preferredWidth: '50%', spaceIndex: 1 }),
@@ -134,8 +138,20 @@ describe('prefs/prefsValidation — winprops', () => {
             '800px · Code · No Focus'
         );
         assert.equal(
-            formatWinpropSubtitle({ scratch_layer: true, preferredWidth: '50%', spaceIndex: 0 }, ['Main']),
-            'Scratch Layer · Main'
+            formatWinpropSubtitle({ spaceIndex: 0, focus: true }, ['Main']),
+            'Main · Focus'
+        );
+        assert.equal(
+            formatWinpropSubtitle({ scratch_layer: false, spaceIndex: 0 }, ['Main']),
+            'Main'
+        );
+        assert.equal(
+            formatWinpropSubtitle({ preferredWidth: '50%', focus: true }),
+            '50%'
+        );
+        assert.equal(
+            formatWinpropSubtitle({ focus: false }),
+            'No properties set'
         );
         assert.equal(formatWinpropSubtitle({}), 'No properties set');
     });

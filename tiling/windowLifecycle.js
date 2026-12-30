@@ -380,6 +380,8 @@ export function removePaperWMFlags(w) {
     delete w._last_layout_frame;
     delete w.preferredWidth;
     delete w.redirected;
+    delete w.overwriteSpace;
+    delete w.focusOnOpen;
     WindowState.clearTransientFlags(w);
 }
 
@@ -837,6 +839,7 @@ export function insertWindow(metaWindow, options = {}) {
     };
 
     let overwriteSpace;
+    let focusOnOpen = false;
     if (!existing) {
         /**
          * Note: Can't trust global.display.focus_window to determine currently focused window.
@@ -859,26 +862,22 @@ export function insertWindow(metaWindow, options = {}) {
             if (winprop.scratch_layer) {
                 console.debug("#winprops", `Move ${metaWindow?.title} to scratch`);
                 addToScratch = true;
-            }
+            } else {
+                if (pendingAppDrop?.dropTarget?.kind !== 'stack')
+                    metaWindow.preferredWidth = winprop.preferredWidth;
 
-            if (pendingAppDrop?.dropTarget?.kind !== 'stack')
-                metaWindow.preferredWidth = winprop.preferredWidth;
-
-            if (!pendingAppDrop) {
-                overwriteSpace = winprop.spaceIndex;
-                if (overwriteSpace !== undefined) {
-                    if (typeof overwriteSpace !== "number") {
-                        console.error("#winprops", `${overwriteSpace} is not a valid index. Ignoring.`);
-                        overwriteSpace = undefined;
+                if (!pendingAppDrop) {
+                    overwriteSpace = winprop.spaceIndex;
+                    if (overwriteSpace !== undefined) {
+                        if (typeof overwriteSpace !== "number") {
+                            console.error("#winprops", `${overwriteSpace} is not a valid index. Ignoring.`);
+                            overwriteSpace = undefined;
+                        } else if (winprop.focus) {
+                            console.debug("#winprops", `setting ${metaWindow?.title} to focusOnOpen`);
+                            focusOnOpen = true;
+                        }
                     }
-                    // save temporary as metaWindow property
-                    metaWindow.overwriteSpace = overwriteSpace;
                 }
-            }
-
-            if (winprop.focus) {
-                console.debug("#winprops", `setting ${metaWindow?.title} to focusOnOpen`);
-                metaWindow.focusOnOpen = true;
             }
         }
 
@@ -965,12 +964,17 @@ Opening "${metaWindow?.title}" on current space.`);
         }
         else {
             console.debug("#winprops", `inserting window into space ${newspace.name}`);
+            metaWindow.overwriteSpace = overwriteSpace;
+            if (focusOnOpen)
+                metaWindow.focusOnOpen = true;
             metaWindow.change_workspace(newspace.workspace);
             metaWindow.foreach_transient(t => {
                 space.addFloating(t);
             });
             connectSizeChanged(true);
             insertWindow(metaWindow, { existing: true });
+            delete metaWindow.overwriteSpace;
+            delete metaWindow.focusOnOpen;
             if (WindowState.isStabilizing(metaWindow)) {
                 WindowState.setOnStabilized(metaWindow, () => {
                     delete metaWindow.preferredWidth;

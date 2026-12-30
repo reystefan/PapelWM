@@ -71,10 +71,7 @@ export const WinpropsRow = GObject.registerClass({
         this._scratchRow.connect('notify::active', () => this._onScratchChanged());
         this.add_row(this._scratchRow);
 
-        this._preferredWidthRow = new Adw.EntryRow({
-            use_markup: false,
-            sensitive: !this._scratchRow.active,
-        });
+        this._preferredWidthRow = new Adw.EntryRow({ use_markup: false });
         this._preferredWidthRow.title = 'Preferred width (% or px)';
         this._preferredWidthRow.tooltip_text =
             'Initial window width, e.g. 50% or 800px. Ignored on the scratch layer.';
@@ -89,8 +86,8 @@ export const WinpropsRow = GObject.registerClass({
             model: this._spaceModel,
         });
         this._spaceRow.title = 'Insert into workspace';
-        this._spaceRow.subtitle = 'Target workspace when matching windows open';
-        this._rebuildWorkspaceModel();
+        this._spaceRow.subtitle =
+            'Move newly opened tiled windows to this workspace (ignored on scratch layer)';
         this._spaceRow.connect('notify::selected', () => this._onWorkspaceChanged());
         this.add_row(this._spaceRow);
 
@@ -99,7 +96,8 @@ export const WinpropsRow = GObject.registerClass({
             active: this._winprop.focus ?? true,
         });
         this._focusRow.title = 'Focus window when opened';
-        this._focusRow.subtitle = 'Move keyboard focus to matching windows after insertion';
+        this._focusRow.subtitle =
+            'Switch to the target workspace and focus matching windows (requires a target workspace)';
         this._focusRow.connect('notify::active', () => this._onFocusChanged());
         this.add_row(this._focusRow);
 
@@ -111,6 +109,16 @@ export const WinpropsRow = GObject.registerClass({
         this._deleteRow.title = 'Delete Rule';
         this._deleteRow.connect('activated', () => this.emit('row-deleted'));
         this.add_row(this._deleteRow);
+
+        this._rebuildWorkspaceModel();
+    }
+
+    _syncRowSensitivity() {
+        const onScratch = this._scratchRow.active;
+        const hasTargetWorkspace = !onScratch && this._spaceRow.selected > 0;
+        this._preferredWidthRow.sensitive = !onScratch;
+        this._spaceRow.sensitive = !onScratch;
+        this._focusRow.sensitive = hasTargetWorkspace;
     }
 
     _rebuildWorkspaceModel() {
@@ -128,6 +136,7 @@ export const WinpropsRow = GObject.registerClass({
         this._spaceModel.splice(0, this._spaceModel.get_n_items(), labels);
         this._spaceRow.selected = storedIndex + 1;
         this._syncingSpace = false;
+        this._syncRowSensitivity();
     }
 
     _validateMatchers() {
@@ -225,7 +234,7 @@ export const WinpropsRow = GObject.registerClass({
         else
             delete this._winprop.scratch_layer;
 
-        this._preferredWidthRow.sensitive = !active;
+        this._syncRowSensitivity();
         this._syncHeader();
         this.emit('changed');
     }
@@ -240,6 +249,7 @@ export const WinpropsRow = GObject.registerClass({
         else
             this._winprop.spaceIndex = selected - 1;
 
+        this._syncRowSensitivity();
         this._syncHeader();
         this.emit('changed');
     }

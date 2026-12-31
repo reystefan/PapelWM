@@ -29,7 +29,7 @@ export function enable(extension) {
     actions.forEach(enableAction);
     Settings.overrideConflicts();
 
-    let schemas = [...Settings.getConflictSettings(), extension.getSettings(KEYBINDINGS_SCHEMA_ID)];
+    let schemas = [...Settings.getConflictSettings(), keybindSettings];
     schemas.forEach(schema => {
         signals.connect(schema, 'changed', (settings, key) => {
             const numConflicts = Settings.conflictKeyChanged(settings, key);

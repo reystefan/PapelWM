@@ -392,7 +392,7 @@ export function createInterfacePage({ settings, extension, window, shell, search
         label: 'Open Stylesheet',
         valign: Gtk.Align.CENTER,
     });
-    openStylesheetButton.connect('clicked', () => {
+    scope.connect(openStylesheetButton, 'clicked', () => {
         if (!cancellable)
             return;
         let userCssFile;

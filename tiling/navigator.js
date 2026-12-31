@@ -84,6 +84,7 @@ class ActionDispatcher {
         this.navigator = getNavigator();
         this.keyPressCallbacks = [];
         this.keyReleaseCallbacks = new Set();
+        this._pendingEscapeDismiss = false;
         this._noModsTimeoutId = null;
         this._doActionTimeout = null;
 
@@ -99,6 +100,7 @@ class ActionDispatcher {
 
         this.signals.connect(this.actor, 'destroy', () => {
             this.actor = null;
+            grab = null;
         });
         this.signals.connect(this.actor, 'key-press-event', this._keyPressEvent.bind(this));
         this.signals.connect(this.actor, 'key-release-event', this._keyReleaseEvent.bind(this));
@@ -197,7 +199,7 @@ class ActionDispatcher {
         // that we should destroy the dispactcher too
         // https://github.com/paperwm/PaperWM/issues/70
         if (keysym === Clutter.KEY_Escape) {
-            this._destroy = true;
+            this._pendingEscapeDismiss = true;
             Tiling.stopActiveDrift();
             getNavigator().accept();
             getNavigator().destroy();
@@ -210,7 +212,7 @@ class ActionDispatcher {
     }
 
     _keyReleaseEvent(_actor, event) {
-        if (this._destroy) {
+        if (this._pendingEscapeDismiss) {
             Tiling.stopActiveDrift();
             dismissDispatcher(DispatcherMode.KEYBOARD);
             return Clutter.EVENT_STOP;
@@ -293,7 +295,7 @@ class ActionDispatcher {
         Tiling.stopActiveDrift();
         let nav = getNavigator();
         nav.accept();
-        !this._destroy && nav.destroy();
+        !this._pendingEscapeDismiss && nav.destroy();
         dismissDispatcher(DispatcherMode.KEYBOARD);
         let space = Tiling.spaces.selectedSpace;
         let metaWindow = space.selectedWindow;
@@ -316,14 +318,10 @@ class ActionDispatcher {
         Utils.timeout_remove(this._doActionTimeout);
         this._doActionTimeout = null;
 
-        try {
-            if (grab) {
-                const currentGrab = grab;
-                grab = null;
-                Main.popModal(currentGrab);
-            }
-        } catch (e) {
-            console.debug("Failed to release grab: ", e);
+        if (grab) {
+            const currentGrab = grab;
+            grab = null;
+            Main.popModal(currentGrab);
         }
 
         if (this.actor) {
@@ -462,8 +460,8 @@ class NavigatorClass {
             }
         });
 
-        if (Tiling.inGrab && !Tiling.inGrab.dnd) {
-            Tiling.inGrab?.beginDnD();
+        if (Tiling.inGrab && !Tiling.inGrab.dnd && Tiling.inGrab.window) {
+            Tiling.inGrab.beginDnD();
         }
 
         if (Main.panel.statusArea.appMenu)
@@ -473,7 +471,7 @@ class NavigatorClass {
         navigating = false;
 
         if (force) {
-            this?.space?.monitor?.clickOverlay?.hide();
+            this.space.monitor?.clickOverlay?.hide();
         }
 
         let space = Tiling.spaces.selectedSpace;

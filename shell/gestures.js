@@ -43,7 +43,7 @@ export function enable(extension) {
     // monitor gesture-enabled for changes
     const gsettings = extension.getSettings();
     signals.connect(gsettings, 'changed::gesture-enabled', () => {
-        gestureEnabled() ? swipeTrackersEnable(false) : swipeTrackersEnable();
+        gsettings.get_boolean('gesture-enabled') ? swipeTrackersEnable(false) : swipeTrackersEnable();
     });
 
     /**

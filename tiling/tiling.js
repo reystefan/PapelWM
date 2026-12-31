@@ -439,11 +439,7 @@ export function enable(extension) {
             waitingForMonitorSignalId = 0;
         }
 
-        try {
-            spaces.init();
-        } catch (e) {
-            console.error(e);
-        }
+        spaces.init();
 
         if (spaces.isInitialized && gsettings.get_string(RESTORE_SESSION_LAYOUT_KEY) !== '')
             gsettings.set_string(RESTORE_SESSION_LAYOUT_KEY, '');

@@ -1,6 +1,7 @@
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
@@ -20,6 +21,51 @@ function isDialogCancelled(error) {
     return error instanceof GLib.Error && (
         error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED) ||
         error.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED)
+    );
+}
+
+function openGnomeBackgroundSettings({ window, cancellable, onError }) {
+    if (!cancellable || cancellable.is_cancelled())
+        return;
+
+    const params = new GLib.Variant('(sava{sv})', [
+        'launch-panel',
+        [new GLib.Variant('(sav)', ['background', []])],
+        {},
+    ]);
+
+    Gio.DBus.session.call(
+        'org.gnome.Settings',
+        '/org/gnome/Settings',
+        'org.freedesktop.Application',
+        'ActivateAction',
+        params,
+        null,
+        Gio.DBusCallFlags.NONE,
+        -1,
+        cancellable,
+        (connection, res) => {
+            try {
+                connection.call_finish(res);
+            } catch (error) {
+                if (isDialogCancelled(error) || cancellable.is_cancelled())
+                    return;
+
+                const desktopInfo = GioUnix.DesktopAppInfo.new('gnome-background-panel.desktop');
+                if (desktopInfo) {
+                    try {
+                        const launchContext = window.get_display()?.get_app_launch_context() ?? null;
+                        if (desktopInfo.launch([], launchContext))
+                            return;
+                    } catch (launchError) {
+                        console.error(launchError);
+                    }
+                } else {
+                    console.error(error);
+                }
+                onError();
+            }
+        }
     );
 }
 
@@ -142,12 +188,14 @@ export function createWorkspacesPage({
         iconName: 'org.gnome.Settings-symbolic',
         tooltip: 'Open GNOME Background Settings',
         onClicked: () => {
-            try {
-                Gio.Subprocess.new(['gnome-control-center', 'background'], Gio.SubprocessFlags.NONE);
-            } catch (error) {
-                console.error(error);
-                shell.showToast('Could not open GNOME Background Settings');
-            }
+            openGnomeBackgroundSettings({
+                window,
+                cancellable,
+                onError: () => {
+                    if (cancellable && !cancellable.is_cancelled())
+                        shell.showToast('Could not open GNOME Background Settings');
+                },
+            });
         },
     }));
 

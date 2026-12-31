@@ -45,34 +45,33 @@ function findOpenPrefsWindow(extensionName) {
 }
 
 export function enable (extension) {
+    gsettings = extension.getSettings();
     activeOpenWindowPositions = [
         {
             mode: Settings.OpenWindowPositions.RIGHT,
-            active: () => Settings.prefs.open_window_position_option_right,
+            active: () => gsettings.get_boolean('open-window-position-option-right'),
         },
         {
             mode: Settings.OpenWindowPositions.LEFT,
-            active: () => Settings.prefs.open_window_position_option_left,
+            active: () => gsettings.get_boolean('open-window-position-option-left'),
         },
         {
             mode: Settings.OpenWindowPositions.START,
-            active: () => Settings.prefs.open_window_position_option_start,
+            active: () => gsettings.get_boolean('open-window-position-option-start'),
         },
         {
             mode: Settings.OpenWindowPositions.END,
-            active: () => Settings.prefs.open_window_position_option_end,
+            active: () => gsettings.get_boolean('open-window-position-option-end'),
         },
         {
             mode: Settings.OpenWindowPositions.DOWN,
-            active: () => Settings.prefs.open_window_position_option_down,
+            active: () => gsettings.get_boolean('open-window-position-option-down'),
         },
         {
             mode: Settings.OpenWindowPositions.UP,
-            active: () => Settings.prefs.open_window_position_option_up,
+            active: () => gsettings.get_boolean('open-window-position-option-up'),
         },
     ];
-
-    gsettings = extension.getSettings();
     openWorkspacePrefs = workspaceIndex => {
         const openPrefs = findOpenPrefsWindow(extension.metadata.name);
         if (openPrefs) {
@@ -141,7 +140,7 @@ export function enable (extension) {
     });
 
     signals.connect(gsettings, 'changed::disable-topbar-styling', (_settings, _key) => {
-        if (Settings.prefs.disable_topbar_styling) {
+        if (gsettings.get_boolean('disable-topbar-styling')) {
             removeStyles();
         }
         else {
@@ -208,7 +207,7 @@ export function disable() {
  * @returns
  */
 export function topBarScrollAction(event) {
-    if (!Settings.prefs.topbar_mouse_scroll_enable) {
+    if (!gsettings || !gsettings.get_boolean('topbar-mouse-scroll-enable')) {
         return Clutter.EVENT_PROPAGATE;
     }
 
@@ -412,21 +411,20 @@ const BaseIcon = GObject.registerClass({
          * @param {String} key
          */
         getKeybindString(key) {
-            // get first keybind
-            try {
-                let kb = gsettings.get_child('keybindings').get_strv(key)[0]
-                    .replace(/[<>]/g, ' ')
-                    .trim()
-                    .replace(/\s+/g, '+');
-
-                // empty
-                if (kb.length === 0) {
-                    return '';
-                }
-                return `\n<i>(${kb})</i>`;
-            } catch (error) {
+            if (!gsettings)
                 return '';
-            }
+            const first = gsettings.get_child('keybindings').get_strv(key)[0];
+            if (!first)
+                return '';
+
+            const kb = first
+                .replace(/[<>]/g, ' ')
+                .trim()
+                .replace(/\s+/g, '+');
+            if (kb.length === 0)
+                return '';
+
+            return `\n<i>(${kb})</i>`;
         }
 
         _onDestroy() {
@@ -556,9 +554,8 @@ export const OpenPositionIcon = GObject.registerClass({
             this.gIconUp = Gio.icon_new_for_string(pather('../resources/open-position-up-symbolic.svg'));
 
             // connection to update based on gsetting
-            this.signals.connect(gsettings, 'changed::open-window-position', (_settings, _key) => {
-                const mode = Settings.prefs.open_window_position;
-                this.setMode(mode);
+            this.signals.connect(gsettings, 'changed::open-window-position', () => {
+                this.setMode(gsettings.get_int('open-window-position'));
             });
 
             this.setMode();
@@ -639,7 +636,7 @@ export function switchToNextOpenPositionMode() {
         return;
     }
 
-    const currIndex = activeModes.indexOf(Settings.prefs.open_window_position);
+    const currIndex = activeModes.indexOf(gsettings.get_int('open-window-position'));
     // if current mode is -1, then set the mode to the first option
     let nextMode;
     if (currIndex < 0) {
@@ -671,7 +668,7 @@ export const OpenPositionButton = GObject.registerClass({
                 style_class: 'system-status-icon open-position-icon',
             }, { parent: this, x_point: -10 });
 
-            this.setPositionMode(Settings.prefs.open_window_position);
+            this.setPositionMode(gsettings.get_int('open-window-position'));
             this.add_child(this._icon);
             this.connect('button-press-event', this._onClicked.bind(this));
         }
@@ -758,8 +755,6 @@ export const WorkspaceMenu = GObject.registerClass({
 
         _onEvent(actor, event) {
             if (!this.menu) {
-                console.warn("?? no menu ??");
-                Utils.print_stacktrace();
                 return Clutter.EVENT_PROPAGATE;
             }
 
@@ -861,7 +856,7 @@ export function panelSpace() {
 }
 
 export function setNoBackgroundStyle() {
-    if (Settings.prefs.disable_topbar_styling) {
+    if (!gsettings || gsettings.get_boolean('disable-topbar-styling')) {
         return;
     }
 
@@ -870,7 +865,7 @@ export function setNoBackgroundStyle() {
 }
 
 export function setTransparentStyle() {
-    if (Settings.prefs.disable_topbar_styling) {
+    if (!gsettings || gsettings.get_boolean('disable-topbar-styling')) {
         return;
     }
 
@@ -888,9 +883,12 @@ export function removeStyles() {
  * Applies correct style based on whether we use the windowPositionBar or not.
  */
 export function fixStyle() {
+    if (!gsettings)
+        return;
+
     const space = panelSpace();
     if (
-        Settings.prefs.show_window_position_bar &&
+        gsettings.get_boolean('show-window-position-bar') &&
         (space?.showPositionBar ?? true)
     ) {
         setNoBackgroundStyle();
@@ -933,7 +931,10 @@ export function hideTopBar() {
 }
 
 export function fixWorkspaceIndicator() {
-    const show = Settings.prefs.show_workspace_indicator;
+    if (!gsettings)
+        return;
+
+    const show = gsettings.get_boolean('show-workspace-indicator');
     if (show) {
         Main.panel.statusArea.activities.hide();
         menu.show();
@@ -945,12 +946,18 @@ export function fixWorkspaceIndicator() {
 }
 
 export function fixFocusModeIcon() {
-    Settings.prefs.show_focus_mode_icon ? focusButton.show() : focusButton.hide();
+    if (!gsettings)
+        return;
+
+    gsettings.get_boolean('show-focus-mode-icon') ? focusButton.show() : focusButton.hide();
     Tiling.spaces.forEach(s => s.showFocusModeIcon());
 }
 
 export function fixOpenPositionIcon() {
-    Settings.prefs.show_open_position_icon ? openPositionButton.show() : openPositionButton.hide();
+    if (!gsettings)
+        return;
+
+    gsettings.get_boolean('show-open-position-icon') ? openPositionButton.show() : openPositionButton.hide();
 }
 
 /**

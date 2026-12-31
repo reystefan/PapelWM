@@ -93,10 +93,8 @@ export function registerOverrideProp(obj, name, override, warn = true, scope = '
     if (!obj || !savedProps)
         return;
 
-    // check if prop exists
-    const exists = obj?.[name];
-    if (!exists && warn) {
-        console.warn(`#PapelWM: attempt to override prop for '${name}' failed: is null or undefined`);
+    if (!(name in obj) && warn) {
+        console.warn(`#PapelWM: attempt to override prop for '${name}' failed: property does not exist`);
     }
 
     let props = savedProps.get(obj);
@@ -113,16 +111,14 @@ export function registerOverrideProp(obj, name, override, warn = true, scope = '
 }
 
 export function registerOverridePrototype(obj, name, override, scope = 'default') {
-    if (!obj)
+    if (!obj || !obj.prototype)
         return;
 
-    // check if method for prototype exists
-    const exists = obj?.prototype?.[name];
-    if (!exists) {
-        console.warn(`#PapelWM: attempt to override prototype for '${name}' failed: is null or undefined`);
+    if (!(name in obj.prototype)) {
+        console.warn(`#PapelWM: attempt to override prototype for '${name}' failed: property does not exist`);
     }
 
-    registerOverrideProp(obj.prototype, name, override, true, scope);
+    registerOverrideProp(obj.prototype, name, override, false, scope);
 }
 
 export function getSavedProp(obj, name) {
@@ -747,41 +743,37 @@ export function disableOverrides() {
  */
 let runtimeDisables = [];
 export function saveRuntimeDisable(schemaSettings, key, disableValue, backupSettings = gsettings) {
-    try {
-        let origValue = schemaSettings.get_boolean(key);
-        schemaSettings.set_boolean(key, disableValue);
+    let origValue = schemaSettings.get_boolean(key);
+    schemaSettings.set_boolean(key, disableValue);
 
-        // save a backup copy to PaperWM settings (for restore)
-        let pkey = `restore-${key}`;
+    // save a backup copy to PaperWM settings (for restore)
+    let pkey = `restore-${key}`;
 
-        /**
-         * Now if paperwm settings has restore values, it means
-         * that they weren't previously restore properly (since on
-         * successful restore we clear the values).
-         */
-        if (backupSettings.get_string(pkey) === '') {
-            backupSettings.set_string(pkey, origValue.toString());
+    /**
+     * Now if paperwm settings has restore values, it means
+     * that they weren't previously restore properly (since on
+     * successful restore we clear the values).
+     */
+    if (backupSettings.get_string(pkey) === '') {
+        backupSettings.set_string(pkey, origValue.toString());
+    }
+
+    // we want to restore from PaperWM back settings (safer)
+    let restore = (targetSettings = schemaSettings, targetBackup = backupSettings) => {
+        let value = targetBackup.get_string(pkey);
+        // if value is empty, do nothing
+        if (value === '') {
+            return;
         }
 
-        // we want to restore from PaperWM back settings (safer)
-        let restore = (targetSettings = schemaSettings, targetBackup = backupSettings) => {
-            let value = targetBackup.get_string(pkey);
-            // if value is empty, do nothing
-            if (value === '') {
-                return;
-            }
+        let bvalue = value === 'true';
+        targetSettings.set_boolean(key, bvalue);
 
-            let bvalue = value === 'true';
-            targetSettings.set_boolean(key, bvalue);
+        // after restore, empty papermw saved value
+        targetBackup.set_string(pkey, '');
+    };
 
-            // after restore, empty papermw saved value
-            targetBackup.set_string(pkey, '');
-        };
-
-        runtimeDisables.push(restore);
-    } catch (e) {
-        console.error(e);
-    }
+    runtimeDisables.push(restore);
 }
 
 /**
@@ -819,11 +811,7 @@ export function restoreRuntimeDisables() {
     backupBatch.delay();
 
     runtimeDisables.forEach(restore => {
-        try {
-            restore(mutterBatch, backupBatch);
-        } catch (e) {
-            console.error(e);
-        }
+        restore(mutterBatch, backupBatch);
     });
 
     mutterBatch.apply();
@@ -831,19 +819,17 @@ export function restoreRuntimeDisables() {
 }
 
 /**
- * Swipetrackers that should be disabled.  Locations of swipetrackers may
- * move from gnome version to gnome version.  Next to the swipe tracker locations
- * below are the gnome versions when they were first (or last) seen.
+ * GNOME Shell 51 swipe trackers disabled while PapelWM handles touchpad gestures.
  */
 export let swipeTrackers; // exported
 export function setupSwipeTrackers() {
+    const controls = Main.overview._overview._controls;
     swipeTrackers = [
-        Main?.overview?._overview?._controls?._appDisplay?._swipeTracker, // gnome 49+
-        Main?.overview?._swipeTracker, // gnome 40+
-        Main?.overview?._overview?._controls?._workspacesDisplay?._swipeTracker, // gnome 40+
-        Main?.wm?._workspaceAnimation?._swipeTracker, // gnome 40+
-        Main?.wm?._swipeTracker, // gnome 38 (and below)
-    ].filter(t => typeof t !== 'undefined');
+        controls._appDisplay._swipeTracker,
+        Main.overview._swipeTracker,
+        controls._workspacesDisplay._swipeTracker,
+        Main.wm._workspaceAnimation._swipeTracker,
+    ].filter(Boolean);
 }
 
 let actions;

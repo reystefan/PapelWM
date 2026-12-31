@@ -89,8 +89,10 @@ export function enable(extension) {
         'open-window-position-option-up',
     ]
         .forEach(k => setState(null, k));
-    prefs.__defineGetter__("minimum_margin", () => {
-        return Math.min(15, prefs.horizontal_margin);
+    Object.defineProperty(prefs, 'minimum_margin', {
+        get: () => Math.min(15, prefs.horizontal_margin),
+        enumerable: true,
+        configurable: true,
     });
     gsettingsSignalIds.push(gsettings.connect('changed', setState));
 

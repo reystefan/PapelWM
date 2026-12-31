@@ -540,7 +540,7 @@ export const Background = GObject.registerClass({
             this._setLoaded();
             this._queueUpdateAnimation();
         } catch (e) {
-            if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            if (!(e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)))
                 console.error('Failed to load animation:', e);
             this._setLoaded();
         }
@@ -605,7 +605,7 @@ export const Background = GObject.registerClass({
             this.set_texture(texture, this._style, colorState);
             this._setLoaded();
         } catch (e) {
-            if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            if (!(e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)))
                 console.error('Failed to load background:', e);
             this._setLoaded();
         }

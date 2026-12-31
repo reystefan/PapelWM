@@ -14,7 +14,6 @@ import * as BlurCompat from './core/blurCompat.js';
 import * as WindowStabilizer from './core/windowStabilizer.js';
 import { CONFIG_DIR_NAME } from './shared/schema.js';
 import * as Settings from './shared/settings.js';
-import * as Workspace from './shared/workspace.js';
 import * as Patches from './shell/patches.js';
 import * as Gestures from './shell/gestures.js';
 import * as Keybindings from './shell/keybindings.js';
@@ -70,7 +69,7 @@ export default class PapelWM extends Extension {
     modules = [
         Utils, Settings, WindowState, BlurCompat, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
-        Workspace, Background, Tiling, Topbar, App, Grab, OverviewDnd,
+        Background, Tiling, Topbar, App, Grab, OverviewDnd,
     ];
 
     #userStylesheet = null;

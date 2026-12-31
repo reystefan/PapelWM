@@ -257,10 +257,6 @@ function resetGrabActor(actor) {
     actor.set_pivot_point(0, 0);
 }
 
-export function enable() {
-
-}
-
 export function disable() {
     abortActiveGrab();
     cancelPendingGrabCleanups(null, true);

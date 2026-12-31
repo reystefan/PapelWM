@@ -49,9 +49,6 @@ import * as Scratch from '../tiling/scratch.js';
 */
 
 let pointerWatch, previewPointerWatcher;
-export function enable(_extension) {
-
-}
 
 export function disable() {
     previewPointerWatcher?.remove();
@@ -116,13 +113,11 @@ export function enableMultimonitorSupport() {
             // Forcing PaperWM's selected window here can leave input focus stale.
             space?.activate(false, false);
         });
-    console.debug('papelwm multimonitor support is ENABLED');
 }
 
 export function disableMultimonitorSupport() {
     pointerWatch?.remove();
     pointerWatch = null;
-    console.debug('papelwm multimonitor support is DISABLED');
 }
 
 export function createAppIcon(metaWindow, size) {
@@ -518,6 +513,9 @@ export class StackOverlay {
     }
 
     destroy() {
+        previewPointerWatcher?.remove();
+        previewPointerWatcher = null;
+
         Utils.timeout_remove(this.triggerPreviewTimeout);
         this.triggerPreviewTimeout = null;
 

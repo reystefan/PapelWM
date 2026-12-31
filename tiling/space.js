@@ -171,6 +171,7 @@ export class Space extends Array {
         this._populated = false;
         this._pendingBackgroundLoadedId = 0;
         this._metaBackgroundLoadedId = 0;
+        this._defaultShowTopBarSignalId = 0;
         this.usesCustomBackground = false;
         this._driftTimeline = null;
         this._driftFrameId = 0;
@@ -1151,7 +1152,11 @@ export class Space extends Array {
             this.updateBackground.bind(this));
 
         this.updateShowTopBar();
-        this.signals.connect(gsettings, 'changed::default-show-top-bar',
+        if (this._defaultShowTopBarSignalId) {
+            this.signals.disconnect(gsettings, this._defaultShowTopBarSignalId);
+            this._defaultShowTopBarSignalId = 0;
+        }
+        this._defaultShowTopBarSignalId = this.signals.connect(gsettings, 'changed::default-show-top-bar',
             this.showTopBarChanged.bind(this));
         this.signals.connect(this.settings, 'changed::show-top-bar', () => {
             this.showTopBarChanged();
@@ -1171,7 +1176,7 @@ export class Space extends Array {
      * @returns Boolean
      */
     _getShowTopBarSetting() {
-        const value = Settings.prefs.default_show_top_bar;
+        const value = host.getGsettings().get_boolean('default-show-top-bar');
         const userValue = this.settings ? this.settings.get_boolean('show-top-bar') : true;
         return value && userValue;
     }
@@ -1206,7 +1211,7 @@ export class Space extends Array {
      * @returns Boolean
      */
     _getShowPositionBar() {
-        const value = Settings.prefs.show_window_position_bar;
+        const value = host.getGsettings().get_boolean('show-window-position-bar');
         const userValue = this.settings ? this.settings.get_boolean('show-position-bar') : true;
         return value && userValue;
     }
@@ -1508,11 +1513,6 @@ border-radius: ${BORDER_WIDTH}px;
             visible = false;
         }
 
-        // if current window is fullscreen, don't show
-        if (this?.selectedWindow?.fullscreen) {
-            visible = false;
-        }
-
         setVisible(visible);
     }
 
@@ -1526,7 +1526,7 @@ border-radius: ${BORDER_WIDTH}px;
         if (Number.isFinite(labelPosition.x) && Number.isFinite(labelPosition.y))
             this.workspaceLabel.set_position(labelPosition.x, labelPosition.y);
 
-        if (Settings.prefs.show_workspace_indicator) {
+        if (host.getGsettings().get_boolean('show-workspace-indicator')) {
             const focusPosition = host.getTopbarFocusButton().apply_relative_transform_to_point(Main.panel, vertex);
             if (Number.isFinite(focusPosition.x) && Number.isFinite(focusPosition.y))
                 this.focusModeIcon.set_position(focusPosition.x, focusPosition.y);
@@ -1542,7 +1542,7 @@ border-radius: ${BORDER_WIDTH}px;
      */
     showWorkspaceIndicator(show = true, force = false) {
         this.updateName();
-        if (show && Settings.prefs.show_workspace_indicator) {
+        if (show && host.getGsettings().get_boolean('show-workspace-indicator')) {
             // if already shown then do nothing
             if (!force && this.workspaceIndicator.is_visible()) {
                 return;
@@ -1574,7 +1574,7 @@ border-radius: ${BORDER_WIDTH}px;
      * @param {boolean} show
      */
     showFocusModeIcon(show = true, force = false) {
-        if (show && Settings.prefs.show_focus_mode_icon) {
+        if (show && host.getGsettings().get_boolean('show-focus-mode-icon')) {
             // if already shown then do nothing
             if (!force && this.focusModeIcon.is_visible()) {
                 return;
@@ -1782,6 +1782,7 @@ border-radius: ${BORDER_WIDTH}px;
         });
         this.signals.destroy();
         this.signals = null;
+        this._defaultShowTopBarSignalId = 0;
         if (this._bgTransitionActor) {
             this._bgTransitionActor.remove_all_transitions();
             this._bgTransitionActor = null;

@@ -6,6 +6,7 @@ import St from 'gi://St';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { DispatcherMode } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as Tiling from './tiling.js';
 import * as Scratch from './scratch.js';
@@ -410,16 +411,16 @@ class NavigatorClass {
             Utils.actor_add_child(global.stage, this.takeHint);
             this.takeHint.set_position(x, y);
 
-            Utils.Easer.addEase(this.takeHint, {
-                time: Utils.getAuxAnimationTime(),
+            Easer.addEase(this.takeHint, {
+                time: getAuxAnimationTime(),
                 opacity: 255,
             });
         } else {
             this.takeHint.opacity = 255;
             // global.stage.add_child(this.takeHint);
             Utils.actor_add_child(global.stage, this.takeHint);
-            Utils.Easer.addEase(this.takeHint, {
-                time: Utils.getAuxAnimationTime(),
+            Easer.addEase(this.takeHint, {
+                time: getAuxAnimationTime(),
                 opacity: 0,
                 onComplete: () => {
                     // global.stage.remove_child(this.takeHint);
@@ -446,7 +447,7 @@ class NavigatorClass {
     destroy() {
         Tiling.stopActiveDrift();
         if (this.takeHint) {
-            Utils.Easer.removeEase(this.takeHint);
+            Easer.removeEase(this.takeHint);
             this.takeHint.destroy();
             this.takeHint = null;
         }

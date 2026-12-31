@@ -2,7 +2,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
 import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 import {
@@ -65,7 +65,7 @@ export function animateDown(metaWindow) {
     let workArea = space.workArea();
     Easer.addEase(metaWindow.clone, {
         y: workArea.y,
-        time: Utils.getAuxAnimationTime(),
+        time: getAuxAnimationTime(),
     });
 }
 

@@ -9,7 +9,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
-import { Easer, DispatcherMode } from '../core/utils.js';
+import { DispatcherMode } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
+import { monitorAtCurrentPoint } from '../core/pointerWarp.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
@@ -366,7 +368,7 @@ export class Space extends Array {
             }
 
             // check if after hiding the mouse is on another monitor
-            const monitor = Utils.monitorAtCurrentPoint();
+            const monitor = monitorAtCurrentPoint();
             const space = monitor ? spaces.monitors.get(monitor) : null;
 
             // if space is different, activate that one
@@ -1082,7 +1084,7 @@ export class Space extends Array {
             Easer.addEase(this.cloneContainer,
                 {
                     x: snappedX,
-                    time: Utils.getAuxAnimationTime(),
+                    time: getAuxAnimationTime(),
                     scaleFactor,
                     onComplete: this.moveDone.bind(this),
                 });
@@ -1553,7 +1555,7 @@ border-radius: ${BORDER_WIDTH}px;
             this.workspaceIndicator.show();
             Easer.addEase(this.workspaceIndicator, {
                 opacity: 255,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
             });
         } else {
             // if already shown then do nothing
@@ -1563,7 +1565,7 @@ border-radius: ${BORDER_WIDTH}px;
 
             Easer.addEase(this.workspaceIndicator, {
                 opacity: 0,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
                 onComplete: () => this.workspaceIndicator.hide(),
             });
         }
@@ -1585,7 +1587,7 @@ border-radius: ${BORDER_WIDTH}px;
             this.focusModeIcon.show();
             Easer.addEase(this.focusModeIcon, {
                 opacity: 255,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
             });
         } else {
             // if already hidden then do nothing
@@ -1594,7 +1596,7 @@ border-radius: ${BORDER_WIDTH}px;
             }
             Easer.addEase(this.focusModeIcon, {
                 opacity: 0,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
                 onComplete: () => this.focusModeIcon.hide(),
             });
         }
@@ -1716,7 +1718,7 @@ border-radius: ${BORDER_WIDTH}px;
         this.width = monitor.width;
         this.height = monitor.height;
 
-        let time = animate ? Utils.getAuxAnimationTime() : 0;
+        let time = animate ? getAuxAnimationTime() : 0;
 
         Easer.addEase(this.actor,
             {

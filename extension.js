@@ -8,7 +8,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-import * as Utils from './core/utils.js';
+import * as PointerWarp from './core/pointerWarp.js';
 import * as WindowState from './core/windowState.js';
 import * as BlurCompat from './core/blurCompat.js';
 import * as WindowStabilizer from './core/windowStabilizer.js';
@@ -67,7 +67,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class PapelWM extends Extension {
     modules = [
-        Utils, Settings, WindowState, BlurCompat, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
+        PointerWarp, Settings, WindowState, BlurCompat, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
         Background, Tiling, Topbar, App, Grab, OverviewDnd,
     ];

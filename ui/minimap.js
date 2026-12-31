@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
 
 export function calcOffset(metaWindow) {
     let buffer = metaWindow.get_buffer_rect();
@@ -30,7 +30,7 @@ export class Minimap extends Array {
                 }
 
                 Easer.addEase(w.clone?.shade, {
-                    time: Utils.getAuxAnimationTime(),
+                    time: getAuxAnimationTime(),
                     opacity: Settings.prefs.minimap_shade_opacity,
                 });
             });
@@ -127,7 +127,7 @@ export class Minimap extends Array {
         }
 
         this.layout();
-        let time = animate ? Utils.getAuxAnimationTime() : 0;
+        let time = animate ? getAuxAnimationTime() : 0;
         this.actor.show();
         Easer.addEase(this.actor,
             { opacity: 255, time, mode: Clutter.AnimationMode.EASE_OUT_EXPO });
@@ -136,7 +136,7 @@ export class Minimap extends Array {
     hide(animate) {
         if (!this.actor)
             return;
-        let time = animate ? Utils.getAuxAnimationTime() : 0;
+        let time = animate ? getAuxAnimationTime() : 0;
         Easer.addEase(this.actor,
             {
                 opacity: 0, time, mode: Clutter.AnimationMode.EASE_OUT_EXPO,
@@ -231,7 +231,7 @@ export class Minimap extends Array {
 
             // others
             Easer.addEase(shade, {
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
                 opacity: Settings.prefs.minimap_shade_opacity,
             });
         });
@@ -281,7 +281,7 @@ export class Minimap extends Array {
         this.space.getWindows()
             .forEach(w => {
                 Easer.addEase(w.clone?.shade, {
-                    time: Utils.getAuxAnimationTime(),
+                    time: getAuxAnimationTime(),
                     opacity: 0,
                     onComplete: () => w.clone?.shade.hide(),
                 });

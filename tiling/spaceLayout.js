@@ -5,7 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
 import {
     readSizeHint,
@@ -293,7 +293,7 @@ export function layoutSpace(space, animate = true, options = {}) {
     space._inLayout = true;
 
     const inGrab = host.getInGrab();
-    let time = (!animate || Main.overview.visible) ? 0 : Utils.getAuxAnimationTime();
+    let time = (!animate || Main.overview.visible) ? 0 : getAuxAnimationTime();
     const allowOverviewResizes = Main.overview.visible &&
         !Main.overview.closing &&
         !Main.overview.animationInProgress;

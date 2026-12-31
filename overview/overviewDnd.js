@@ -8,6 +8,7 @@ import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThu
 
 import * as Settings from '../shared/settings.js';
 import * as BlurCompat from '../core/blurCompat.js';
+import { collectOverviewContainers } from '../core/overviewIntrospection.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
 import { animationsAllowed } from '../niri/driver.js';
@@ -228,37 +229,6 @@ export function syncSpaceBackground(space) {
 
 export function clearSpaceBackground(space) {
     OverviewBackground.clearSpaceBackground(space);
-}
-
-function collectOverviewContainers() {
-    const workspaces = [];
-    const thumbnails = [];
-    const controls = Main.overview?._overview?._controls;
-    if (!controls)
-        return { workspaces, thumbnails };
-
-    if (Array.isArray(controls._thumbnailsBox?._thumbnails))
-        thumbnails.push(...controls._thumbnailsBox._thumbnails);
-
-    const views = controls._workspacesDisplay?._workspacesViews;
-    if (Array.isArray(views)) {
-        for (const view of views) {
-            if (!view)
-                continue;
-            if (Array.isArray(view._workspaces))
-                workspaces.push(...view._workspaces);
-            else if (view._workspacesView) {
-                if (Array.isArray(view._workspacesView._workspaces))
-                    workspaces.push(...view._workspacesView._workspaces);
-                else if (view._workspacesView._workspace)
-                    workspaces.push(view._workspacesView._workspace);
-            }
-            if (Array.isArray(view._thumbnails?._thumbnails))
-                thumbnails.push(...view._thumbnails._thumbnails);
-        }
-    }
-
-    return { workspaces, thumbnails };
 }
 
 function clearPendingThumbnailPositions() {

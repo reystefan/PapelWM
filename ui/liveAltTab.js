@@ -8,7 +8,7 @@ import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as Keybindings from '../shell/keybindings.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';
@@ -136,7 +136,7 @@ export const LiveAltTab = GObject.registerClass({
 
             Main.uiGroup.insert_child_above(fog, global.window_group);
             Easer.addEase(fog, {
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
                 opacity: 100,
             });
             this.fog = fog;
@@ -247,7 +247,7 @@ export const LiveAltTab = GObject.registerClass({
                 const entry = { fog, clone, space };
                 pendingFadeOuts.add(entry);
                 Easer.addEase(fog, {
-                    time: Utils.getAuxAnimationTime(),
+                    time: getAuxAnimationTime(),
                     opacity: 0,
                     onStopped: () => cleanupFadeOut(entry, true),
                 });

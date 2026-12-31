@@ -7,7 +7,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
+import { warpPointerToMonitor } from '../core/pointerWarp.js';
 import { addSignalMethods } from '../core/signals.js';
 import {
     captureSessionSnapshot,
@@ -60,7 +61,7 @@ function hasWindowCommittedGeometry(metaWindow) {
  *   setInPreview: (mode: number) => void,
  *   getInGrab: () => object | boolean | null,
  *   getBackgroundGroup: () => Clutter.Actor | null,
- *   getDisplayConfig: () => Utils.DisplayConfig | null,
+ *   getDisplayConfig: () => import('../core/displayConfig.js').DisplayConfig | null,
  *   getSaveState: () => SaveState | null,
  *   getSignals: () => Utils.Signals | null,
  *   createClickOverlay: (monitor: object, onlyOnPrimary: boolean) => object,
@@ -752,7 +753,7 @@ export const Spaces = class Spaces extends Map {
             return;
         let newMonitor = Main.layoutManager.monitors[i];
         if (warp) {
-            Utils.warpPointerToMonitor(newMonitor);
+            warpPointerToMonitor(newMonitor);
         }
         let space = this.monitors.get(newMonitor);
 
@@ -1074,7 +1075,7 @@ export const Spaces = class Spaces extends Map {
         if (selected && selected.fullscreen) {
             Easer.addEase(selected.clone, {
                 y: Main.panel.height + Settings.prefs.vertical_margin,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
             });
         }
     }
@@ -1159,7 +1160,7 @@ export const Spaces = class Spaces extends Map {
             space.show();
             Easer.addEase(space.actor, {
                 y: space_y,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
                 scale_x: scale,
                 scale_y: scale,
                 niriPreset: NIRI_PRESETS.workspaceSwitch,
@@ -1251,7 +1252,7 @@ export const Spaces = class Spaces extends Map {
         if (selected && selected.fullscreen) {
             Easer.addEase(selected.clone, {
                 y: Main.panel.height + Settings.prefs.vertical_margin,
-                time: Utils.getAuxAnimationTime(),
+                time: getAuxAnimationTime(),
             });
         }
     }
@@ -1334,7 +1335,7 @@ export const Spaces = class Spaces extends Map {
             Easer.addEase(actor,
                 {
                     y: h * s.height,
-                    time: Utils.getAuxAnimationTime(),
+                    time: getAuxAnimationTime(),
                     scale_x: scale + (to - i) * 0.01,
                     scale_y: scale + (to - i) * 0.01,
                     niriPreset: NIRI_PRESETS.workspaceSwitch,
@@ -1373,7 +1374,7 @@ export const Spaces = class Spaces extends Map {
             visible.set(space, true);
         }
 
-        let time = animate ? Utils.getAuxAnimationTime() : 0;
+        let time = animate ? getAuxAnimationTime() : 0;
         let onComplete = () => {
             // Hide any spaces that aren't visible This
             // avoids a nasty preformance degregration in some

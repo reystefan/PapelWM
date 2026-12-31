@@ -11,6 +11,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { findActiveOverviewWorkspaceForMonitor } from '../core/overviewIntrospection.js';
 import { scaleDurationMs } from '../niri/math.js';
 import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
 import { clamp } from './dropTarget.js';
@@ -41,38 +42,6 @@ function resolveMonitorIndexAtStagePoint(stageX, stageY, fallbackIndex = -1) {
         }
     }
     return fallbackIndex >= 0 ? fallbackIndex : Main.layoutManager.primaryIndex;
-}
-
-function findActiveOverviewWorkspaceForMonitor(monitorIndex) {
-    const views = Main.overview?._overview?._controls?._workspacesDisplay?._workspacesViews;
-    if (!Array.isArray(views))
-        return null;
-
-    for (const view of views) {
-        if (!view || view._monitorIndex !== monitorIndex)
-            continue;
-        const wsView = view._workspacesView ?? view;
-        const workspace = wsView.getActiveWorkspace();
-        if (!workspace || workspace.monitorIndex !== monitorIndex)
-            continue;
-
-        let hasLeftNeighbor = false;
-        let hasRightNeighbor = false;
-        if (Array.isArray(wsView._workspaces) && wsView._workspaces.length > 1) {
-            const vertical = global.workspace_manager.layout_rows === -1;
-            if (!vertical) {
-                const idx = wsView._workspaces.indexOf(workspace);
-                const hasPrev = idx > 0;
-                const hasNext = idx >= 0 && idx < wsView._workspaces.length - 1;
-                const rtl = wsView.text_direction === Clutter.TextDirection.RTL;
-                hasLeftNeighbor = rtl ? hasNext : hasPrev;
-                hasRightNeighbor = rtl ? hasPrev : hasNext;
-            }
-        }
-
-        return { workspace, hasLeftNeighbor, hasRightNeighbor };
-    }
-    return null;
 }
 
 /**

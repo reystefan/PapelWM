@@ -7,7 +7,8 @@ import * as WindowMenu from 'resource:///org/gnome/shell/ui/windowMenu.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
+import { monitorOfPoint } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
 import { driver as NiriDriver } from '../niri/animator.js';
 import * as Tiling from './tiling.js';
@@ -120,7 +121,7 @@ export function easeScratch(metaWindow, targetX, targetY, params = {}) {
     Easer.addEase(actor, {
         x: targetX - dx,
         y: targetY - dy,
-        time: Utils.getAuxAnimationTime(),
+        time: getAuxAnimationTime(),
         onStopped: () => {
             if (activeScratchEases && activeScratchEases.get(metaWindow) === entry)
                 activeScratchEases.delete(metaWindow);
@@ -169,7 +170,7 @@ export function makeScratch(metaWindow) {
 
         if (metaWindow[scratchFrame]) {
             let sf = metaWindow[scratchFrame];
-            if (Utils.monitorOfPoint(sf.x, sf.y) === Tiling.focusMonitor()) {
+            if (monitorOfPoint(sf.x, sf.y) === Tiling.focusMonitor()) {
                 targetFrame = sf;
             }
         }

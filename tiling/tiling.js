@@ -8,6 +8,7 @@ import * as Settings from '../shared/settings.js';
 import { RESTORE_SESSION_LAYOUT_KEY } from '../shared/schema.js';
 import { WorkspaceSettings } from '../shared/workspace.js';
 import * as Utils from '../core/utils.js';
+import { DisplayConfig } from '../core/displayConfig.js';
 import * as Gestures from '../shell/gestures.js';
 import * as Navigator from './navigator.js';
 import * as Grab from './grab.js';
@@ -365,7 +366,7 @@ export function enable(extension) {
     backgroundSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
     interfaceSettings = new Gio.Settings({ schema_id: "org.gnome.desktop.interface" });
 
-    displayConfig = new Utils.DisplayConfig();
+    displayConfig = new DisplayConfig();
     saveState = new SaveState();
     saveState.loadFromSerialized(gsettings.get_string(RESTORE_SESSION_LAYOUT_KEY), {
         nowMs: Date.now(),

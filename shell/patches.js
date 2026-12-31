@@ -19,6 +19,7 @@ import * as Screenshot from 'resource:///org/gnome/shell/ui/screenshot.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
+import { getOverviewWorkspacesViews } from '../core/overviewIntrospection.js';
 import * as WindowState from '../core/windowState.js';
 import * as NiriTransitions from '../niri/transitions.js';
 import * as OverviewLayout from '../overview/overviewLayout.js';
@@ -677,8 +678,8 @@ function syncOverviewThumbnails({ restoreOnly = false } = {}) {
     if (primaryThumbnails)
         syncBox(primaryThumbnails);
 
-    for (const view of controls._workspacesDisplay._workspacesViews) {
-        const tb = view._thumbnails;
+    for (const view of getOverviewWorkspacesViews()) {
+        const tb = view?._thumbnails;
         if (!tb)
             continue;
         syncBox(tb);

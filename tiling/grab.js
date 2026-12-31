@@ -8,7 +8,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
-import { DispatcherMode, Easer } from '../core/utils.js';
+import { DispatcherMode } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
+import * as PointerWarp from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
 import {
     sameDndTarget,
@@ -316,7 +318,7 @@ export class MoveGrab {
     }
 
     _resolveSpaceAtPoint(gx, gy) {
-        const monitor = Utils.monitorAtPoint(gx, gy);
+        const monitor = PointerWarp.monitorAtPoint(gx, gy);
         if (!monitor)
             return null;
         const space = Tiling.spaces?.monitors?.get(monitor) ?? null;
@@ -386,7 +388,7 @@ export class MoveGrab {
         clone.opacity = 255;
         if (actor && !actor.is_destroyed())
             actor.opacity = 255;
-        let [gx, gy] = Utils.getPointerCoords();
+        let [gx, gy] = PointerWarp.getPointerCoords();
 
         const clampPivot = v => Math.max(0, Math.min(1, v));
         let px = actor.width > 0 ? clampPivot((gx - actor.x) / actor.width) : 0.5;
@@ -496,7 +498,7 @@ export class MoveGrab {
         let newScale = clone.scale_x * space.actor.scale_x;
         clone.set_scale(newScale, newScale);
 
-        let params = { time: Utils.getAuxAnimationTime(), scale_x: 0.5, scale_y: 0.5, opacity: 240 };
+        let params = { time: getAuxAnimationTime(), scale_x: 0.5, scale_y: 0.5, opacity: 240 };
         if (center) {
             this.pointerOffset = [0, 0];
             clone.set_pivot_point(0, 0);
@@ -570,7 +572,7 @@ export class MoveGrab {
         Utils.timeout_remove(dragDriftTimeout);
         dragDriftTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1, () => {
             const [px, py] = global.get_pointer();
-            const currentMonitor = Utils.monitorAtPoint(px, py);
+            const currentMonitor = PointerWarp.monitorAtPoint(px, py);
             if (!drift.isInEdge(px, currentMonitor) || !space.signals ||
                 space !== Tiling?.spaces?.activeSpace) {
                 dragDriftTimeout = null;
@@ -588,10 +590,10 @@ export class MoveGrab {
         if (event.type() === Clutter.EventType.TOUCH_UPDATE) {
             [gx, gy] = event.get_coords();
             // We update global pointer to match touch event
-            Utils.warpPointer(gx, gy, false);
+            PointerWarp.warpPointer(gx, gy, false);
         }
 
-        const monitor = Utils.monitorAtPoint(gx, gy);
+        const monitor = PointerWarp.monitorAtPoint(gx, gy);
         const pointerSpace = monitor ? (Tiling.spaces?.monitors?.get(monitor) ?? null) : null;
         const driftSpace = this.dnd
             ? pointerSpace
@@ -783,7 +785,7 @@ export class MoveGrab {
         let floatingTarget = null;
         let onFloatingSettled = null;
         let params = {
-            time: Utils.getAuxAnimationTime(),
+            time: getAuxAnimationTime(),
             scale_x: 1,
             scale_y: 1,
             opacity: 255,
@@ -866,7 +868,7 @@ export class MoveGrab {
 
                 Utils.actor_raise(clone);
             } else {
-                const dropMonitor = Utils.monitorAtPoint(gx, gy) ?? Utils.monitorOfPoint(clone.x, clone.y);
+                const dropMonitor = PointerWarp.monitorAtPoint(gx, gy) ?? PointerWarp.monitorOfPoint(clone.x, clone.y);
                 dropSpace = dropMonitor ? (Tiling.spaces?.monitors?.get(dropMonitor) ?? null) : null;
                 const frame = metaWindow.get_frame_rect();
                 floatingTarget = resolveFloatingDropFrame({
@@ -917,7 +919,7 @@ export class MoveGrab {
                 activeEndEases.add(clone);
                 params.x = floatingTarget.x;
                 params.y = floatingTarget.y;
-                params.time = Utils.getAuxAnimationTime(0.125);
+                params.time = getAuxAnimationTime(0.125);
                 params.onStopped = () => {
                     if (!activeEndEases.delete(clone))
                         return;
@@ -1036,7 +1038,7 @@ export class MoveGrab {
         const raise = () => Utils.actor_raise(zone.actor);
 
         let params = {
-            time: Utils.getAuxAnimationTime(),
+            time: getAuxAnimationTime(),
             [zone.originProp]: zone.center - zone.marginA,
             [zone.sizeProp]: zone.marginA + zone.marginB,
             onComplete: raise,
@@ -1072,7 +1074,7 @@ export class MoveGrab {
         if (!actor || !this.zoneActors.has(actor))
             return;
         Easer.addEase(actor, {
-            time: Utils.getAuxAnimationTime(),
+            time: getAuxAnimationTime(),
             [zone.originProp]: zone.center,
             [zone.sizeProp]: 0,
             onComplete: () => {

@@ -13,6 +13,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { getMonitorScaleFactor } from '../../shared/lib.js';
+import { collectOverviewWorkspaces } from '../overviewIntrospection.js';
 import {
     computeOverviewBackdropBox,
     normalizeEdgeFadeParams,
@@ -377,28 +378,6 @@ function syncOverviewPreview(workspace, preview) {
     }
 
     return true;
-}
-
-// GNOME Shell 51 exposes no public API to enumerate active Overview Workspace instances.
-function collectOverviewWorkspaces() {
-    const workspaces = [];
-    const views = Main.overview?._overview?._controls?._workspacesDisplay?._workspacesViews;
-    if (!Array.isArray(views))
-        return workspaces;
-
-    for (const view of views) {
-        if (!view)
-            continue;
-        if (Array.isArray(view._workspaces)) {
-            workspaces.push(...view._workspaces);
-        } else if (view._workspacesView) {
-            if (Array.isArray(view._workspacesView._workspaces))
-                workspaces.push(...view._workspacesView._workspaces);
-            else if (view._workspacesView._workspace)
-                workspaces.push(view._workspacesView._workspace);
-        }
-    }
-    return workspaces;
 }
 
 function syncOverviewWorkspace(workspace, slots = null) {

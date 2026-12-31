@@ -7,6 +7,11 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
+import {
+    consumeProgrammaticWarp,
+    monitorAtPoint,
+    warpPointer,
+} from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
 import { driver as NiriDriver, scaleDurationMs } from '../niri/animator.js';
 import * as PointerWatcher from '../shell/pointerwatcher.js';
@@ -79,11 +84,11 @@ export function enableMultimonitorSupport() {
             if (Main.overview.visible) {
                 return;
             }
-            if (Utils.consumeProgrammaticWarp(x, y)) {
+            if (consumeProgrammaticWarp(x, y)) {
                 return;
             }
 
-            const monitor = Utils.monitorAtPoint(x, y);
+            const monitor = monitorAtPoint(x, y);
             if (!monitor || !Tiling.spaces?.monitors)
                 return;
             const space = Tiling.spaces.monitors.get(monitor);
@@ -321,7 +326,7 @@ export class StackOverlay {
                         x = this.monitor.x + this.monitor.width - offset;
                         break;
                     }
-                    Utils.warpPointer(
+                    warpPointer(
                         x,
                         py,
                         false

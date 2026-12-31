@@ -8,6 +8,11 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
+import {
+    getModiferState,
+    monitorAtCurrentPoint,
+    warpPointerToMonitor,
+} from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
 import { shouldSkipWorkspaceWindowAdded } from '../core/windowStabilizerGuards.js';
 import * as BlurCompat from '../core/blurCompat.js';
@@ -1230,7 +1235,7 @@ export function grabBegin(metaWindow, type) {
         const grab = host.createMoveGrab(metaWindow, type);
         host.setInGrab(grab);
 
-        if (Utils.getModiferState() & Clutter.ModifierType.CONTROL_MASK) {
+        if (getModiferState() & Clutter.ModifierType.CONTROL_MASK) {
             grab.begin();
             grab.beginDnD();
         } else if (grab.initialSpace && grab.initialSpace.indexOf(metaWindow) > -1) {
@@ -1291,8 +1296,8 @@ export function focus_handler(metaWindow) {
 
     // if window is on another monitor then warp pointer there
     if (!Main.overview.visible &&
-        Utils.monitorAtCurrentPoint() !== space.monitor) {
-        Utils.warpPointerToMonitor(space.monitor);
+        monitorAtCurrentPoint() !== space.monitor) {
+        warpPointerToMonitor(space.monitor);
     }
 
     if (metaWindow.fullscreen) {

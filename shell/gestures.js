@@ -9,7 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
-import { Easer } from '../core/utils.js';
+import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { NIRI_PRESETS } from '../niri/animator.js';
 import * as Patches from './patches.js';
 import * as Tiling from '../tiling/tiling.js';
@@ -586,7 +586,7 @@ export function updateVertical(dy, t) {
         Easer.removeEase(selected.actor);
         Easer.addEase(selected.actor, {
             scale_x: 0.9, scale_y: 0.9, time:
-                Utils.getAuxAnimationTime(), transition,
+                getAuxAnimationTime(), transition,
         });
     } else if (dy < 0 &&
         (selected.actor.y - dy > StackPositions.down * monitor.height)) {
@@ -598,7 +598,7 @@ export function updateVertical(dy, t) {
         Easer.removeEase(selected.actor);
         Easer.addEase(selected.actor, {
             scale_x: 0.9, scale_y: 0.9, time:
-                Utils.getAuxAnimationTime(), transition,
+                getAuxAnimationTime(), transition,
         });
     } else if (Number.isFinite(v)) {
         vy = v;

@@ -10,8 +10,8 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
 - **`shared/`**: Data/GSettings helpers shared by both `extension.js` and `prefs.js` (must not import Shell/Clutter/Meta/St or Gtk/Adw):
   - `shared/schema.js` — pure-JS centralized extension slug, GSettings schema IDs, DConf paths, config dir name, and shared GSettings key names (`PREFS_SELECTED_WORKSPACE_KEY`).
   - `shared/settings.js`, `shared/workspace.js`, `shared/acceleratorparse.js`, `shared/lib.js`.
-- **`core/`**: Pure-JS state/signal/multimonitor helpers, window lifecycle helpers, and modular Blur my Shell compatibility:
-  - `core/windowState.js` (pure JS), `core/signals.js` (pure JS), `core/displayConfigController.js` (pure JS), `core/pointerWarpGuard.js` (pure JS), `core/sessionSnapshot.js` (pure JS), `core/windowStabilizerGuards.js` (pure JS), `core/utils.js`, `core/windowStabilizer.js`.
+- **`core/`**: Pure-JS state/signal/multimonitor helpers, window lifecycle helpers, Overview introspection, and modular Blur my Shell compatibility:
+  - `core/windowState.js` (pure JS), `core/signals.js` (pure JS), `core/displayConfigController.js` (pure JS), `core/pointerWarpGuard.js` (pure JS), `core/sessionSnapshot.js` (pure JS), `core/windowStabilizerGuards.js` (pure JS), `core/utils.js`, `core/easer.js`, `core/displayConfig.js`, `core/pointerWarp.js`, `core/overviewIntrospection.js`, `core/windowStabilizer.js`.
   - `core/blurCompat.js` (facade/orchestrator) and `core/blur/` (strict DAG, 0 cycles): `blurCompatParams.js` (pure JS), `blurOverviewCacheMath.js` (pure JS), `blurStaticSyncMath.js` (pure JS), `bmsPipelineDelegate.js`, `blurShaders.js`, `blurEffects.js`, `bmsAdapter.js`, `bmsStaticSync.js`, `blurCacheManager.js`, `blurOverviewCache.js`, `blurOverview.js`, `blurDesktop.js`.
 - **`niri/`**: Analytical spring motion engine, GPU shaders, and modular manual resize transitions:
   - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.

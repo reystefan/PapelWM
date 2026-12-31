@@ -6,6 +6,7 @@
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
+import { collectOverviewWorkspaces } from '../core/overviewIntrospection.js';
 import {
     matchesOverviewCardSpace,
     selectOverviewCardBackground,
@@ -31,27 +32,6 @@ let overviewShowingId = 0;
 
 /** @type {Map<object, TrackedCardBackground> | null} */
 let trackedBackgrounds = null;
-
-function collectOverviewWorkspaces() {
-    const workspaces = [];
-    const views = Main.overview._overview?._controls?._workspacesDisplay?._workspacesViews;
-    if (!Array.isArray(views))
-        return workspaces;
-
-    for (const view of views) {
-        if (!view)
-            continue;
-        if (Array.isArray(view._workspaces)) {
-            workspaces.push(...view._workspaces);
-        } else if (view._workspacesView) {
-            if (Array.isArray(view._workspacesView._workspaces))
-                workspaces.push(...view._workspacesView._workspaces);
-            else if (view._workspacesView._workspace)
-                workspaces.push(view._workspacesView._workspace);
-        }
-    }
-    return workspaces;
-}
 
 function cleanupRecord(wsBackground, restoreOriginal) {
     const record = trackedBackgrounds?.get(wsBackground);

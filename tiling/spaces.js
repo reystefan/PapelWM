@@ -1596,6 +1596,11 @@ export const Spaces = class Spaces extends Map {
         rec.damagedId = 0;
     }
 
+    hasPendingCreation(metaWindow) {
+        const rec = this._pendingCreatedWindows.get(metaWindow);
+        return Boolean(rec && !rec.inserted);
+    }
+
     cancelPendingCreation(metaWindow) {
         const rec = this._pendingCreatedWindows.get(metaWindow);
         if (!rec)

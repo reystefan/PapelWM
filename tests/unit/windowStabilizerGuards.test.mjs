@@ -10,6 +10,7 @@ import {
     clampDimensions,
     isGeometryConverged,
     hasCommittedWindowGeometry,
+    shouldSkipWorkspaceWindowAdded,
 } from '../../core/windowStabilizerGuards.js';
 
 describe('canStartStabilizing', () => {
@@ -219,5 +220,78 @@ describe('hasCommittedWindowGeometry', () => {
         assert.equal(hasCommittedWindowGeometry(0, 0, 800, 600), false);
         assert.equal(hasCommittedWindowGeometry(800, 0, 800, 600), false);
         assert.equal(hasCommittedWindowGeometry(0, 600, 800, 600), false);
+    });
+});
+
+describe('shouldSkipWorkspaceWindowAdded', () => {
+    const baseState = Object.freeze({
+        hasActor: true,
+        hasClone: true,
+        isMapped: true,
+        isPendingCreation: false,
+        isStabilizing: false,
+        isResizing: false,
+        isOverviewPending: false,
+        isGrabbed: false,
+    });
+
+    it('skips when actor is absent (initial ws0 window-added before compositor attach)', () => {
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasActor: false,
+            hasClone: false,
+            isMapped: false,
+        }), true);
+    });
+
+    it('skips pre-window-created ws(n)::window-added where actor exists but window is unregistered and unmapped', () => {
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasActor: true,
+            hasClone: false,
+            isMapped: false,
+        }), true);
+    });
+
+    it('skips windows with a pending creation record even after clone registration', () => {
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasClone: true,
+            isMapped: false,
+            isPendingCreation: true,
+        }), true);
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasClone: true,
+            isMapped: true,
+            isPendingCreation: true,
+        }), true);
+    });
+
+    it('skips grabbed, stabilizing, resizing, and overview-pending windows', () => {
+        assert.equal(shouldSkipWorkspaceWindowAdded({ ...baseState, isGrabbed: true }), true);
+        assert.equal(shouldSkipWorkspaceWindowAdded({ ...baseState, isStabilizing: true }), true);
+        assert.equal(shouldSkipWorkspaceWindowAdded({ ...baseState, isResizing: true }), true);
+        assert.equal(shouldSkipWorkspaceWindowAdded({ ...baseState, isOverviewPending: true }), true);
+    });
+
+    it('allows existing tiled, minimized, redirected, and pre-existing mapped dialog windows', () => {
+        assert.equal(shouldSkipWorkspaceWindowAdded(baseState), false);
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasClone: true,
+            isMapped: false,
+        }), false);
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasClone: false,
+            isMapped: true,
+        }), false);
+        assert.equal(shouldSkipWorkspaceWindowAdded({
+            ...baseState,
+            hasClone: true,
+            isMapped: true,
+            isPendingCreation: false,
+        }), false);
     });
 });

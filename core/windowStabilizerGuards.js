@@ -160,3 +160,39 @@ export function hasCommittedWindowGeometry(frameWidth, frameHeight, bufferWidth,
         Number.isFinite(bufferWidth) && bufferWidth > 0 &&
         Number.isFinite(bufferHeight) && bufferHeight > 0;
 }
+
+/**
+ * Return true when `Workspace::window-added` should skip handling a window
+ * because it has no compositor actor, is grabbed or mid-transition, still has
+ * a pending creation record, or arrived before `Display::window-created` on a
+ * non-active workspace (actor already attached, but neither registered nor mapped).
+ * @param {{
+ *   hasActor: boolean,
+ *   hasClone: boolean,
+ *   isMapped: boolean,
+ *   isPendingCreation: boolean,
+ *   isStabilizing: boolean,
+ *   isResizing: boolean,
+ *   isOverviewPending: boolean,
+ *   isGrabbed: boolean,
+ * }} state
+ * @returns {boolean}
+ */
+export function shouldSkipWorkspaceWindowAdded({
+    hasActor,
+    hasClone,
+    isMapped,
+    isPendingCreation,
+    isStabilizing,
+    isResizing,
+    isOverviewPending,
+    isGrabbed,
+}) {
+    return !hasActor ||
+        Boolean(isGrabbed) ||
+        Boolean(isStabilizing) ||
+        Boolean(isResizing) ||
+        Boolean(isOverviewPending) ||
+        Boolean(isPendingCreation) ||
+        (!hasClone && !isMapped);
+}

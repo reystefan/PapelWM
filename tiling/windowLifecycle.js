@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
+import { shouldSkipWorkspaceWindowAdded } from '../core/windowStabilizerGuards.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { driver as NiriDriver } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
@@ -654,30 +655,32 @@ export function remove_handler(workspace, meta_window) {
    Handle windows entering workspaces.
 */
 export function add_handler(ws, metaWindow) {
-    // Do not handle grabbed windows
     const inGrab = host.getInGrab();
-    if (inGrab && inGrab.window === metaWindow)
+    const actor = metaWindow.get_compositor_private();
+    const spaces = host.getSpaces();
+
+    if (shouldSkipWorkspaceWindowAdded({
+        hasActor: Boolean(actor),
+        hasClone: Boolean(metaWindow.clone),
+        isMapped: Boolean(metaWindow.mapped),
+        isPendingCreation: Boolean(spaces?.hasPendingCreation(metaWindow)),
+        isStabilizing: WindowState.isStabilizing(metaWindow),
+        isResizing: WindowState.isResizing(metaWindow),
+        isOverviewPending: WindowState.isOverviewPending(metaWindow),
+        isGrabbed: Boolean(inGrab && inGrab.window === metaWindow),
+    }))
         return;
 
-    if (WindowState.isStabilizing(metaWindow) || WindowState.isResizing(metaWindow) || WindowState.isOverviewPending(metaWindow))
-        return;
-
-    let actor = metaWindow.get_compositor_private();
-    if (actor) {
-        const spaces = host.getSpaces();
-        const targetSpace = spaces?.spaceOf(ws) ?? spaces?.spaceOfWindow(metaWindow);
-        const overviewDropTarget = targetSpace
-            ? OverviewDnd.consumePendingInterDrop(metaWindow, targetSpace)
-            : null;
-        // Set position and hookup signals, with `existing` set to true
-        insertWindow(metaWindow, {
-            existing: true && !metaWindow.redirected,
-            overviewDropTarget,
-        });
-        delete metaWindow.redirected;
-    }
-    // Otherwise we're dealing with a new window, so we let `window-created`
-    // handle initial positioning.
+    const targetSpace = spaces?.spaceOf(ws) ?? spaces?.spaceOfWindow(metaWindow);
+    const overviewDropTarget = targetSpace
+        ? OverviewDnd.consumePendingInterDrop(metaWindow, targetSpace)
+        : null;
+    // Set position and hookup signals, with `existing` set to true
+    insertWindow(metaWindow, {
+        existing: !metaWindow.redirected,
+        overviewDropTarget,
+    });
+    delete metaWindow.redirected;
 }
 
 function insertPendingAppDropWindow(

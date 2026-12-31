@@ -1,7 +1,10 @@
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
+import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 
 import * as Settings from '../shared/settings.js';
 import * as BlurCompat from '../core/blurCompat.js';
@@ -42,6 +45,14 @@ let workspaceStates = null;
 
 /** @type {OverviewEdgeScrollIndicators | null} */
 let edgeScrollIndicators = null;
+
+/** @type {Map<object, { windows: Set<Meta.Window>, destroyId: number }> | null} */
+let pendingThumbnailAdds = null;
+let thumbnailAfterUpdateId = 0;
+let thumbnailFlushLaterId = 0;
+
+/** @type {Map<object, { laterId: number, destroyId: number }> | null} */
+let pendingThumbnailPositions = null;
 
 let host = null;
 
@@ -250,6 +261,143 @@ function collectOverviewContainers() {
     return { workspaces, thumbnails };
 }
 
+function clearPendingThumbnailPositions() {
+    if (!pendingThumbnailPositions)
+        return;
+    for (const [clone, rec] of pendingThumbnailPositions) {
+        if (rec.laterId)
+            Utils.later_remove(rec.laterId);
+        if (rec.destroyId)
+            clone.disconnect(rec.destroyId);
+    }
+    pendingThumbnailPositions.clear();
+}
+
+function scheduleThumbnailClonePositionSync(clone, orig) {
+    let rec = pendingThumbnailPositions.get(clone);
+    if (rec) {
+        if (rec.laterId) {
+            Utils.later_remove(rec.laterId);
+            rec.laterId = 0;
+        }
+    } else {
+        rec = { laterId: 0, destroyId: 0 };
+        rec.destroyId = clone.connect('destroy', () => {
+            if (rec.laterId) {
+                Utils.later_remove(rec.laterId);
+                rec.laterId = 0;
+            }
+            rec.destroyId = 0;
+            pendingThumbnailPositions.delete(clone);
+        });
+        pendingThumbnailPositions.set(clone, rec);
+    }
+
+    // Hidden MetaWindowActors are allocated lazily by Clutter.Clone inside
+    // WorkspaceThumbnail allocation; defer set_position out of allocate().
+    rec.laterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
+        rec.laterId = 0;
+        if (rec.destroyId) {
+            clone.disconnect(rec.destroyId);
+            rec.destroyId = 0;
+        }
+        pendingThumbnailPositions.delete(clone);
+        if (clone.realWindow && !clone.realWindow.is_destroyed())
+            orig.call(clone);
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function clearPendingThumbnailAdds() {
+    if (thumbnailAfterUpdateId) {
+        global.stage.disconnect(thumbnailAfterUpdateId);
+        thumbnailAfterUpdateId = 0;
+    }
+    if (thumbnailFlushLaterId) {
+        Utils.later_remove(thumbnailFlushLaterId);
+        thumbnailFlushLaterId = 0;
+    }
+    if (pendingThumbnailAdds) {
+        for (const [thumb, entry] of pendingThumbnailAdds) {
+            if (entry.destroyId)
+                thumb.disconnect(entry.destroyId);
+        }
+        pendingThumbnailAdds.clear();
+    }
+}
+
+function clearPendingThumbnailSync() {
+    clearPendingThumbnailPositions();
+    clearPendingThumbnailAdds();
+}
+
+function flushPendingThumbnailAdds() {
+    thumbnailFlushLaterId = 0;
+    if (!pendingThumbnailAdds || pendingThumbnailAdds.size === 0)
+        return;
+
+    if (!Main.overview.visible || Main.overview.closing) {
+        clearPendingThumbnailAdds();
+        return;
+    }
+
+    const entries = [...pendingThumbnailAdds.entries()];
+    pendingThumbnailAdds.clear();
+
+    for (const [thumb, entry] of entries) {
+        if (entry.destroyId) {
+            thumb.disconnect(entry.destroyId);
+            entry.destroyId = 0;
+        }
+        if (thumb._removed)
+            continue;
+        for (const metaWindow of entry.windows) {
+            if (WindowState.isUnmanaging(metaWindow) || !metaWindow.get_compositor_private())
+                continue;
+            thumb._doAddWindow(metaWindow);
+        }
+    }
+}
+
+function queueThumbnailWindowAdd(thumb, metaWindow) {
+    if (!pendingThumbnailAdds)
+        return;
+
+    let entry = pendingThumbnailAdds.get(thumb);
+    if (!entry) {
+        entry = { windows: new Set(), destroyId: 0 };
+        entry.destroyId = thumb.connect('destroy', () => {
+            entry.destroyId = 0;
+            pendingThumbnailAdds.delete(thumb);
+        });
+        pendingThumbnailAdds.set(thumb, entry);
+    }
+    entry.windows.add(metaWindow);
+
+    // Sibling frame moves invalidate thumbnail allocation; wait for the next
+    // stage update + idle so WorkspaceThumbnail._doAddWindow runs after relayout.
+    if (thumbnailFlushLaterId) {
+        Utils.later_remove(thumbnailFlushLaterId);
+        thumbnailFlushLaterId = 0;
+    }
+    if (thumbnailAfterUpdateId) {
+        global.stage.disconnect(thumbnailAfterUpdateId);
+        thumbnailAfterUpdateId = 0;
+    }
+    thumbnailAfterUpdateId = global.stage.connect('after-update', () => {
+        global.stage.disconnect(thumbnailAfterUpdateId);
+        thumbnailAfterUpdateId = 0;
+        if (thumbnailFlushLaterId) {
+            Utils.later_remove(thumbnailFlushLaterId);
+            thumbnailFlushLaterId = 0;
+        }
+        thumbnailFlushLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+            flushPendingThumbnailAdds();
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+}
+
 /**
  * Synchronize a newly created or inserted window into active Overview Workspace cards,
  * WorkspaceThumbnails, and PaperWM strip state so it spawns visibly inside Overview
@@ -294,7 +442,11 @@ export function syncWindowAddedToOverview(space, metaWindow) {
     for (const thumb of thumbnails) {
         if (!thumb || thumb._removed)
             continue;
-        if (thumb.metaWorkspace === metaWorkspace && thumb.monitorIndex === monitorIndex)
+        if (thumb.metaWorkspace !== metaWorkspace || thumb.monitorIndex !== monitorIndex)
+            continue;
+        if (thumb.mapped && !thumb.has_allocation())
+            queueThumbnailWindowAdd(thumb, metaWindow);
+        else
             thumb._doAddWindow(metaWindow);
     }
 
@@ -482,6 +634,17 @@ function registerLayoutOverrides() {
             return result;
         });
     }
+
+    installPrototypeOverride(WorkspaceThumbnail.WindowClone, '_onPositionChanged', savedOrig => function() {
+        const orig = host?.getSavedPrototype(WorkspaceThumbnail.WindowClone, '_onPositionChanged') ?? savedOrig;
+        if (!pendingThumbnailPositions || !this.mapped || !this.get_parent()) {
+            orig.call(this);
+            return;
+        }
+        if (this.x === this.realWindow.x && this.y === this.realWindow.y)
+            return;
+        scheduleThumbnailClonePositionSync(this, orig);
+    });
 }
 
 function registerOverviewLifecycleSignals() {
@@ -516,6 +679,7 @@ function registerOverviewLifecycleSignals() {
     });
 
     signals.connect(Main.overview, 'hiding', () => {
+        clearPendingThumbnailSync();
         onDragEnded(true);
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
@@ -558,6 +722,7 @@ function registerOverviewLifecycleSignals() {
     });
 
     signals.connect(Main.overview, 'hidden', () => {
+        clearPendingThumbnailSync();
         onDragEnded(true);
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
@@ -589,6 +754,8 @@ export function enable(extension) {
     signals = new Utils.Signals();
     extSettings = extension.getSettings();
     workspaceStates = new Map();
+    pendingThumbnailAdds = new Map();
+    pendingThumbnailPositions = new Map();
     cursorTracker = global.backend.get_cursor_tracker();
 
     MinimapTheme.enable(palette => {
@@ -673,6 +840,9 @@ export function enable(extension) {
  * NiriAnimator tracks and Clutter.Timelines, destroys indicators, and unregisters overrides.
  */
 export function disable() {
+    clearPendingThumbnailSync();
+    pendingThumbnailAdds = null;
+    pendingThumbnailPositions = null;
     OverviewWindowDnd.disable();
     OverviewAppDnd.disable();
     OverviewResize.disable();

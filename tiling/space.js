@@ -8,7 +8,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
-import { monitorAtCurrentPoint } from '../core/pointerWarp.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
@@ -47,6 +46,8 @@ import {
     applyClipToClone,
     startAnimateSpace,
     fixOverlays,
+    syncPositionChangedFrame,
+    handleSpaceOverviewHidden,
 } from './spaceFrames.js';
 import {
     swapWindow,
@@ -57,8 +58,6 @@ import {
 import { SpaceDriftController } from './spaceDrift.js';
 import { SpaceBackgroundController } from './spaceBackground.js';
 import { SpaceChromeController } from './spaceChrome.js';
-
-const BORDER_WIDTH = 8;
 
 let host = null;
 
@@ -137,10 +136,7 @@ export class Space extends Array {
         clip.add_child(actor);
         actor.add_child(cloneClip);
         cloneClip.add_child(cloneContainer);
-
-        this.border = new St.Widget({ name: 'border' });
-        this.actor.add_child(this.border);
-        this.border.hide();
+        this._chrome.attachBorder(this.actor);
 
         this.monitor = null;
         this.width = 0;
@@ -198,6 +194,10 @@ export class Space extends Array {
 
     get windowPositionBarBackdrop() {
         return this._chrome?.windowPositionBarBackdrop ?? null;
+    }
+
+    get border() {
+        return this._chrome?.border ?? null;
     }
 
     get showTopBar() {
@@ -264,44 +264,7 @@ export class Space extends Array {
         this.signals.connect(workspace, 'window-removed', (ws, metawindow) => remove_handler(ws, metawindow));
         this.signals.connect(Main.overview, 'showing', this.startAnimate.bind(this));
         this.signals.connect(Main.overview, 'hidden', () => {
-            const spaces = host.getSpaces();
-            if (!spaces.isActiveSpace(this)) {
-                WindowState.clearOverviewFocusOverride(this);
-                return;
-            }
-
-            const monitor = monitorAtCurrentPoint();
-            const space = monitor ? spaces.monitors.get(monitor) : null;
-            if (space && this !== space)
-                space.activateWithFocus(space.selectedWindow, false, false);
-
-            const focusOverride = space ? WindowState.consumeOverviewFocusOverride(space) : null;
-            WindowState.clearOverviewFocusOverride(this);
-
-            Utils.later_remove(this._overviewHiddenLaterId);
-            this._overviewHiddenLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-                this._overviewHiddenLaterId = 0;
-                const currentSpaces = host?.getSpaces();
-                if (!currentSpaces || !this.signals || !space || !space.monitor)
-                    return GLib.SOURCE_REMOVE;
-                if (focusOverride && !WindowState.isUnmanaging(focusOverride) &&
-                    space.indexOf(focusOverride) >= 0 &&
-                    currentSpaces.isActiveSpace(space)) {
-                    space.selectedWindow = focusOverride;
-                    space.moveDone();
-                    if (global.display.focus_window !== focusOverride)
-                        focusOverride.activate(global.get_current_time());
-                    return GLib.SOURCE_REMOVE;
-                }
-
-                space.moveDone(() => {
-                    ensureViewport(global.display.focus_window, this, {
-                        moveto: true,
-                        force: true,
-                    });
-                });
-                return GLib.SOURCE_REMOVE;
-            });
+            handleSpaceOverviewHidden(this, () => host?.getSpaces());
         });
 
         this.signals.connect(gsettings, 'changed::default-focus-mode', () => {
@@ -459,11 +422,7 @@ export class Space extends Array {
     }
 
     visibleRatio(metaWindow) {
-        const clone = metaWindow.clone;
-        const x = this.visibleX(metaWindow);
-        const workArea = this.workArea();
-        const min = workArea.x;
-        return min <= x && x + clone.width < min + workArea.width;
+        return this.isFullyVisible(metaWindow);
     }
 
     isPlaceable(metaWindow) {
@@ -532,35 +491,8 @@ export class Space extends Array {
         else
             this.splice(index, 0, [metaWindow]);
 
-        // Keep tiled frames synced when Mutter snaps a window back after move_frame.
         this.signals.connect(metaWindow, 'position-changed', w => {
-            // Skip frame snap-back during Overview so Main.moveWindowToMonitorAndWorkspace
-            // can complete move_to_monitor() before changing workspace.
-            if (host.getInGrab() || WindowState.isBusy(w) || Main.overview.visible || !this.monitor)
-                return;
-
-            const f = w.get_frame_rect();
-            const clone = w.clone;
-            if (!clone)
-                return;
-            let x = this.visibleX(w);
-            const y = this.monitor.y + clone.targetY;
-            x = Math.min(this.width - stack_margin, Math.max(stack_margin - f.width, x));
-            x += this.monitor.x;
-
-            if (f.x === x && f.y === y) {
-                delete w._pos_mismatch_count;
-                return;
-            }
-
-            // Guard against recursive position-changed loops (PaperWM#769).
-            if (w._pos_mismatch_count && w._pos_mismatch_count > 1) {
-                console.warn(`clone/window position-changed recursive call: ${w.title}`);
-                return;
-            }
-
-            w._pos_mismatch_count = w._pos_mismatch_count ? w._pos_mismatch_count + 1 : 0;
-            w.move_frame(true, x, y);
+            syncPositionChangedFrame(this, w);
         });
 
         Utils.actor_reparent(metaWindow.clone, this.cloneContainer);
@@ -722,8 +654,12 @@ export class Space extends Array {
     }
 
     globalToViewport(gx, gy) {
-        const [, vx, vy] = this.actor.transform_stage_point(gx, gy);
-        return [Math.round(vx), Math.round(vy)];
+        const [ok, vx, vy] = this.actor.transform_stage_point(gx, gy);
+        if (ok && Number.isFinite(vx) && Number.isFinite(vy))
+            return [Math.round(vx), Math.round(vy)];
+        const mx = this.monitor?.x ?? 0;
+        const my = this.monitor?.y ?? 0;
+        return [Math.round(gx - mx), Math.round(gy - my)];
     }
 
     globalToScroll(gx, gy, { useTarget = false } = {}) {
@@ -818,11 +754,7 @@ export class Space extends Array {
     }
 
     updateColor() {
-        const color = this._background.updateColor();
-        this.border.set_style(`
-border: ${BORDER_WIDTH}px ${color};
-border-radius: ${BORDER_WIDTH}px;
-`);
+        this._chrome.setBorderColor(this._background.updateColor());
     }
 
     updateBackground() {
@@ -895,13 +827,7 @@ border-radius: ${BORDER_WIDTH}px;
         clip.set_size(monitor.width, monitor.height);
         clip.set_clip(0, 0, monitor.width, monitor.height);
 
-        // Border width is CSS px, scaled by St.ThemeContext rather than per-monitor geometry_scale.
-        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        this.border.set_position(-BORDER_WIDTH * scale, -BORDER_WIDTH * scale);
-        this.border.set_size(
-            monitor.width + scale * BORDER_WIDTH * 2,
-            monitor.height + scale * BORDER_WIDTH * 2
-        );
+        this._chrome.updateBorderGeometry(monitor);
 
         this._background.resize(this.width, this.height);
         if (Main.overview.visible)

@@ -16,14 +16,27 @@ import {
     sameDndTarget,
     computeDndZone,
     computeDragDrift,
-    resolveTiledDropFrame,
     resolveFloatingDropFrame,
 } from './grabMath.js';
+import {
+    getVirtualKeyboard,
+    sendMutterGrabEscape,
+    resetGrabActor,
+    trackEndEase,
+    consumeEndEase,
+    scheduleGrabLater,
+    scheduleWindowActivation,
+    cancelPendingGrabCleanups,
+    applyTiledDropGeometry,
+    scheduleMutterGrabCancel,
+    disableGrabDrop,
+} from './grabDrop.js';
 import * as Tiling from './tiling.js';
 import * as Navigator from './navigator.js';
 import * as Scratch from './scratch.js';
 import * as Gestures from '../shell/gestures.js';
 
+export { getVirtualKeyboard };
 export let grabbed = false;
 
 /**
@@ -35,261 +48,18 @@ function setCursorGrabbing(cursorType) {
 
 let dragDriftTimeout;
 let activeMoveGrab = null;
-const pendingGrabCleanups = new Set();
-const activeLaterIds = new Set();
-const activeEndEases = new Set();
-
-function sendMutterGrabEscape() {
-    let time = Clutter.get_current_event_time();
-    // Fakes an 'Escape' keypress to break Mutter's Wayland grab (works for both Touch and Pointer)
-    getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
-    getVirtualKeyboard().notify_keyval(time, Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
-}
-
-function cancelPendingGrabCleanups(targetWindow = null, forceEscape = false) {
-    for (const entry of [...pendingGrabCleanups]) {
-        if (targetWindow === null || entry.metaWindow === targetWindow) {
-            entry.cancel(forceEscape);
-        }
-    }
-}
 
 export function abortActiveGrab() {
-    if (activeMoveGrab) {
+    if (activeMoveGrab)
         activeMoveGrab.abort();
-    }
-}
-
-function scheduleWindowActivation(metaWindow) {
-    const activateLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-        activeLaterIds.delete(activateLaterId);
-        if (!WindowState.isUnmanaging(metaWindow) &&
-            metaWindow?.get_compositor_private() &&
-            (metaWindow.get_workspace() || metaWindow.is_on_all_workspaces())) {
-            Main.activateWindow(metaWindow);
-        }
-        return GLib.SOURCE_REMOVE;
-    });
-    if (activateLaterId)
-        activeLaterIds.add(activateLaterId);
-}
-
-function applyTiledDropGeometry(metaWindow, targetSpace) {
-    if (!metaWindow || WindowState.isUnmanaging(metaWindow) || metaWindow.get_compositor_private() === null)
-        return null;
-
-    let curSpace = Tiling.spaces?.spaceOfWindow(metaWindow) ?? null;
-    if ((!curSpace || curSpace.indexOf(metaWindow) === -1) &&
-        targetSpace?.signals && targetSpace.indexOf(metaWindow) !== -1) {
-        if (targetSpace.workspace && metaWindow.get_workspace() !== targetSpace.workspace)
-            metaWindow.change_workspace(targetSpace.workspace);
-        curSpace = targetSpace;
-    }
-
-    if (!curSpace?.monitor || curSpace.indexOf(metaWindow) === -1)
-        return null;
-
-    const f = metaWindow.get_frame_rect();
-    const tw = (typeof metaWindow._targetWidth === 'number' && metaWindow._targetWidth > 0)
-        ? metaWindow._targetWidth
-        : f.width;
-    const th = (typeof metaWindow._targetHeight === 'number' && metaWindow._targetHeight > 0)
-        ? metaWindow._targetHeight
-        : f.height;
-    const desired = resolveTiledDropFrame({
-        visibleX: curSpace.visibleX(metaWindow),
-        visibleY: curSpace.visibleY(metaWindow),
-        targetWidth: tw,
-        targetHeight: th,
-        spaceWidth: curSpace.width,
-        monitor: curSpace.monitor,
-        stackMargin: Tiling.stack_margin,
-        targetCloneY: metaWindow.clone?.targetY,
-    });
-
-    delete metaWindow._clampedLayoutSize;
-    // Move monitor ownership before resizing so Mutter 51 does not clamp height
-    // to a shorter previous monitor after Escape reverts the drag.
-    if (metaWindow.get_monitor() !== curSpace.monitor.index)
-        metaWindow.move_to_monitor(curSpace.monitor.index);
-
-    if (!metaWindow.fullscreen && !Tiling.isMaximized(metaWindow) &&
-        !WindowState.isStabilizing(metaWindow) && !WindowState.isResizing(metaWindow)) {
-        if (metaWindow.allows_resize() && (f.width !== tw || f.height !== th)) {
-            metaWindow.move_resize_frame(true, desired.resizeX, desired.resizeY, tw, th);
-        } else if (f.x !== desired.x || f.y !== desired.y) {
-            metaWindow.move_frame(true, desired.x, desired.y);
-        }
-    }
-
-    return curSpace;
-}
-
-function applyFloatingDropGeometry(metaWindow, floatingTarget) {
-    if (!metaWindow || !floatingTarget || WindowState.isUnmanaging(metaWindow) ||
-        metaWindow.get_compositor_private() === null) {
-        return;
-    }
-
-    if (floatingTarget.monitorIndex !== null && metaWindow.get_monitor() !== floatingTarget.monitorIndex)
-        metaWindow.move_to_monitor(floatingTarget.monitorIndex);
-
-    const f = metaWindow.get_frame_rect();
-    if (f.x !== floatingTarget.x || f.y !== floatingTarget.y)
-        metaWindow.move_frame(true, floatingTarget.x, floatingTarget.y);
-}
-
-/**
- * Cancels Mutter's suspended Wayland grab via virtual Escape and defers applying
- * final target monitor/position/dimensions until after Mutter's grab-op-end revert settles.
- */
-function scheduleMutterGrabCancel(metaWindow, {
-    isTiledDrop,
-    targetSpace = null,
-    floatingTarget = null,
-    onFloatingSettled = null,
-} = {}) {
-    let idleLaterId = 0;
-    let grabEndSignalId = 0;
-    let fallbackTimeoutId = 0;
-    let redrawLaterId = 0;
-    let cancelled = false;
-    let triggered = false;
-    let escapeSent = false;
-    const waitForGrabEnd = Boolean(isTiledDrop || floatingTarget);
-
-    const entry = {
-        metaWindow,
-        cancel(forceEscape = false) {
-            if (cancelled)
-                return;
-            cancelled = true;
-            const laters = global.compositor.get_laters();
-            if (idleLaterId) {
-                laters.remove(idleLaterId);
-                idleLaterId = 0;
-            }
-            if (redrawLaterId) {
-                laters.remove(redrawLaterId);
-                redrawLaterId = 0;
-            }
-            if (grabEndSignalId) {
-                global.display.disconnect(grabEndSignalId);
-                grabEndSignalId = 0;
-            }
-            if (fallbackTimeoutId) {
-                Utils.timeout_remove(fallbackTimeoutId);
-                fallbackTimeoutId = 0;
-            }
-            WindowState.setEndingGrab(metaWindow, false);
-            pendingGrabCleanups.delete(entry);
-            if (forceEscape && !escapeSent) {
-                escapeSent = true;
-                sendMutterGrabEscape();
-            }
-        },
-    };
-
-    const onGrabEnded = () => {
-        if (cancelled || triggered)
-            return;
-        triggered = true;
-        if (grabEndSignalId) {
-            global.display.disconnect(grabEndSignalId);
-            grabEndSignalId = 0;
-        }
-        if (fallbackTimeoutId) {
-            Utils.timeout_remove(fallbackTimeoutId);
-            fallbackTimeoutId = 0;
-        }
-        redrawLaterId = Utils.later_add(Meta.LaterType.BEFORE_REDRAW, () => {
-            redrawLaterId = 0;
-            pendingGrabCleanups.delete(entry);
-            if (cancelled || WindowState.isUnmanaging(metaWindow) || metaWindow.get_compositor_private() === null) {
-                WindowState.setEndingGrab(metaWindow, false);
-                return;
-            }
-            // Keep endingGrab true across geometry updates so any size-change or
-            // show signal triggered while finalizing stays suppressed.
-            if (isTiledDrop) {
-                const settledSpace = applyTiledDropGeometry(metaWindow, targetSpace);
-                WindowState.setEndingGrab(metaWindow, false);
-                settledSpace?.moveDone();
-            } else if (floatingTarget) {
-                applyFloatingDropGeometry(metaWindow, floatingTarget);
-                WindowState.setEndingGrab(metaWindow, false);
-                onFloatingSettled?.();
-            } else {
-                WindowState.setEndingGrab(metaWindow, false);
-            }
-            scheduleWindowActivation(metaWindow);
-        });
-    };
-
-    pendingGrabCleanups.add(entry);
-    idleLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-        idleLaterId = 0;
-        if (cancelled)
-            return;
-
-        if (waitForGrabEnd) {
-            grabEndSignalId = global.display.connect('grab-op-end', (_display, w) => {
-                if (w === metaWindow)
-                    onGrabEnded();
-            });
-            fallbackTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
-                fallbackTimeoutId = 0;
-                onGrabEnded();
-                return GLib.SOURCE_REMOVE;
-            });
-        } else {
-            WindowState.setEndingGrab(metaWindow, false);
-            pendingGrabCleanups.delete(entry);
-            scheduleWindowActivation(metaWindow);
-        }
-
-        escapeSent = true;
-        sendMutterGrabEscape();
-    });
-}
-
-function resetGrabActor(actor) {
-    actor.opacity = 255;
-    actor.set_scale(1, 1);
-    actor.set_pivot_point(0, 0);
 }
 
 export function disable() {
     abortActiveGrab();
-    cancelPendingGrabCleanups(null, true);
-    for (const actor of [...activeEndEases]) {
-        activeEndEases.delete(actor);
-        Easer.removeEase(actor);
-        resetGrabActor(actor);
-    }
-    activeEndEases.clear();
-    for (const id of activeLaterIds) {
-        Utils.later_remove(id);
-    }
-    activeLaterIds.clear();
+    disableGrabDrop();
     grabbed = null;
     Utils.timeout_remove(dragDriftTimeout);
     dragDriftTimeout = null;
-    virtualKeyboard = null;
-}
-
-/**
- * Returns a virtual keyboard used to escape a Mutter drag operation.
- * @returns Clutter.VirtualInputDevice
- */
-let virtualKeyboard;
-export function getVirtualKeyboard() {
-    if (!virtualKeyboard) {
-        virtualKeyboard = global.stage.get_context().get_backend()
-            .get_default_seat()
-            .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-    }
-    return virtualKeyboard;
 }
 
 export class MoveGrab {
@@ -838,21 +608,18 @@ export class MoveGrab {
                     resetGrabActor(actor);
                 Tiling.animateWindow(metaWindow);
 
-                activeEndEases.add(clone);
+                trackEndEase(clone);
                 params.onStopped = () => {
-                    if (!activeEndEases.delete(clone) || metaWindow.clone !== clone)
+                    if (!consumeEndEase(clone) || metaWindow.clone !== clone)
                         return;
                     resetGrabActor(clone);
                     // Defer moveDone() out of transition::stopped so sibling
                     // transitions (scale-y/opacity) are already cleared.
-                    const doneLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-                        activeLaterIds.delete(doneLaterId);
+                    scheduleGrabLater(Meta.LaterType.IDLE, () => {
                         if (space.signals && space.monitor)
                             space.moveDone();
                         return GLib.SOURCE_REMOVE;
                     });
-                    if (doneLaterId)
-                        activeLaterIds.add(doneLaterId);
                 };
                 Easer.addEase(clone, params);
 
@@ -916,12 +683,12 @@ export class MoveGrab {
                 };
                 onFloatingSettled = finishFloatingDrop;
 
-                activeEndEases.add(clone);
+                trackEndEase(clone);
                 params.x = floatingTarget.x;
                 params.y = floatingTarget.y;
                 params.time = getAuxAnimationTime(0.125);
                 params.onStopped = () => {
-                    if (!activeEndEases.delete(clone))
+                    if (!consumeEndEase(clone))
                         return;
                     floatingEaseDone = true;
                     finishFloatingDrop();
@@ -939,21 +706,18 @@ export class MoveGrab {
                 resetGrabActor(actor);
 
             Tiling.animateWindow(metaWindow);
-            activeEndEases.add(clone);
+            trackEndEase(clone);
             params.onStopped = () => {
-                if (!activeEndEases.delete(clone) || metaWindow.clone !== clone)
+                if (!consumeEndEase(clone) || metaWindow.clone !== clone)
                     return;
                 resetGrabActor(clone);
                 // Defer moveDone() out of transition::stopped so sibling
                 // transitions (scale-y/opacity) are already cleared.
-                const doneLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
-                    activeLaterIds.delete(doneLaterId);
+                scheduleGrabLater(Meta.LaterType.IDLE, () => {
                     if (space.signals && space.monitor)
                         space.moveDone();
                     return GLib.SOURCE_REMOVE;
                 });
-                if (doneLaterId)
-                    activeLaterIds.add(doneLaterId);
             };
             Easer.addEase(clone, params);
 
@@ -997,10 +761,11 @@ export class MoveGrab {
                 targetSpace,
                 floatingTarget,
                 onFloatingSettled,
+                spaces: Tiling.spaces,
             });
         } else {
             if (isTiledDrop && targetSpace) {
-                const settledSpace = applyTiledDropGeometry(metaWindow, targetSpace);
+                const settledSpace = applyTiledDropGeometry(metaWindow, targetSpace, Tiling.spaces);
                 settledSpace?.moveDone();
             }
             scheduleWindowActivation(metaWindow);

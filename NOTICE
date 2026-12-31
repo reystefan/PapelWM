@@ -43,3 +43,8 @@ under GPL-3.0-or-later):
   Control Center's cc-keyboard-shortcut-editor.c and GNOME Shell
   keybinding conventions.
   https://gitlab.gnome.org/GNOME/gnome-control-center
+
+- shared/acceleratorparse.js
+  GDK modifier masks and keyval lookup table derived from GTK's
+  gdk/gdkenums.h and gdk/gdkkeysyms.h (originally ported by PaperWM).
+  https://gitlab.gnome.org/GNOME/gtk

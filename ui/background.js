@@ -566,6 +566,7 @@ export const Background = GObject.registerClass({
         if (interval > GLib.MAXUINT32)
             return;
 
+        this._removeAnimationTimeout();
         this._updateAnimationTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             interval,
             () => {

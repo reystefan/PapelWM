@@ -15,9 +15,12 @@ import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { switchToNextFocusMode } from './windowCommands.js';
 
+const BORDER_WIDTH = 8;
+
 /**
  * Manages a Space's duplicated topbar chrome (workspace indicator/label,
- * focus-mode icon, and window position bar + backdrop) and its visibility/settings.
+ * focus-mode icon, workspace border, and window position bar + backdrop)
+ * and its visibility/settings.
  */
 export class SpaceChromeController {
     constructor(space, getHost) {
@@ -91,6 +94,29 @@ export class SpaceChromeController {
             style_class: 'papelwm-window-position-bar tile-preview',
         });
         this.windowPositionBar.hide();
+
+        this.border = new St.Widget({ name: 'border' });
+        this.border.hide();
+    }
+
+    attachBorder(actor) {
+        actor.add_child(this.border);
+    }
+
+    setBorderColor(color) {
+        this.border.set_style(
+            `border: ${BORDER_WIDTH}px ${color}; border-radius: ${BORDER_WIDTH}px;`
+        );
+    }
+
+    updateBorderGeometry(monitor) {
+        // Border width is CSS px, scaled by St.ThemeContext rather than per-monitor geometry_scale.
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        this.border.set_position(-BORDER_WIDTH * scale, -BORDER_WIDTH * scale);
+        this.border.set_size(
+            monitor.width + scale * BORDER_WIDTH * 2,
+            monitor.height + scale * BORDER_WIDTH * 2
+        );
     }
 
     bindWorkspaceSettings(settings) {
@@ -359,6 +385,12 @@ export class SpaceChromeController {
             this.focusModeIcon.get_parent()?.remove_child(this.focusModeIcon);
             this.focusModeIcon.destroy();
             this.focusModeIcon = null;
+        }
+        if (this.border) {
+            Easer.removeEase(this.border);
+            this.border.get_parent()?.remove_child(this.border);
+            this.border.destroy();
+            this.border = null;
         }
         this._space = null;
         this._getHost = null;

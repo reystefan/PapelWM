@@ -1,6 +1,11 @@
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import * as Utils from '../core/utils.js';
 import { Easer } from '../core/easer.js';
+import { monitorAtCurrentPoint } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
@@ -9,6 +14,7 @@ import {
     computeMonitorSafeResizeOrigin,
 } from './constants.js';
 import { isMaximized } from './windowPredicates.js';
+import { ensureViewport } from './viewport.js';
 import {
     showWindow,
     animateWindow,
@@ -322,4 +328,85 @@ export function fixOverlays(space, metaWindow) {
             break;
         }
     }
+}
+
+/**
+ * Keeps tiled frames synchronized when Mutter snaps a window back after move_frame.
+ * @param {object} space
+ * @param {Meta.Window} metaWindow
+ */
+export function syncPositionChangedFrame(space, metaWindow) {
+    // Skip frame snap-back during Overview so Main.moveWindowToMonitorAndWorkspace
+    // can complete move_to_monitor() before changing workspace.
+    if (host.getInGrab() || WindowState.isBusy(metaWindow) || Main.overview.visible || !space.monitor)
+        return;
+
+    const f = metaWindow.get_frame_rect();
+    const clone = metaWindow.clone;
+    if (!clone)
+        return;
+    let x = space.visibleX(metaWindow);
+    const y = space.monitor.y + clone.targetY;
+    x = Math.min(space.width - stack_margin, Math.max(stack_margin - f.width, x));
+    x += space.monitor.x;
+
+    if (f.x === x && f.y === y) {
+        delete metaWindow._pos_mismatch_count;
+        return;
+    }
+
+    // Guard against recursive position-changed loops (PaperWM#769).
+    if (metaWindow._pos_mismatch_count && metaWindow._pos_mismatch_count > 1) {
+        console.warn(`clone/window position-changed recursive call: ${metaWindow.title}`);
+        return;
+    }
+
+    metaWindow._pos_mismatch_count = metaWindow._pos_mismatch_count ? metaWindow._pos_mismatch_count + 1 : 0;
+    metaWindow.move_frame(true, x, y);
+}
+
+/**
+ * Reconciles active space focus and viewport after the GNOME Overview finishes hiding.
+ * @param {object} space
+ * @param {() => object | null} getSpaces
+ */
+export function handleSpaceOverviewHidden(space, getSpaces) {
+    const spaces = getSpaces();
+    if (!spaces.isActiveSpace(space)) {
+        WindowState.clearOverviewFocusOverride(space);
+        return;
+    }
+
+    const monitor = monitorAtCurrentPoint();
+    const targetSpace = monitor ? spaces.monitors.get(monitor) : null;
+    if (targetSpace && space !== targetSpace)
+        targetSpace.activateWithFocus(targetSpace.selectedWindow, false, false);
+
+    const focusOverride = targetSpace ? WindowState.consumeOverviewFocusOverride(targetSpace) : null;
+    WindowState.clearOverviewFocusOverride(space);
+
+    Utils.later_remove(space._overviewHiddenLaterId);
+    space._overviewHiddenLaterId = Utils.later_add(Meta.LaterType.IDLE, () => {
+        space._overviewHiddenLaterId = 0;
+        const currentSpaces = getSpaces();
+        if (!currentSpaces || !space.signals || !targetSpace || !targetSpace.monitor)
+            return GLib.SOURCE_REMOVE;
+        if (focusOverride && !WindowState.isUnmanaging(focusOverride) &&
+            targetSpace.indexOf(focusOverride) >= 0 &&
+            currentSpaces.isActiveSpace(targetSpace)) {
+            targetSpace.selectedWindow = focusOverride;
+            targetSpace.moveDone();
+            if (global.display.focus_window !== focusOverride)
+                focusOverride.activate(global.get_current_time());
+            return GLib.SOURCE_REMOVE;
+        }
+
+        targetSpace.moveDone(() => {
+            ensureViewport(global.display.focus_window, space, {
+                moveto: true,
+                force: true,
+            });
+        });
+        return GLib.SOURCE_REMOVE;
+    });
 }

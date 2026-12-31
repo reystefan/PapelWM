@@ -543,6 +543,7 @@ export function enable(extension) {
          */
         // NOTE: this should happen after Patches.enable() have run, so we do
         // it in a timeout
+        Utils.timeout_remove(startupTimeoutId);
         startupTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 0, () => {
             displayConfig.upgradeGnomeMonitors(initWorkspaces, { immediate: true });
             startupTimeoutId = null;

@@ -22,13 +22,17 @@ import { setHost as setWindowPredicatesHost } from './windowPredicates.js';
 import { setHost as setViewportHost, ensureViewport } from './viewport.js';
 import { setHost as setResizeCommandsHost } from './resizeCommands.js';
 import { setHost as setWindowCommandsHost } from './windowCommands.js';
+import { setHost as setWindowGeometryHost } from './windowGeometry.js';
 import {
     setHost as setWindowLifecycleHost,
     allocateClone,
     callbackOnActorShow,
-    insertWindow,
     animateWindow,
 } from './windowLifecycle.js';
+import {
+    setHost as setWindowInsertionHost,
+    insertWindow,
+} from './windowInsertion.js';
 import { setHost as setSpaceLayoutHost } from './spaceLayout.js';
 import { setHost as setSpaceHost } from './space.js';
 import { SaveState } from './saveState.js';
@@ -106,20 +110,18 @@ export {
     defwinprop,
 } from './windowCommands.js';
 export {
-    registerWindow,
-    allocateClone,
-    destroyHandler,
-    removePaperWMFlags,
     addPositionHandler,
     addResizeHandler,
     positionChangeHandler,
     resizeHandler,
     nonTiledSizeHandler,
     saveFullscreenFrame,
-    add_filter,
-    remove_handler,
-    add_handler,
-    insertWindow,
+} from './windowGeometry.js';
+export {
+    registerWindow,
+    allocateClone,
+    destroyHandler,
+    removePaperWMFlags,
     grabBegin,
     grabEnd,
     focus_handler,
@@ -129,6 +131,12 @@ export {
     animateWindow,
     isWindowAnimating,
 } from './windowLifecycle.js';
+export {
+    add_filter,
+    remove_handler,
+    add_handler,
+    insertWindow,
+} from './windowInsertion.js';
 export { Space } from './space.js';
 export { Spaces } from './spaces.js';
 
@@ -198,6 +206,14 @@ function wireSubmoduleHosts() {
         easeScratch: (metaWindow, x, y) => Scratch.easeScratch(metaWindow, x, y),
         setTopbarFocusMode: mode => Topbar.focusButton.setFocusMode(mode),
     });
+    setWindowGeometryHost({
+        getSpaces: () => spaces,
+        getInGrab: () => inGrab,
+        getSignals: () => signals,
+        scheduleLater,
+        isNavigating: () => Navigator.navigating,
+        resetMinimaps: () => Navigator.getNavigator().minimaps.forEach(m => typeof m !== 'number' && m.reset()),
+    });
     setWindowLifecycleHost({
         getSpaces: () => spaces,
         getInGrab: () => inGrab,
@@ -212,6 +228,18 @@ function wireSubmoduleHosts() {
             if (index !== -1)
                 workspaceChangeTimeouts.splice(index, 1);
         },
+        isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
+        makeScratch: metaWindow => Scratch.makeScratch(metaWindow),
+        unmakeScratch: metaWindow => Scratch.unmakeScratch(metaWindow),
+        createMoveGrab: (metaWindow, type) => new Grab.MoveGrab(metaWindow, type),
+        createResizeGrab: () => new Grab.ResizeGrab(),
+        fixTopBar: () => Topbar.fixTopBar(),
+    });
+    setWindowInsertionHost({
+        getSpaces: () => spaces,
+        getInGrab: () => inGrab,
+        getSignals: () => signals,
+        scheduleLater,
         setFullscreenStartTimeout: timeout => { fullscreenStartTimeout = timeout; },
         clearFullscreenStartTimeout: () => {
             Utils.timeout_remove(fullscreenStartTimeout);
@@ -222,14 +250,8 @@ function wireSubmoduleHosts() {
             Utils.timeout_remove(stackSlurpTimeout);
             stackSlurpTimeout = null;
         },
-        isNavigating: () => Navigator.navigating,
-        resetMinimaps: () => Navigator.getNavigator().minimaps.forEach(m => typeof m !== 'number' && m.reset()),
         isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
         makeScratch: metaWindow => Scratch.makeScratch(metaWindow),
-        unmakeScratch: metaWindow => Scratch.unmakeScratch(metaWindow),
-        createMoveGrab: (metaWindow, type) => new Grab.MoveGrab(metaWindow, type),
-        createResizeGrab: () => new Grab.ResizeGrab(),
-        fixTopBar: () => Topbar.fixTopBar(),
     });
     setSpaceLayoutHost({
         getSpaces: () => spaces,
@@ -306,7 +328,9 @@ function clearSubmoduleHosts() {
     setSpacesHost(null);
     setSpaceHost(null);
     setSpaceLayoutHost(null);
+    setWindowInsertionHost(null);
     setWindowLifecycleHost(null);
+    setWindowGeometryHost(null);
     setWindowCommandsHost(null);
     setResizeCommandsHost(null);
     setViewportHost(null);

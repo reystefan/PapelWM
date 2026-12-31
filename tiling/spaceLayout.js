@@ -38,15 +38,17 @@ import {
 import { focusMonitor, ensureViewport } from './viewport.js';
 import { centerWindow } from './windowCommands.js';
 import {
+    addPositionHandler,
+    addResizeHandler,
+} from './windowGeometry.js';
+import {
     registerWindow,
     allocateClone,
     removePaperWMFlags,
-    addPositionHandler,
-    addResizeHandler,
-    add_filter,
     showWindow,
     animateWindow,
 } from './windowLifecycle.js';
+import { add_filter } from './windowInsertion.js';
 
 let host = null;
 

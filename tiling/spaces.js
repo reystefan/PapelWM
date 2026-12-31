@@ -23,11 +23,13 @@ import * as OverviewDnd from '../overview/overviewDnd.js';
 import { isTransient, isScratch } from './windowPredicates.js';
 import { focusMonitor } from './viewport.js';
 import {
+    addPositionHandler,
+    addResizeHandler,
+} from './windowGeometry.js';
+import {
     registerWindow,
     allocateClone,
     removePaperWMFlags,
-    addPositionHandler,
-    addResizeHandler,
     grabBegin,
     grabEnd,
     animateWindow,

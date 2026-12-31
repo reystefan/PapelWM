@@ -16,9 +16,9 @@ import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     registerWindow,
     allocateClone,
-    insertWindow,
     animateWindow,
 } from './windowLifecycle.js';
+import { insertWindow } from './windowInsertion.js';
 
 function hasWindowCommittedGeometry(metaWindow) {
     const frame = metaWindow.get_frame_rect();

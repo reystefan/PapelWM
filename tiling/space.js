@@ -26,10 +26,12 @@ import { ensureViewport, getDefaultFocusMode } from './viewport.js';
 import { setFocusMode } from './windowCommands.js';
 import {
     removePaperWMFlags,
-    add_handler,
-    remove_handler,
     animateWindow,
 } from './windowLifecycle.js';
+import {
+    add_handler,
+    remove_handler,
+} from './windowInsertion.js';
 import {
     layoutGrabColumn,
     layoutColumnSimple,

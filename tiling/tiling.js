@@ -34,6 +34,8 @@ import {
     insertWindow,
 } from './windowInsertion.js';
 import { setHost as setSpaceLayoutHost } from './spaceLayout.js';
+import { setHost as setSpaceFramesHost } from './spaceFrames.js';
+import { setHost as setSpaceNavigationHost } from './spaceNavigation.js';
 import { setHost as setSpaceHost } from './space.js';
 import { SaveState } from './saveState.js';
 import { setHost as setSpacesHost, Spaces } from './spaces.js';
@@ -254,15 +256,20 @@ function wireSubmoduleHosts() {
         makeScratch: metaWindow => Scratch.makeScratch(metaWindow),
     });
     setSpaceLayoutHost({
-        getSpaces: () => spaces,
         getInGrab: () => inGrab,
         isResizeGrab: grab => grab instanceof Grab.ResizeGrab,
-        getInPreview: () => inPreview,
-        isNavigating: () => Navigator.navigating,
-        getNavigator: () => Navigator.getNavigator(),
-        finishNavigation: () => Navigator.finishNavigation(),
         getPanelBoxHeight: () => Main.layoutManager.panelBox.height,
         makeScratch: metaWindow => Scratch.makeScratch(metaWindow),
+    });
+    setSpaceFramesHost({
+        getInGrab: () => inGrab,
+        getInPreview: () => inPreview,
+        isNavigating: () => Navigator.navigating,
+    });
+    setSpaceNavigationHost({
+        getSpaces: () => spaces,
+        getNavigator: () => Navigator.getNavigator(),
+        finishNavigation: () => Navigator.finishNavigation(),
     });
     setSpaceHost({
         getSpaces: () => spaces,
@@ -327,6 +334,8 @@ function wireSubmoduleHosts() {
 function clearSubmoduleHosts() {
     setSpacesHost(null);
     setSpaceHost(null);
+    setSpaceNavigationHost(null);
+    setSpaceFramesHost(null);
     setSpaceLayoutHost(null);
     setWindowInsertionHost(null);
     setWindowLifecycleHost(null);

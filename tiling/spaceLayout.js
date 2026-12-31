@@ -3,7 +3,6 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
-import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
@@ -11,7 +10,6 @@ import {
     readSizeHint,
     clientSizeHintToFrameSize,
 } from '../core/windowStabilizerGuards.js';
-import * as BlurCompat from '../core/blurCompat.js';
 import {
     normalizeWindowId,
     reconcileSpaceColumns,
@@ -20,7 +18,6 @@ import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
 import * as NiriTransitions from '../niri/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
-    stack_margin,
     getMonitorScaleFactor,
     snapToPhysicalPixel,
     fitProportionally,
@@ -33,9 +30,8 @@ import {
     isMaximized,
     allocateDefault,
     allocateEqualHeight,
-    sortWindows,
 } from './windowPredicates.js';
-import { focusMonitor, ensureViewport } from './viewport.js';
+import { ensureViewport } from './viewport.js';
 import { centerWindow } from './windowCommands.js';
 import {
     addPositionHandler,
@@ -45,8 +41,6 @@ import {
     registerWindow,
     allocateClone,
     removePaperWMFlags,
-    showWindow,
-    animateWindow,
 } from './windowLifecycle.js';
 import { add_filter } from './windowInsertion.js';
 
@@ -55,13 +49,8 @@ let host = null;
 /**
  * Inject runtime host callbacks from `tiling/tiling.js`.
  * @param {{
- *   getSpaces: () => object | null,
  *   getInGrab: () => object | boolean | null,
  *   isResizeGrab: (grab: object | boolean | null) => boolean,
- *   getInPreview: () => number,
- *   isNavigating: () => boolean,
- *   getNavigator: () => object,
- *   finishNavigation: () => void,
  *   getPanelBoxHeight: () => number,
  *   makeScratch: (metaWindow: Meta.Window) => void,
  * } | null} newHost
@@ -606,301 +595,6 @@ export function insertNewWindowAtDropTarget(space, metaWindow, target, {
     return placed;
 }
 
-export function findBestVisibleWindow(space) {
-    const workArea = space.workArea();
-    const viewMin = workArea.x;
-    const viewMax = workArea.x + workArea.width;
-    const viewCenter = (viewMin + viewMax) / 2;
-
-    let bestOverlapWin = null;
-    let bestOverlap = 0;
-    let bestOverlapDist = Infinity;
-
-    let closestWin = null;
-    let closestDist = Infinity;
-
-    for (const w of space.getWindows()) {
-        if (!w.get_compositor_private() || !w.clone)
-            continue;
-        const left = space.visibleX(w);
-        const right = left + w.clone.width;
-        const center = (left + right) / 2;
-        const dist = Math.abs(center - viewCenter);
-        const overlap = Math.max(0, Math.min(right, viewMax) - Math.max(left, viewMin));
-
-        if (overlap > 0) {
-            const betterOverlap = overlap > bestOverlap + 1e-3;
-            const tiedOverlapCloser = Math.abs(overlap - bestOverlap) <= 1e-3 &&
-                (dist < bestOverlapDist - 1e-3 ||
-                 (Math.abs(dist - bestOverlapDist) <= 1e-3 && w === space.selectedWindow));
-            if (betterOverlap || tiedOverlapCloser) {
-                bestOverlapWin = w;
-                bestOverlap = overlap;
-                bestOverlapDist = dist;
-            }
-        }
-
-        if (dist < closestDist - 1e-3 ||
-            (Math.abs(dist - closestDist) <= 1e-3 && w === space.selectedWindow)) {
-            closestWin = w;
-            closestDist = dist;
-        }
-    }
-
-    return bestOverlapWin ?? closestWin;
-}
-
-/**
- * Synchronizes real Mutter MetaWindow frame coordinates with the PaperWM Space strip
- * without toggling actor/clone visibility or chrome tracking (safe inside Overview).
- */
-export function syncWindowFrames(space) {
-    const monitor = space.monitor;
-    if (!monitor)
-        return;
-
-    space.getWindows().forEach(w => {
-        const actor = w.get_compositor_private();
-        if (!actor)
-            return;
-
-        if (WindowState.isBusy(w) || OverviewDnd.isWindowResizingInOverview(w))
-            return;
-
-        if (!w.clone || w.fullscreen || isMaximized(w))
-            return;
-
-        const f = w.get_frame_rect();
-        let x = space.visibleX(w);
-        const y = space.visibleY(w);
-        x = Math.max(stack_margin - f.width, x);
-        x = Math.min(space.width - stack_margin, x);
-        x += monitor.x;
-
-        const hasPendingResize = w.allows_resize() &&
-            w._targetWidth > 0 && w._targetHeight > 0 &&
-            (f.width !== w._targetWidth || f.height !== w._targetHeight);
-
-        if (hasPendingResize) {
-            const resizePos = computeMonitorSafeResizeOrigin({
-                frameX: x,
-                frameY: y,
-                targetW: w._targetWidth,
-                targetH: w._targetHeight,
-                monitor,
-                targetCloneY: w.clone.targetY,
-            });
-            if (f.x !== resizePos.x || f.y !== resizePos.y) {
-                if (w.get_monitor() !== monitor.index)
-                    w.move_to_monitor(monitor.index);
-                w.move_resize_frame(
-                    true, resizePos.x, resizePos.y, w._targetWidth, w._targetHeight
-                );
-            }
-        } else if (f.x !== x || f.y !== y) {
-            w.move_frame(true, x, y);
-        }
-    });
-}
-
-export function moveDoneSpace(space, focusedWindowCallback = _focusedWindow => { }) {
-    const inGrab = host.getInGrab();
-    if (space._inLayout ||
-        Math.abs(space.cloneContainer.x - space.targetX) > 1e-3 ||
-        Math.abs(space.actor.y) > 1e-3 ||
-        host.isNavigating() || host.getInPreview() ||
-        Main.overview.visible ||
-        // Block when we're carrying a window in dnd
-        (inGrab && inGrab.window)
-    ) {
-        return;
-    }
-
-    const display = global.display;
-    space.visible = [];
-    const monitor = space.monitor;
-    if (!monitor || !Main.layoutManager.monitors.includes(monitor))
-        return;
-    space.getWindows().forEach(w => {
-        let actor = w.get_compositor_private();
-        if (!actor)
-            return;
-
-        // Guard against races with window teardown: an unmanaging window
-        // can crash mutter in meta_window_update_monitor().
-        if (WindowState.isBusy(w) || OverviewDnd.isWindowResizingInOverview(w))
-            return;
-
-        let placeable = space.isPlaceable(w);
-        if (placeable)
-            space.visible.push(w);
-
-        // Guard against races between move_to and layout
-        // eg. moving can kill ongoing resize on wayland
-        if (Easer.isEasing(w.clone))
-            return;
-
-        let unMovable = w.fullscreen || isMaximized(w);
-        if (unMovable)
-            return;
-
-        let f = w.get_frame_rect();
-        let x = space.visibleX(w);
-        let y = space.visibleY(w);
-        x = Math.max(stack_margin - f.width, x);
-        x = Math.min(space.width - stack_margin, x);
-        x += monitor.x;
-        if (f.x !== x || f.y !== y) {
-            w.move_frame(true, x, y);
-        }
-    });
-
-    space.visible.forEach(w => {
-        if (WindowState.isTransitioning(w) || Easer.isEasing(w.clone))
-            return;
-        space.applyClipToClone(w);
-        showWindow(w);
-    });
-
-    space._floating.forEach(w => {
-        if (!WindowState.isTransitioning(w))
-            showWindow(w);
-    });
-
-    space.fixOverlays();
-
-    const hasPendingTransition = space.getWindows().some(
-        w => WindowState.isResizing(w) || WindowState.isEndingGrab(w)
-    );
-    if (!hasPendingTransition && BlurCompat.hasAnyBackdrops()) {
-        const visibleSet = new Set(space.visible);
-        space.getWindows().forEach(w => {
-            if (!visibleSet.has(w))
-                BlurCompat.deactivateBackdrop(w);
-        });
-    }
-    if (!hasPendingTransition) {
-        // See startAnimate
-        Main.layoutManager.untrackChrome(space.background);
-        space._isAnimating = false;
-    }
-
-    if (space.selectedWindow && space.selectedWindow === display.focus_window) {
-        let index = space.indexOf(space.selectedWindow);
-        // eslint-disable-next-line no-return-assign
-        space[index].forEach(w => w.lastFrame = w.get_frame_rect());
-
-        // callback on display.focusWindow window
-        focusedWindowCallback(display.focus_window);
-    }
-
-    if (!hasPendingTransition)
-        space.emit('move-done');
-}
-
-/**
- * Applies clipping to metaWindow's clone.
- * @param {object} space
- * @param {Meta.Window} metaWindow
- */
-export function applyClipToClone(space, metaWindow) {
-    if (!metaWindow || !space.monitor) {
-        return;
-    }
-
-    let actor = metaWindow.get_compositor_private();
-    if (!actor) {
-        return;
-    }
-
-    // The actor's width/height is not correct right after resize
-    const b = metaWindow.get_buffer_rect();
-    const x = space.monitor.x - b.x;
-    const y = space.monitor.y - b.y;
-    const cw = space.monitor.width;
-    const ch = space.monitor.height;
-    actor.set_clip(x, y, cw, ch);
-}
-
-export function startAnimateSpace(space) {
-    if (!space.monitor || !space.background)
-        return;
-    const inGrab = host.getInGrab();
-    if (!space._isAnimating) {
-        // Tracking the background fixes issue #80
-        // It also let us activate window clones clicked during animation
-        // Untracked in moveDone
-        Main.layoutManager.trackChrome(space.background);
-    }
-
-    space.visible.forEach(w => {
-        let actor = w.get_compositor_private();
-        if (!actor)
-            return;
-        actor.remove_clip();
-        if (inGrab && inGrab.window === w)
-            return;
-        animateWindow(w);
-    });
-
-    space._floating.forEach(w => {
-        if (WindowState.isResizing(w))
-            return;
-        let f = w.get_frame_rect();
-        if (!animateWindow(w))
-            return;
-        w.clone.x = f.x - space.monitor.x;
-        w.clone.y = f.y - space.monitor.y;
-    });
-
-    if (BlurCompat.isEnabled()) {
-        const visibleSet = new Set(space.visible);
-        space.getWindows().forEach(w => {
-            if (visibleSet.has(w) || WindowState.isStabilizing(w))
-                return;
-            if (w.clone?.cloneActor?.visible)
-                BlurCompat.activateBackdrop(w);
-        });
-    }
-
-    space._isAnimating = true;
-}
-
-export function fixOverlays(space, metaWindow) {
-    const clickOverlay = space.monitor?.clickOverlay;
-    if (!clickOverlay)
-        return;
-    metaWindow = metaWindow || space.selectedWindow;
-    let index = space.indexOf(metaWindow);
-    let target = space.targetX;
-    clickOverlay.reset();
-    for (let overlay = clickOverlay.right,
-        n = index + 1; n < space.length; n++) {
-        const mw = space[n].find(w => !WindowState.isUnmanaging(w));
-        if (!mw)
-            continue;
-        let clone = mw.clone;
-        let x = clone.targetX + target;
-        if (!overlay.target && x + clone.width > space.width) {
-            overlay.setTarget(space, n);
-            break;
-        }
-    }
-
-    for (let overlay = clickOverlay.left,
-        n = index - 1; n >= 0; n--) {
-        const mw = space[n].find(w => !WindowState.isUnmanaging(w));
-        if (!mw)
-            continue;
-        let clone = mw.clone;
-        let x = clone.targetX + target;
-        if (!overlay.target && x < 0) {
-            overlay.setTarget(space, n);
-            break;
-        }
-    }
-}
-
 function ensureExistingWindowRegistered(metaWindow) {
     if (metaWindow.clone)
         return true;
@@ -1027,197 +721,4 @@ export function addAllWindows(space, prevSpace) {
         if (tabList[0])
             space.selectedWindow = tabList[0];
     }
-}
-
-export function swapWindow(space, direction, metaWindow) {
-    metaWindow = metaWindow || space.selectedWindow;
-
-    let [index, row] = space.positionOf(metaWindow);
-    let targetIndex = index;
-    let targetRow = row;
-    switch (direction) {
-    case Meta.MotionDirection.LEFT:
-        targetIndex--;
-        break;
-    case Meta.MotionDirection.RIGHT:
-        targetIndex++;
-        break;
-    case Meta.MotionDirection.DOWN:
-        targetRow++;
-        break;
-    case Meta.MotionDirection.UP:
-        targetRow--;
-        break;
-    }
-    let column = space[index];
-    if (targetIndex < 0 || targetIndex >= space.length ||
-        targetRow < 0 || targetRow >= column.length)
-        return;
-
-    Lib.swap(space[index], row, targetRow);
-    Lib.swap(space, index, targetIndex);
-
-    space.layout();
-    space.emit('swapped', index, targetIndex, row, targetRow);
-    ensureViewport(space.selectedWindow, space, { force: true });
-}
-
-export function switchLinear(space, dir, loop) {
-    let index = space.selectedIndex();
-    let column = space[index];
-    if (!column)
-        return false;
-    let row = column.indexOf(space.selectedWindow);
-    if (Lib.in_bounds(column, row + dir) === false) {
-        index += dir;
-        if (loop) {
-            if (index >= space.length) {
-                index = 0;
-            } else if (index < 0) {
-                index = space.length - 1;
-            }
-        }
-        if (dir === 1) {
-            if (index < space.length)
-                row = 0;
-        } else if (index >= 0)
-            row = space[index].length - 1;
-    } else {
-        row += dir;
-    }
-
-    let metaWindow = space.getWindow(index, row);
-    ensureViewport(metaWindow, space);
-    return true;
-}
-
-export function switchWindow(space, direction, loop) {
-    let index = space.selectedIndex();
-    if (index === -1) {
-        return false;
-    }
-    let row = space[index].indexOf(space.selectedWindow);
-    switch (direction) {
-    case Meta.MotionDirection.RIGHT:
-        index++;
-        row = -1;
-        break;
-    case Meta.MotionDirection.LEFT:
-        index--;
-        row = -1;
-    }
-    if (loop) {
-        if (index < 0) {
-            index = space.length - 1;
-        } else if (index >= space.length) {
-            index = 0;
-        }
-    } else if (index < 0 || index >= space.length) {
-        return false;
-    }
-
-    let column = space[index];
-
-    if (row === -1) {
-        let selected =
-            sortWindows(space, column)[column.length - 1];
-        row = column.indexOf(selected);
-    }
-
-    switch (direction) {
-    case Meta.MotionDirection.UP:
-        row--;
-        break;
-    case Meta.MotionDirection.DOWN:
-        row++;
-    }
-    if (loop) {
-        if (row < 0) {
-            row = column.length - 1;
-        } else if (row >= column.length) {
-            row = 0;
-        }
-    } else if (row < 0 || row >= column.length) {
-        return false;
-    }
-
-    let metaWindow = space.getWindow(index, row);
-    ensureViewport(metaWindow, space);
-
-    return true;
-}
-
-export function switchGlobal(space, direction) {
-    const display = global.display;
-    const spaces = host.getSpaces();
-    let index = space.selectedIndex();
-    if (index === -1) {
-        return;
-    }
-    let row = space[index].indexOf(space.selectedWindow);
-
-    switch (direction) {
-    case Meta.MotionDirection.RIGHT:
-        index++;
-        break;
-    case Meta.MotionDirection.LEFT:
-        index--;
-    }
-    if (index < 0 || index >= space.length) {
-        let monitor = focusMonitor();
-        let dir = index < 0
-            ? Meta.DisplayDirection.LEFT : Meta.DisplayDirection.RIGHT;
-        let i = display.get_monitor_neighbor_index(monitor.index, dir);
-        if (i === -1)
-            return;
-
-        let newMonitor = Main.layoutManager.monitors[i];
-        space = spaces.monitors.get(newMonitor);
-        if (dir === Meta.DisplayDirection.LEFT) {
-            index = space.length - 1;
-        } else {
-            index = 0;
-        }
-        if (space[index].length <= row)
-            row = space[index].length - 1;
-        space.activate(false, false);
-        host.finishNavigation();
-        host.getNavigator().showMinimap(space);
-    }
-
-    let column = space[index];
-    if (column.length <= row)
-        row = column.length - 1;
-
-    switch (direction) {
-    case Meta.MotionDirection.UP:
-        row--;
-        break;
-    case Meta.MotionDirection.DOWN:
-        row++;
-    }
-    if (row < 0 || row >= column.length) {
-        let monitor = focusMonitor();
-        let dir = row < 0
-            ? Meta.DisplayDirection.UP : Meta.DisplayDirection.DOWN;
-        let i = display.get_monitor_neighbor_index(monitor.index, dir);
-        if (i === -1)
-            return;
-
-        let newMonitor = Main.layoutManager.monitors[i];
-        space = spaces.monitors.get(newMonitor);
-        if (space.length <= index)
-            index = space.length - 1;
-        if (dir === Meta.DisplayDirection.UP) {
-            row = space[index].length - 1;
-        } else {
-            row = 0;
-        }
-        space.activate(false, false);
-        host.finishNavigation();
-        host.getNavigator().showMinimap(space);
-    }
-
-    let metaWindow = space.getWindow(index, row);
-    ensureViewport(metaWindow, space);
 }

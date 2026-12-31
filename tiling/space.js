@@ -38,18 +38,22 @@ import {
     layoutSpace,
     moveWindowInOverview,
     insertNewWindowAtDropTarget,
+    addAllWindows,
+} from './spaceLayout.js';
+import {
     findBestVisibleWindow,
     syncWindowFrames,
     moveDoneSpace,
     applyClipToClone,
     startAnimateSpace,
     fixOverlays,
-    addAllWindows,
+} from './spaceFrames.js';
+import {
     swapWindow,
     switchLinear,
     switchWindow,
     switchGlobal,
-} from './spaceLayout.js';
+} from './spaceNavigation.js';
 import { SpaceDriftController } from './spaceDrift.js';
 import { SpaceBackgroundController } from './spaceBackground.js';
 import { SpaceChromeController } from './spaceChrome.js';

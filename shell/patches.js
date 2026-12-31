@@ -1,7 +1,6 @@
 /* eslint-disable no-undef */
 /* eslint-disable no-invalid-this */
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -25,6 +24,8 @@ import * as NiriTransitions from '../niri/transitions.js';
 import * as OverviewLayout from '../overview/strip/overviewLayout.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';
+import * as OverrideRegistry from './overrideRegistry.js';
+import * as MutterSettingsGuard from './mutterSettingsGuard.js';
 
 /**
   Some of Gnome Shell's default behavior is really sub-optimal when using
@@ -33,22 +34,23 @@ import * as Scratch from '../tiling/scratch.js';
   around these problems and facilitates new features.
  */
 
-let savedProps, signals;
+const OVERRIDE_SCOPE = 'patches';
+
+let signals;
 let gsettings;
 let pillSwipeTimer;
 export function enable(extension) {
-    savedProps = new Map();
     gsettings = extension.getSettings();
 
     signals = new Utils.Signals();
     setupSwipeTrackers();
     setupOverrides();
-    enableOverrides();
+    OverrideRegistry.enableOverrides();
     if (Main.wm._workspaceTracker?._checkWorkspacesId) {
         Utils.later_remove(Main.wm._workspaceTracker._checkWorkspacesId);
         Main.wm._workspaceTracker._checkWorkspacesId = 0;
     }
-    setupRuntimeDisables();
+    MutterSettingsGuard.setupRuntimeDisables(gsettings);
     setupActions();
     syncOverviewThumbnails();
 
@@ -73,121 +75,30 @@ export function enable(extension) {
 }
 
 export function disable() {
-    disableOverrides();
-    restoreRuntimeDisables();
+    OverrideRegistry.unregisterScope(OVERRIDE_SCOPE);
+    MutterSettingsGuard.restoreRuntimeDisables();
     syncOverviewThumbnails({ restoreOnly: true });
-    runtimeDisables = [];
     actions.forEach(a => global.stage.add_action(a));
     actions = null;
 
     signals.destroy();
     signals = null;
 
-    savedProps = null;
     swipeTrackers = null;
     gsettings = null;
     Utils.timeout_remove(pillSwipeTimer);
     pillSwipeTimer = null;
 }
 
-export function registerOverrideProp(obj, name, override, warn = true, scope = 'default') {
-    if (!obj || !savedProps)
-        return;
-
-    if (!(name in obj) && warn) {
-        console.warn(`#PapelWM: attempt to override prop for '${name}' failed: property does not exist`);
-    }
-
-    let props = savedProps.get(obj);
-    const saved = props && name in props ? props[name].saved : obj[name];
-    if (!props) {
-        props = {};
-        savedProps.set(obj, props);
-    }
-    props[name] = {
-        saved,
-        override,
-        scope,
-    };
-}
-
-export function registerOverridePrototype(obj, name, override, scope = 'default') {
-    if (!obj || !obj.prototype)
-        return;
-
-    if (!(name in obj.prototype)) {
-        console.warn(`#PapelWM: attempt to override prototype for '${name}' failed: property does not exist`);
-    }
-
-    registerOverrideProp(obj.prototype, name, override, false, scope);
-}
-
-export function getSavedProp(obj, name) {
-    if (!savedProps)
-        return undefined;
-    let props = savedProps.get(obj);
-    if (!props)
-        return undefined;
-    let prop = props[name];
-    if (!prop)
-        return undefined;
-    return prop.saved;
-}
-
-export function getSavedPrototype(obj, name) {
-    return getSavedProp(obj.prototype, name);
-}
-
-export function disableOverride(obj, name) {
-    obj[name] = getSavedProp(obj, name);
-}
-
-export function unregisterOverride(obj, name) {
-    if (!savedProps || !obj)
-        return;
-    let props = savedProps.get(obj);
-    if (!props || !(name in props))
-        return;
-    obj[name] = props[name].saved;
-    delete props[name];
-    if (Object.keys(props).length === 0)
-        savedProps.delete(obj);
-}
-
-export function unregisterScope(scope) {
-    if (!savedProps || !scope)
-        return;
-
-    const entries = [];
-    for (const [obj, props] of savedProps) {
-        for (const name in props) {
-            if (props[name].scope === scope)
-                entries.push([obj, name]);
-        }
-    }
-
-    for (const [obj, name] of entries.reverse())
-        unregisterOverride(obj, name);
-}
-
-export function enableOverride(obj, name) {
-    if (!savedProps || !obj)
-        return;
-    let props = savedProps.get(obj);
-    if (!props || !(name in props))
-        return;
-    let override = props[name].override;
-    if (override !== undefined) {
-        obj[name] = override;
-    }
-}
-
 /**
- * Sets up PaperWM overrides (needed for operations).  These overrides are registered and restored
+ * Sets up PaperWM overrides (needed for operations). These overrides are registered and restored
  * on PaperWM disable.
  */
 export function setupOverrides() {
-    registerOverridePrototype(WorkspaceAnimation.WorkspaceAnimationController, 'animateSwitch',
+    const registerPrototype = (obj, name, override) =>
+        OverrideRegistry.registerOverridePrototype(obj, name, override, OVERRIDE_SCOPE);
+
+    registerPrototype(WorkspaceAnimation.WorkspaceAnimationController, 'animateSwitch',
         // WorkspaceAnimation.WorkspaceAnimationController.animateSwitch
         // Disable the workspace switching animation in Gnome 40+
         function (_from, _to, _direction, onComplete) {
@@ -197,9 +108,7 @@ export function setupOverrides() {
                 Utils.timeout_remove(pillSwipeTimer);
                 pillSwipeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
                     pillSwipeTimer = null;
-                    swipeTrackers?.forEach(t => {
-                        t.enabled = false;
-                    });
+                    setSwipeTrackersEnabled(false);
                     return GLib.SOURCE_REMOVE;
                 });
             };
@@ -230,46 +139,49 @@ export function setupOverrides() {
             }
 
             // standard gnome switch animation
-            const saved = getSavedPrototype(WorkspaceAnimation.WorkspaceAnimationController, 'animateSwitch');
+            const saved = OverrideRegistry.getSavedPrototype(
+                WorkspaceAnimation.WorkspaceAnimationController, 'animateSwitch');
             saved.call(this, _from, _to, _direction, onComplete);
             reset();
         });
 
-    registerOverridePrototype(WorkspaceAnimation.WorkspaceAnimationController, '_prepareWorkspaceSwitch',
+    registerPrototype(WorkspaceAnimation.WorkspaceAnimationController, '_prepareWorkspaceSwitch',
         function (workspaceIndices) {
-            const saved = getSavedPrototype(WorkspaceAnimation.WorkspaceAnimationController, '_prepareWorkspaceSwitch');
+            const saved = OverrideRegistry.getSavedPrototype(
+                WorkspaceAnimation.WorkspaceAnimationController, '_prepareWorkspaceSwitch');
             // hide selection during workspace switch
             Tiling.spaces.forEach(s => s.hideSelection());
             saved.call(this, workspaceIndices);
         });
 
-    registerOverridePrototype(WorkspaceAnimation.WorkspaceAnimationController, '_finishWorkspaceSwitch',
+    registerPrototype(WorkspaceAnimation.WorkspaceAnimationController, '_finishWorkspaceSwitch',
         function (switchData) {
-            const saved = getSavedPrototype(WorkspaceAnimation.WorkspaceAnimationController,
-                '_finishWorkspaceSwitch');
+            const saved = OverrideRegistry.getSavedPrototype(
+                WorkspaceAnimation.WorkspaceAnimationController, '_finishWorkspaceSwitch');
             // ensure selection is shown after workspaces swtching
             Tiling.spaces.forEach(s => s.showSelection());
             saved.call(this, switchData);
         });
 
-    registerOverrideProp(Main.wm._workspaceTracker, '_checkWorkspaces', _checkWorkspaces);
+    OverrideRegistry.registerOverrideProp(
+        Main.wm._workspaceTracker, '_checkWorkspaces', _checkWorkspaces, true, OVERRIDE_SCOPE);
 
     if (WindowManager.TouchpadWorkspaceSwitchAction) // disable 4-finger swipe
-        registerOverridePrototype(WindowManager.TouchpadWorkspaceSwitchAction, '_checkActivated', () => false);
+        registerPrototype(WindowManager.TouchpadWorkspaceSwitchAction, '_checkActivated', () => false);
 
     // disable swipe gesture trackers
     swipeTrackers.forEach(t => {
-        registerOverrideProp(t, "enabled", false, false);
+        OverrideRegistry.registerOverrideProp(t, 'enabled', false, false, OVERRIDE_SCOPE);
     });
 
     /**
      * Select StripLayoutStrategy (or the customized UnalignedLayoutStrategy fallback in
      * overview/strip/overviewLayout.js / overview/strip/unalignedLayout.js) for Overview workspaces.
      */
-    registerOverridePrototype(Workspace.WorkspaceLayout, '_createBestLayout', function(area) {
+    registerPrototype(Workspace.WorkspaceLayout, '_createBestLayout', function(area) {
         // Delegate non-Workspace subclasses (e.g. ScreenshotUI's UIWindowSelectorLayout) to native layout
         if (!(this._container?.get_parent() instanceof Workspace.Workspace)) {
-            const saved = getSavedPrototype(Workspace.WorkspaceLayout, '_createBestLayout');
+            const saved = OverrideRegistry.getSavedPrototype(Workspace.WorkspaceLayout, '_createBestLayout');
             return saved.call(this, area);
         }
 
@@ -337,10 +249,10 @@ export function setupOverrides() {
     });
 
 
-    registerOverridePrototype(Workspace.Workspace, '_isOverviewWindow', function (win) {
+    registerPrototype(Workspace.Workspace, '_isOverviewWindow', function (win) {
         win = win.meta_window ?? win; // should be metawindow, but get if not
         // upstream (gnome value result - whta it would have done)
-        const saved = getSavedPrototype(Workspace.Workspace, '_isOverviewWindow');
+        const saved = OverrideRegistry.getSavedPrototype(Workspace.Workspace, '_isOverviewWindow');
         const upstreamValue = saved?.call(this, win) ?? !win.skip_taskbar;
 
         if (Scratch.isScratchWindow(win)) {
@@ -369,7 +281,7 @@ export function setupOverrides() {
 
         return false;
     };
-    registerOverridePrototype(Workspace.Workspace, '_isMyWindow', function(window) {
+    registerPrototype(Workspace.Workspace, '_isMyWindow', function(window) {
         if (checkScratch(window, this.metaWorkspace)) {
             return true;
         }
@@ -381,7 +293,7 @@ export function setupOverrides() {
         const onMonitor = this._monitor === space.monitor;
         return onSpace && onMonitor;
     });
-    registerOverridePrototype(WorkspaceThumbnail.WorkspaceThumbnail, '_isMyWindow', function(actor) {
+    registerPrototype(WorkspaceThumbnail.WorkspaceThumbnail, '_isMyWindow', function(actor) {
         const window = actor.meta_window;
         if (checkScratch(window, this.metaWorkspace)) {
             return true;
@@ -396,41 +308,42 @@ export function setupOverrides() {
     });
 
     const origWorkspaceWindowLeftMonitor = Workspace.Workspace.prototype._windowLeftMonitor;
-    registerOverridePrototype(Workspace.Workspace, '_windowLeftMonitor',
+    registerPrototype(Workspace.Workspace, '_windowLeftMonitor',
         function(metaDisplay, monitorIndex, metaWin) {
-            const saved = getSavedPrototype(Workspace.Workspace, '_windowLeftMonitor') ??
-                origWorkspaceWindowLeftMonitor;
+            const saved = OverrideRegistry.getSavedPrototype(
+                Workspace.Workspace, '_windowLeftMonitor'
+            );
             // Off-edge strip windows can overlap an adjacent monitor while still owned
             // by this Space; keep their preview unless _isMyWindow no longer holds.
-            if (savedProps && monitorIndex === this.monitorIndex &&
+            if (saved && monitorIndex === this.monitorIndex &&
                 metaWin && !Scratch.isScratchWindow(metaWin) &&
                 this._isMyWindow(metaWin)) {
                 return;
             }
-            saved.call(this, metaDisplay, monitorIndex, metaWin);
+            (saved ?? origWorkspaceWindowLeftMonitor).call(this, metaDisplay, monitorIndex, metaWin);
         });
 
     const origThumbnailWindowLeftMonitor =
         WorkspaceThumbnail.WorkspaceThumbnail.prototype._windowLeftMonitor;
-    registerOverridePrototype(WorkspaceThumbnail.WorkspaceThumbnail, '_windowLeftMonitor',
+    registerPrototype(WorkspaceThumbnail.WorkspaceThumbnail, '_windowLeftMonitor',
         function(metaDisplay, monitorIndex, metaWin) {
-            const saved = getSavedPrototype(
+            const saved = OverrideRegistry.getSavedPrototype(
                 WorkspaceThumbnail.WorkspaceThumbnail, '_windowLeftMonitor'
-            ) ?? origThumbnailWindowLeftMonitor;
-            if (savedProps && monitorIndex === this.monitorIndex &&
+            );
+            if (saved && monitorIndex === this.monitorIndex &&
                 metaWin && !Scratch.isScratchWindow(metaWin)) {
                 const winActor = metaWin.get_compositor_private();
                 if (winActor && this._isMyWindow(winActor))
                     return;
             }
-            saved.call(this, metaDisplay, monitorIndex, metaWin);
+            (saved ?? origThumbnailWindowLeftMonitor).call(this, metaDisplay, monitorIndex, metaWin);
         });
 
     /**
      * Resolve issue where window that is set to minimise-on-close should be removed
      * from tiling (stick) before closing.  See https://github.com/paperwm/PaperWM/issues/608.
      */
-    registerOverridePrototype(WindowPreview.WindowPreview, '_deleteAll', function() {
+    registerPrototype(WindowPreview.WindowPreview, '_deleteAll', function() {
         const windows = this.window_container.layout_manager.get_windows();
 
         // Delete all windows, starting from the bottom-most (most-modal) one
@@ -447,7 +360,7 @@ export function setupOverrides() {
      * See original function at:
      * https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/gnome-44/js/ui/workspaceThumbnail.js#L690
      */
-    registerOverridePrototype(WorkspaceThumbnail.ThumbnailsBox, '_updateShouldShow',
+    registerPrototype(WorkspaceThumbnail.ThumbnailsBox, '_updateShouldShow',
         function () {
             const { nWorkspaces } = global.workspace_manager;
             const shouldShow = nWorkspaces > 1;
@@ -461,13 +374,13 @@ export function setupOverrides() {
 
     const origUpdateWorkspacesViews =
         WorkspacesView.WorkspacesDisplay.prototype._updateWorkspacesViews;
-    registerOverridePrototype(WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews',
+    registerPrototype(WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews',
         function () {
-            const saved = getSavedPrototype(
+            const saved = OverrideRegistry.getSavedPrototype(
                 WorkspacesView.WorkspacesDisplay, '_updateWorkspacesViews'
-            ) ?? origUpdateWorkspacesViews;
-            saved.call(this);
-            if (savedProps && Main.overview.visible && !Main.overview.closing)
+            );
+            (saved ?? origUpdateWorkspacesViews).call(this);
+            if (saved && Main.overview.visible && !Main.overview.closing)
                 syncOverviewThumbnails();
         });
 
@@ -475,8 +388,8 @@ export function setupOverrides() {
      * Provides ability to set AltTab window preview sizes (which is a little harder in 45+).
      * https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/altTab.js#L1002
      */
-    registerOverridePrototype(AltTab.WindowIcon, '_init', function(window, mode) {
-        const saved = getSavedPrototype(AltTab.WindowIcon, '_init');
+    registerPrototype(AltTab.WindowIcon, '_init', function(window, mode) {
+        const saved = OverrideRegistry.getSavedPrototype(AltTab.WindowIcon, '_init');
         saved.call(this, window, mode);
 
         const WINDOW_PREVIEW_SIZE = 128;
@@ -539,8 +452,8 @@ export function setupOverrides() {
         this._icon.set_size(size * scaleFactor, size * scaleFactor);
     });
 
-    registerOverridePrototype(Screenshot.ScreenshotUI, 'open', async function(mode) {
-        const saved = getSavedPrototype(Screenshot.ScreenshotUI, 'open');
+    registerPrototype(Screenshot.ScreenshotUI, 'open', async function(mode) {
+        const saved = OverrideRegistry.getSavedPrototype(Screenshot.ScreenshotUI, 'open');
 
         if (!Main.overview.visible) {
             Tiling?.spaces.forEach(s => {
@@ -553,8 +466,8 @@ export function setupOverrides() {
         await saved.call(this, mode);
     });
 
-    registerOverridePrototype(Screenshot.ScreenshotUI, 'close', function(instantly) {
-        const saved = getSavedPrototype(Screenshot.ScreenshotUI, 'close');
+    registerPrototype(Screenshot.ScreenshotUI, 'close', function(instantly) {
+        const saved = OverrideRegistry.getSavedPrototype(Screenshot.ScreenshotUI, 'close');
 
         if (!Main.overview.visible) {
             Tiling?.spaces.forEach(s => {
@@ -592,7 +505,7 @@ export function setupOverrides() {
      *    avoids overriding private `_prepareAnimationInfo()` and keeps fullscreen
      *    enter/exit symmetric without overlapping `Space.cloneContainer`.
      */
-    registerOverridePrototype(WindowManager.WindowManager, '_shouldAnimateActor', function (actor, types) {
+    registerPrototype(WindowManager.WindowManager, '_shouldAnimateActor', function (actor, types) {
         const metaWindow = actor?.get_meta_window();
         if (metaWindow) {
             const stabilizing = Boolean(WindowState.isStabilizing(metaWindow));
@@ -649,7 +562,7 @@ export function setupOverrides() {
             }
         }
 
-        const saved = getSavedPrototype(WindowManager.WindowManager, '_shouldAnimateActor');
+        const saved = OverrideRegistry.getSavedPrototype(WindowManager.WindowManager, '_shouldAnimateActor');
         return saved.call(this, actor, types);
     });
 }
@@ -713,113 +626,6 @@ function syncOverviewThumbnails({ restoreOnly = false } = {}) {
 }
 
 /**
- * Enables any registered overrides.
- */
-export function enableOverrides() {
-    if (!savedProps)
-        return;
-    for (let [obj, props] of savedProps) {
-        for (let name in props) {
-            enableOverride(obj, name);
-        }
-    }
-}
-
-export function disableOverrides() {
-    if (!savedProps)
-        return;
-    for (let [obj, props] of savedProps) {
-        for (let name in props) {
-            obj[name] = props[name].saved;
-        }
-    }
-}
-
-/**
- * Saves the original setting value (boolean) to restore on disable.
- * We save a backup of the user's setting to PaperWM settings (schema)
- * for safety (in case gnome terminates etc.).  This ensures original
- * user settings will be restored on next PaperWM disable.
- * @param key
- */
-let runtimeDisables = [];
-export function saveRuntimeDisable(schemaSettings, key, disableValue, backupSettings = gsettings) {
-    let origValue = schemaSettings.get_boolean(key);
-    schemaSettings.set_boolean(key, disableValue);
-
-    // save a backup copy to PaperWM settings (for restore)
-    let pkey = `restore-${key}`;
-
-    /**
-     * Now if paperwm settings has restore values, it means
-     * that they weren't previously restore properly (since on
-     * successful restore we clear the values).
-     */
-    if (backupSettings.get_string(pkey) === '') {
-        backupSettings.set_string(pkey, origValue.toString());
-    }
-
-    // we want to restore from PaperWM back settings (safer)
-    let restore = (targetSettings = schemaSettings, targetBackup = backupSettings) => {
-        let value = targetBackup.get_string(pkey);
-        // if value is empty, do nothing
-        if (value === '') {
-            return;
-        }
-
-        let bvalue = value === 'true';
-        targetSettings.set_boolean(key, bvalue);
-
-        // after restore, empty papermw saved value
-        targetBackup.set_string(pkey, '');
-    };
-
-    runtimeDisables.push(restore);
-}
-
-/**
- * PaperWM disables certain behaviours during runtime.
- * The user original settings are saved to PaperWM's settings (schema) for restoring
- * purposes (we save to PaperWM's setting just in gnome terminates before PaperWM can
- * restore the original user settings).  These settings are then restored on disable().
- */
-export function setupRuntimeDisables() {
-    runtimeDisables = [];
-    // Use short-lived Gio.Settings instances because delay() permanently enables
-    // delay_apply even after apply().
-    const mutterBatch = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
-    const backupBatch = new Gio.Settings({ settings_schema: gsettings.settings_schema });
-    mutterBatch.delay();
-    backupBatch.delay();
-
-    saveRuntimeDisable(mutterBatch, 'attach-modal-dialogs', false, backupBatch);
-    saveRuntimeDisable(mutterBatch, 'workspaces-only-on-primary', false, backupBatch);
-    saveRuntimeDisable(mutterBatch, 'edge-tiling', false, backupBatch);
-    saveRuntimeDisable(mutterBatch, 'auto-maximize', false, backupBatch);
-
-    backupBatch.apply();
-    mutterBatch.apply();
-}
-
-/**
- * Restores the runtime settings that were disabled when
- * PaperWM was enabled.
- */
-export function restoreRuntimeDisables() {
-    const mutterBatch = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
-    const backupBatch = new Gio.Settings({ settings_schema: gsettings.settings_schema });
-    mutterBatch.delay();
-    backupBatch.delay();
-
-    runtimeDisables.forEach(restore => {
-        restore(mutterBatch, backupBatch);
-    });
-
-    mutterBatch.apply();
-    backupBatch.apply();
-}
-
-/**
  * GNOME Shell 51 swipe trackers disabled while PapelWM handles touchpad gestures.
  */
 export let swipeTrackers; // exported
@@ -831,6 +637,16 @@ export function setupSwipeTrackers() {
         controls._workspacesDisplay._swipeTracker,
         Main.wm._workspaceAnimation._swipeTracker,
     ].filter(Boolean);
+}
+
+/**
+ * Enable or disable GNOME Shell's built-in 3-finger swipe trackers.
+ * @param {boolean} enabled
+ */
+export function setSwipeTrackersEnabled(enabled) {
+    swipeTrackers?.forEach(t => {
+        t.enabled = enabled;
+    });
 }
 
 let actions;

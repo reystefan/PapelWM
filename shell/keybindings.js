@@ -1,6 +1,4 @@
-import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
-import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -13,30 +11,56 @@ import * as App from '../tiling/app.js';
 import * as Scratch from '../tiling/scratch.js';
 import * as LiveAltTab from '../ui/liveAltTab.js';
 import * as Topbar from '../ui/topbar.js';
+import * as Registry from './keybindingsRegistry.js';
 
-let Seat = null;
+export {
+    asKeyHandler,
+    bindkey,
+    byId,
+    byMutterName,
+    devirtualizeMask,
+    disableAction,
+    enableAction,
+    getBoundActionId,
+    getKeybindings,
+    handleAccelerator,
+    idOf,
+    impliedOptions,
+    openNavigatorHandler,
+    rawMaskOfKeystr,
+    registerAction,
+    unbindkey,
+} from './keybindingsRegistry.js';
+
 let keybindSettings;
+let signals;
+
 export function enable(extension) {
-    Seat = global.stage.get_context().get_backend().get_default_seat();
     // restore previous keybinds (in case failed to restore last time, e.g. gnome crash etc)
     Settings.updateOverrides();
 
+    Registry.enable({
+        getSelectedSpace: () => Tiling.spaces.selectedSpace,
+        previewNavigate: (...args) => Navigator.preview_navigate(...args),
+    });
+
     keybindSettings = extension.getSettings(KEYBINDINGS_SCHEMA_ID);
+    signals = new Utils.Signals();
     setupActions(keybindSettings);
     signals.connect(global.display, 'accelerator-activated', (display, actionId, deviceId, timestamp) => {
-        handleAccelerator(display, actionId, deviceId, timestamp);
+        Registry.handleAccelerator(display, actionId, deviceId, timestamp);
     });
-    actions.forEach(enableAction);
+    Registry.enableAllActions();
     Settings.overrideConflicts();
 
-    let schemas = [...Settings.getConflictSettings(), keybindSettings];
+    const schemas = [...Settings.getConflictSettings(), keybindSettings];
     schemas.forEach(schema => {
         signals.connect(schema, 'changed', (settings, key) => {
             const numConflicts = Settings.conflictKeyChanged(settings, key);
             if (numConflicts > 0) {
                 Main.notifyError(
                     `PapelWM: overriding '${key}' keybind`,
-                    `this Gnome Keybind will be restored when PapelWM is disabled`);
+                    'this Gnome Keybind will be restored when PapelWM is disabled');
             }
         });
     });
@@ -45,33 +69,28 @@ export function enable(extension) {
 export function disable() {
     signals.destroy();
     signals = null;
-    actions.forEach(disableAction);
+    Registry.disable();
     Settings.restoreConflicts();
 
     keybindSettings = null;
-    Seat = null;
-    actions = null;
-    nameMap = null;
-    actionIdMap = null;
-    keycomboMap = null;
 }
 
 export function registerPaperAction(actionName, handler, flags) {
-    registerAction(
+    Registry.registerAction(
         actionName,
         handler,
         { settings: keybindSettings, mutterFlags: flags, activeInNavigator: true });
 }
 
 export function registerNavigatorAction(name, handler) {
-    registerAction(
+    Registry.registerAction(
         name,
         handler,
         { settings: keybindSettings, opensNavigator: true });
 }
 
 export function registerMinimapAction(name, handler) {
-    registerAction(
+    Registry.registerAction(
         name,
         handler,
         {
@@ -83,73 +102,65 @@ export function registerMinimapAction(name, handler) {
     );
 }
 
-
-let signals, actions, nameMap, actionIdMap, keycomboMap;
 export function setupActions(settings) {
-    signals = new Utils.Signals();
-    actions = [];
-    nameMap = {};     // mutter keybinding action name -> action
-    actionIdMap = {}; // actionID   -> action
-    keycomboMap = {}; // keycombo   -> action
-
     /* Initialize keybindings */
-    registerAction('live-alt-tab', LiveAltTab.liveAltTab, { settings });
-    registerAction('live-alt-tab-backward', LiveAltTab.liveAltTab,
+    Registry.registerAction('live-alt-tab', LiveAltTab.liveAltTab, { settings });
+    Registry.registerAction('live-alt-tab-backward', LiveAltTab.liveAltTab,
         { settings, mutterFlags: Meta.KeyBindingFlags.IS_REVERSED });
 
-    registerAction('live-alt-tab-scratch', LiveAltTab.liveAltTabScratch, { settings });
-    registerAction('live-alt-tab-scratch-backward', LiveAltTab.liveAltTabScratch,
+    Registry.registerAction('live-alt-tab-scratch', LiveAltTab.liveAltTabScratch, { settings });
+    Registry.registerAction('live-alt-tab-scratch-backward', LiveAltTab.liveAltTabScratch,
         { settings, mutterFlags: Meta.KeyBindingFlags.IS_REVERSED });
 
-    registerAction('move-monitor-right', () => {
+    Registry.registerAction('move-monitor-right', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, true);
     }, { settings });
-    registerAction('move-monitor-left', () => {
+    Registry.registerAction('move-monitor-left', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.LEFT, true);
     }, { settings });
-    registerAction('move-monitor-above', () => {
+    Registry.registerAction('move-monitor-above', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.UP, true);
     }, { settings });
-    registerAction('move-monitor-below', () => {
+    Registry.registerAction('move-monitor-below', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.DOWN, true);
     }, { settings });
 
-    registerAction('switch-monitor-right', () => {
+    Registry.registerAction('switch-monitor-right', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, false);
     }, { settings });
-    registerAction('switch-monitor-left', () => {
+    Registry.registerAction('switch-monitor-left', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.LEFT, false);
     }, { settings });
-    registerAction('switch-monitor-above', () => {
+    Registry.registerAction('switch-monitor-above', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.UP, false);
     }, { settings });
-    registerAction('switch-monitor-below', () => {
+    Registry.registerAction('switch-monitor-below', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.DOWN, false);
     }, { settings });
 
-    registerAction('move-space-monitor-right', () => {
+    Registry.registerAction('move-space-monitor-right', () => {
         Tiling.spaces.moveToMonitor(Meta.DisplayDirection.RIGHT, Meta.DisplayDirection.LEFT);
     }, { settings });
-    registerAction('move-space-monitor-left', () => {
+    Registry.registerAction('move-space-monitor-left', () => {
         Tiling.spaces.moveToMonitor(Meta.DisplayDirection.LEFT, Meta.DisplayDirection.RIGHT);
     }, { settings });
-    registerAction('move-space-monitor-above', () => {
+    Registry.registerAction('move-space-monitor-above', () => {
         Tiling.spaces.moveToMonitor(Meta.DisplayDirection.UP, Meta.DisplayDirection.DOWN);
     }, { settings });
-    registerAction('move-space-monitor-below', () => {
+    Registry.registerAction('move-space-monitor-below', () => {
         Tiling.spaces.moveToMonitor(Meta.DisplayDirection.DOWN, Meta.DisplayDirection.UP);
     }, { settings });
 
-    registerAction('swap-monitor-right', () => {
+    Registry.registerAction('swap-monitor-right', () => {
         Tiling.spaces.swapMonitor(Meta.DisplayDirection.RIGHT, Meta.DisplayDirection.LEFT);
     }, { settings });
-    registerAction('swap-monitor-left', () => {
+    Registry.registerAction('swap-monitor-left', () => {
         Tiling.spaces.swapMonitor(Meta.DisplayDirection.LEFT, Meta.DisplayDirection.RIGHT);
     }, { settings });
-    registerAction('swap-monitor-above', () => {
+    Registry.registerAction('swap-monitor-above', () => {
         Tiling.spaces.swapMonitor(Meta.DisplayDirection.UP, Meta.DisplayDirection.DOWN);
     }, { settings });
-    registerAction('swap-monitor-below', () => {
+    Registry.registerAction('swap-monitor-below', () => {
         Tiling.spaces.swapMonitor(Meta.DisplayDirection.DOWN, Meta.DisplayDirection.UP);
     }, { settings });
 
@@ -348,272 +359,4 @@ export function setupActions(settings) {
             }
             Tiling.resizeHandler(metaWindow);
         }, Meta.KeyBindingFlags.PER_WINDOW);
-}
-
-export function idOf(mutterName) {
-    let action = byMutterName(mutterName);
-    if (action) {
-        return action.id;
-    } else {
-        return Meta.KeyBindingAction.NONE;
-    }
-}
-
-export function byMutterName(name) {
-    return nameMap[name];
-}
-
-export function byId(mutterId) {
-    return actionIdMap[mutterId];
-}
-
-export function asKeyHandler(actionHandler) {
-    return (display, mw, evt, binding) => actionHandler(mw, Tiling.spaces.selectedSpace, { display, binding });
-}
-
-export function impliedOptions(options) {
-    options = options = Object.assign({ mutterFlags: Meta.KeyBindingFlags.NONE }, options);
-
-    if (options.opensMinimap)
-        options.opensNavigator = true;
-
-    if (options.opensNavigator)
-        options.activeInNavigator = true;
-
-    return options;
-}
-
-/**
- * handler: function(metaWindow, space, {binding, display, screen}) -> ignored
- * options: {
- *   opensMinimap:      true|false Start navigation and open the minimap
- *   opensNavigator:    true|false Start navigation (eg. Esc will restore selected space and window)
- *   activeInNavigator: true|false Action is available during navigation
- *   ...
- * }
- */
-export function registerAction(actionName, handler, options) {
-    options = impliedOptions(options);
-
-    const {
-        settings,
-        opensNavigator,
-    } = options;
-
-    let mutterName, keyHandler;
-    if (settings) {
-        Utils.assert(actionName, "Schema action must have a name");
-        mutterName = actionName;
-        keyHandler = opensNavigator
-            ? asKeyHandler(Navigator.preview_navigate)
-            : asKeyHandler(handler);
-    } else {
-        // actionId, mutterName and keyHandler will be set if/when the action is bound
-    }
-
-    const action = {
-        id: Meta.KeyBindingAction.NONE,
-        name: actionName,
-        mutterName,
-        keyHandler,
-        handler,
-        options,
-    };
-
-    actions.push(action);
-    if (actionName)
-        nameMap[actionName] = action;
-
-    return action;
-}
-
-/**
- * Bind a key to an action (possibly creating a new action)
- */
-export function bindkey(keystr, actionName = null, handler = null, options = {}) {
-    Utils.assert(!options.settings,
-        "Can only bind schemaless actions - change action's settings instead",
-        actionName);
-
-    let action = actionName && actions.find(a => a.name === actionName);
-    let keycombo = Settings.keystrToKeycombo(keystr);
-
-    if (!action) {
-        action = registerAction(actionName, handler, options);
-    } else {
-        let boundAction = keycomboMap[keycombo];
-        if (boundAction && boundAction !== action) {
-            console.debug("Rebinding", keystr, "to", actionName, "from", boundAction?.name);
-            disableAction(boundAction);
-        }
-
-        disableAction(action);
-
-        action.handler = handler;
-        action.options = impliedOptions(options);
-    }
-
-    action.keystr = keystr;
-    action.keycombo = keycombo;
-
-    if (enableAction(action) === Meta.KeyBindingAction.NONE) {
-        // Keybinding failed: try to supply a useful error message
-        let message;
-        let boundAction = keycomboMap[keycombo];
-        if (boundAction) {
-            message = `${keystr} already bound to papelwm action: ${boundAction.name}`;
-        } else {
-            let boundId = getBoundActionId(keystr);
-            if (boundId !== Meta.KeyBindingAction.NONE) {
-                let builtInAction =
-                    Object.entries(Meta.KeyBindingAction).find(([_name, id]) => id === boundId);
-                if (builtInAction) {
-                    message = `${keystr} already bound to built-in action: ${builtInAction[0]}`;
-                } else {
-                    message = `${keystr} already bound to unknown action with id: ${boundId}`;
-                }
-            }
-        }
-
-        if (!message) {
-            message = "Usually caused by the binding already being taken, but could not identify which action";
-        }
-
-        Main.notifyError(
-            "PapelWM: Could not enable keybinding",
-            `Tried to bind ${keystr} to ${actionName}\n${message}`);
-    }
-
-    return action.id;
-}
-
-export function unbindkey(actionIdOrKeystr) {
-    let actionId;
-    if (typeof  actionIdOrKeystr === "string") {
-        const action = keycomboMap[Settings.keystrToKeycombo(actionIdOrKeystr)];
-        actionId = action && action.id;
-    } else {
-        actionId = actionIdOrKeystr;
-    }
-
-    disableAction(actionIdMap[actionId]);
-}
-
-export function devirtualizeMask(gdkVirtualMask) {
-    const seat = Seat ?? global.stage.get_context().get_backend().get_default_seat();
-    const keymap = seat.get_keymap();
-    let [success, rawMask] = keymap.map_virtual_modifiers(gdkVirtualMask);
-    if (!success)
-        throw new Error(`Couldn't devirtualize mask ${gdkVirtualMask}`);
-    return rawMask;
-}
-
-export function rawMaskOfKeystr(keystr) {
-    let [, , mask] = Settings.accelerator_parse(keystr);
-    return devirtualizeMask(mask);
-}
-
-export function openNavigatorHandler(actionName, keystr) {
-    const mask = rawMaskOfKeystr(keystr) & 0xff;
-
-    const binding = {
-        get_name: () => actionName,
-        get_mask: () => mask,
-        is_reversed: () => false,
-    };
-    return function(display, screen, metaWindow) {
-        return Navigator.preview_navigate(
-            metaWindow, null, { screen, display, binding });
-    };
-}
-
-export function getBoundActionId(keystr) {
-    let [, keycodes, mask] = Settings.accelerator_parse(keystr);
-    if (keycodes.length > 1) {
-        throw new Error(`Multiple keycodes ${keycodes} ${keystr}`);
-    }
-    const rawMask = devirtualizeMask(mask);
-    return global.display.get_keybinding_action(keycodes[0], rawMask);
-}
-
-export function handleAccelerator(display, actionId, _deviceId, _timestamp) {
-    const action = actionIdMap[actionId];
-    if (action) {
-        console.debug("#keybindings", "Schemaless keybinding activated",
-            actionId, action.name);
-        action.keyHandler(display, display.focus_window);
-    }
-}
-
-export function disableAction(action) {
-    if (action.id === Meta.KeyBindingAction.NONE) {
-        return;
-    }
-
-    const oldId = action.id;
-    if (action.options.settings) {
-        Main.wm.removeKeybinding(action.mutterName);
-        action.id = Meta.KeyBindingAction.NONE;
-        delete actionIdMap[oldId];
-    } else {
-        global.display.ungrab_accelerator(action.id);
-        action.id = Meta.KeyBindingAction.NONE;
-
-        delete nameMap[action.mutterName];
-        delete actionIdMap[oldId];
-        delete keycomboMap[action.keycombo];
-
-        action.mutterName = undefined;
-    }
-}
-
-export function enableAction(action) {
-    if (action.id !== Meta.KeyBindingAction.NONE)
-        return action.id; // Already enabled (happens on enable right after init)
-
-    if (action.options.settings) {
-        let actionId = Main.wm.addKeybinding(
-            action.mutterName,
-            action.options.settings,
-            action.options.mutterFlags || Meta.KeyBindingFlags.NONE,
-            Shell.ActionMode.NORMAL,
-            action.keyHandler);
-
-        if (actionId !== Meta.KeyBindingAction.NONE) {
-            action.id = actionId;
-            actionIdMap[actionId] = action;
-        } else {
-            console.warn("Could not enable action", action.name);
-        }
-    } else {
-        if (keycomboMap[action.keycombo]) {
-            console.warn("Other action bound to", action.keystr, keycomboMap[action.keycombo].name);
-            return Meta.KeyBindingAction.NONE;
-        }
-
-        let actionId = Utils.grab_accelerator(action.keystr);
-        if (actionId === Meta.KeyBindingAction.NONE) {
-            console.warn("Failed to grab. Binding probably already taken");
-            return Meta.KeyBindingAction.NONE;
-        }
-
-        let mutterName = Meta.external_binding_name_for_action(actionId);
-
-        action.id = actionId;
-        action.mutterName = mutterName;
-
-        actionIdMap[actionId] = action;
-        keycomboMap[action.keycombo] = action;
-        nameMap[mutterName] = action;
-
-        if (action.options.opensNavigator) {
-            action.keyHandler = openNavigatorHandler(mutterName, action.keystr);
-        } else {
-            action.keyHandler = asKeyHandler(action.handler);
-        }
-
-        Main.wm.allowKeybinding(action.mutterName, Shell.ActionMode.ALL);
-
-        return action.id;
-    }
 }

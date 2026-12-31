@@ -14,6 +14,7 @@ import * as BlurCompat from './core/blurCompat.js';
 import * as WindowStabilizer from './core/windowStabilizer.js';
 import { CONFIG_DIR_NAME } from './shared/schema.js';
 import * as Settings from './shared/settings.js';
+import * as OverrideRegistry from './shell/overrideRegistry.js';
 import * as Patches from './shell/patches.js';
 import * as Gestures from './shell/gestures.js';
 import * as Keybindings from './shell/keybindings.js';
@@ -67,7 +68,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class PapelWM extends Extension {
     modules = [
-        PointerWarp, Settings, WindowState, BlurCompat, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
+        PointerWarp, Settings, WindowState, BlurCompat, OverrideRegistry, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
         Background, Tiling, Topbar, App, Grab, OverviewDnd,
     ];
@@ -127,10 +128,31 @@ export default class PapelWM extends Extension {
             isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
             unmakeScratch: metaWindow => Scratch.unmakeScratch(metaWindow),
             registerOverridePrototype: (cls, name, override, scope) =>
-                Patches.registerOverridePrototype(cls, name, override, scope),
-            enableOverride: (proto, name) => Patches.enableOverride(proto, name),
-            getSavedPrototype: (cls, name) => Patches.getSavedPrototype(cls, name),
-            unregisterScope: scope => Patches.unregisterScope(scope),
+                OverrideRegistry.registerOverridePrototype(cls, name, override, scope),
+            enableOverride: (proto, name) => OverrideRegistry.enableOverride(proto, name),
+            getSavedPrototype: (cls, name) => OverrideRegistry.getSavedPrototype(cls, name),
+            unregisterScope: scope => OverrideRegistry.unregisterScope(scope),
+        });
+
+        Gestures.setHost({
+            setSwipeTrackersEnabled: enabled => Patches.setSwipeTrackersEnabled(enabled),
+            getSpaces: () => Tiling.spaces,
+            isInPreview: () => Boolean(Tiling.inPreview),
+            updateSelection: (space, metaWindow) => Tiling.updateSelection(space, metaWindow),
+            ensuredX: (metaWindow, space) => Tiling.ensuredX(metaWindow, space),
+            moveTo: (space, metaWindow, options) => Tiling.move_to(space, metaWindow, options),
+            getNavigator: () => Navigator.getNavigator(),
+        });
+
+        Topbar.setHost({
+            getSpaces: () => Tiling.spaces,
+            isInPreview: () => Boolean(Tiling.inPreview),
+            focusWindow: metaWindow => Tiling.focus_handler(metaWindow),
+            cycleWorkspaceSettings: dir => Tiling.cycleWorkspaceSettings(dir),
+            switchToNextFocusMode: () => Tiling.switchToNextFocusMode(),
+            isScratchWindow: metaWindow => Scratch.isScratchWindow(metaWindow),
+            isNavigating: () => Boolean(Navigator.navigating),
+            finishNavigation: () => Navigator.getNavigator().finish(),
         });
 
         BlurCompat.setHost({

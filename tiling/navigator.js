@@ -10,7 +10,7 @@ import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as Tiling from './tiling.js';
 import * as Scratch from './scratch.js';
-import * as Keybindings from '../shell/keybindings.js';
+import * as KeybindingsRegistry from '../shell/keybindingsRegistry.js';
 import * as Topbar from '../ui/topbar.js';
 import * as Minimap from '../ui/minimap.js';
 
@@ -137,7 +137,7 @@ class ActionDispatcher {
         this._modifierMask = primaryModifier(mask);
         this.navigator = getNavigator();
         Topbar.fixTopBar();
-        let actionId = Keybindings.idOf(binding);
+        let actionId = KeybindingsRegistry.idOf(binding);
         if (actionId === Meta.KeyBindingAction.NONE) {
             try {
                 // Check for built-in actions
@@ -237,14 +237,14 @@ class ActionDispatcher {
             event.get_key_code(),
             event.get_state()
         );
-        const actionName = Keybindings.byId(actionId)?.name ?? null;
+        const actionName = KeybindingsRegistry.byId(actionId)?.name ?? null;
         for (const callback of [...this.keyReleaseCallbacks])
             callback(event, actionName);
         return Clutter.EVENT_STOP;
     }
 
     _doAction(mutterActionId) {
-        let action = Keybindings.byId(mutterActionId);
+        let action = KeybindingsRegistry.byId(mutterActionId);
         let space = Tiling.spaces.selectedSpace;
         let metaWindow = space.selectedWindow;
         const nav = getNavigator();

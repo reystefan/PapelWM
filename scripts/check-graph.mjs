@@ -21,16 +21,16 @@ const EXCLUDED_DIRS = new Set([
     'node_modules',
 ]);
 
-// Baseline of cyclic dependencies (Tarjan SCC), tightened in Phase 3 after removing imports.js.
+// Baseline of cyclic dependencies (Tarjan SCC), tightened in Phase 10 after breaking shell/ and topbar cycles.
 // Ratchet policy: counts may decrease, never increase.
 const CYCLE_BASELINE = Object.freeze({
     maxSccs: 1,
-    maxNodes: 11,
-    maxEdges: 38,
+    maxNodes: 5,
+    maxEdges: 13,
 });
 
 // Refactored/new module directories must remain strictly acyclic (0 SCC participation).
-const PROTECTED_PREFIXES = ['niri/', 'overview/', 'core/', 'shared/', 'prefs/'];
+const PROTECTED_PREFIXES = ['niri/', 'overview/', 'core/', 'shared/', 'prefs/', 'shell/'];
 
 // Soft line-count warning for runtime JS modules to flag truly oversized monoliths.
 const FILE_LINE_WARNING_THRESHOLD = 1200;

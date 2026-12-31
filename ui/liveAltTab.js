@@ -6,10 +6,9 @@ import GObject from 'gi://GObject';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
 
-import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
-import * as Keybindings from '../shell/keybindings.js';
+import * as KeybindingsRegistry from '../shell/keybindingsRegistry.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';
 
@@ -156,16 +155,16 @@ export const LiveAltTab = GObject.registerClass({
             case Meta.KeyBindingAction.SWITCH_APPLICATIONS_BACKWARD:
                 mutterActionId = Meta.KeyBindingAction.SWITCH_WINDOWS_BACKWARD;
                 break;
-            case Keybindings.idOf('live-alt-tab'):
+            case KeybindingsRegistry.idOf('live-alt-tab'):
                 mutterActionId = Meta.KeyBindingAction.SWITCH_WINDOWS;
                 break;
-            case Keybindings.idOf('live-alt-tab-backward'):
+            case KeybindingsRegistry.idOf('live-alt-tab-backward'):
                 mutterActionId = Meta.KeyBindingAction.SWITCH_WINDOWS_BACKWARD;
                 break;
-            case Keybindings.idOf('live-alt-tab-scratch'):
+            case KeybindingsRegistry.idOf('live-alt-tab-scratch'):
                 mutterActionId = Meta.KeyBindingAction.SWITCH_WINDOWS;
                 break;
-            case Keybindings.idOf('live-alt-tab-scratch-backward'):
+            case KeybindingsRegistry.idOf('live-alt-tab-scratch-backward'):
                 mutterActionId = Meta.KeyBindingAction.SWITCH_WINDOWS_BACKWARD;
                 break;
             }

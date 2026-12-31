@@ -11,14 +11,23 @@ import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { NIRI_PRESETS } from '../niri/animator.js';
-import * as Patches from './patches.js';
-import * as Tiling from '../tiling/tiling.js';
-import * as Navigator from '../tiling/navigator.js';
+import { StackPositions } from '../tiling/constants.js';
 
 const DIRECTIONS = {
     Horizontal: true,
     Vertical: false,
 };
+
+let host = null;
+
+/**
+ * Inject runtime host callbacks so `shell/gestures.js` stays acyclic from
+ * `shell/patches.js`, `tiling/tiling.js`, and `tiling/navigator.js`.
+ * @param {object|null} callbacks
+ */
+export function setHost(callbacks) {
+    host = callbacks;
+}
 
 let vy, time, vState, navigator, direction, signals;
 let handoffToOverview = false;
@@ -97,7 +106,7 @@ export function enable(extension) {
             natural = touchpadSettings.get_boolean("natural-scroll") ? 1 : -1;
             direction = undefined;
             handoffToOverview = false;
-            const nextNavigator = Navigator.getNavigator();
+            const nextNavigator = host.getNavigator();
             if (navigator && navigator !== nextNavigator) {
                 signals.disconnect(navigator);
             }
@@ -142,8 +151,8 @@ export function enable(extension) {
                 }
 
                 let dir_y = -dy * natural * Settings.prefs.swipe_sensitivity[1];
-                // if not Tiling.inPreview and swipe is UP => propagate event to overview
-                if (!Tiling.inPreview && dir_y > 0) {
+                // if not inPreview and swipe is UP => propagate event to overview
+                if (!host.isInPreview() && dir_y > 0) {
                     // enable swipe trackers which enables 3-finger up overview
                     swipeTrackersEnable();
                     handoffToOverview = true;
@@ -235,6 +244,7 @@ export function disable() {
     dxs = [];
     dts = [];
     start = undefined;
+    host = null;
 }
 
 export function gestureEnabled() {
@@ -334,7 +344,7 @@ export function horizontalTouchScroll(_actor, event) {
         start = this.targetX;
         this.hState = Clutter.TouchpadGesturePhase.UPDATE;
         Easer.removeEase(this.cloneContainer);
-        navigator = Navigator.getNavigator();
+        navigator = host.getNavigator();
         direction = DIRECTIONS.Horizontal;
         update(this, 0, event.get_time());
         return Clutter.EVENT_PROPAGATE;
@@ -417,7 +427,7 @@ export function update(space, dx, t) {
     space.targetX = target;
     const selected = findTargetWindow(space, start - space.targetX > 0);
     space.targetX = space.cloneContainer.x;
-    Tiling.updateSelection(space, selected);
+    host.updateSelection(space, selected);
     space.selectedWindow = selected;
     space.emit('select');
 
@@ -472,13 +482,13 @@ export function done(space, event = null) {
     space.targetX = Math.round(target);
     const selected = last || first || findTargetWindow(space, start - target > 0);
     delete selected.lastFrame; // Invalidate frame information
-    let x = Tiling.ensuredX(selected, space);
+    let x = host.ensuredX(selected, space);
 
-    Tiling.updateSelection(space, selected);
+    host.updateSelection(space, selected);
     space.selectedWindow = selected;
     space.emit('select');
     gliding = true;
-    Tiling.move_to(space, selected, {
+    host.moveTo(space, selected, {
         x,
         force: true,
         animate: true,
@@ -488,8 +498,8 @@ export function done(space, event = null) {
             gliding = false;
         },
         callback: () => {
-            if (!Tiling.inPreview)
-                Navigator.getNavigator().finish();
+            if (!host?.isInPreview())
+                host?.getNavigator().finish();
         },
     });
 }
@@ -564,16 +574,16 @@ export function findTargetWindow(space, direction) {
 
 let transition = 'easeOutQuad';
 export function updateVertical(dy, t) {
+    const spaces = host.getSpaces();
     // if here then initiate workspace stack (for tiling inPreview show)
-    if (!Tiling.inPreview) {
-        Tiling.spaces.initWorkspaceStack();
+    if (!host.isInPreview()) {
+        spaces.initWorkspaceStack();
     }
 
-    let selected = Tiling.spaces.selectedSpace;
+    let selected = spaces.selectedSpace;
     let monitor = navigator.monitor;
     let v = dy / (t - time);
     time = t;
-    const StackPositions = Tiling.StackPositions;
     if (dy > 0 &&
         selected !== navigator.from &&
         (selected.actor.y - dy < StackPositions.up * monitor.height)
@@ -581,8 +591,8 @@ export function updateVertical(dy, t) {
         dy = 0;
         vy = 1;
         selected.actor.y = StackPositions.up * selected.height;
-        Tiling.spaces.selectStackSpace(Meta.MotionDirection.UP, false, transition);
-        selected = Tiling.spaces.selectedSpace;
+        spaces.selectStackSpace(Meta.MotionDirection.UP, false, transition);
+        selected = spaces.selectedSpace;
         Easer.removeEase(selected.actor);
         Easer.addEase(selected.actor, {
             scale_x: 0.9, scale_y: 0.9, time:
@@ -593,8 +603,8 @@ export function updateVertical(dy, t) {
         dy = 0;
         vy = -1;
         selected.actor.y = StackPositions.down * selected.height;
-        Tiling.spaces.selectStackSpace(Meta.MotionDirection.DOWN, false, transition);
-        selected = Tiling.spaces.selectedSpace;
+        spaces.selectStackSpace(Meta.MotionDirection.DOWN, false, transition);
+        selected = spaces.selectedSpace;
         Easer.removeEase(selected.actor);
         Easer.addEase(selected.actor, {
             scale_x: 0.9, scale_y: 0.9, time:
@@ -618,7 +628,8 @@ let endVerticalTimeout;
 export function endVertical() {
     let test = vy > 0 ? () => vy < 0 : () => vy > 0;
     let glide = () => {
-        if (!Tiling.spaces || !navigator || vState < Clutter.TouchpadGesturePhase.END) {
+        const spaces = host?.getSpaces();
+        if (!spaces || !navigator || vState < Clutter.TouchpadGesturePhase.END) {
             endVerticalTimeout = null;
             return GLib.SOURCE_REMOVE;
         }
@@ -628,7 +639,7 @@ export function endVertical() {
             return GLib.SOURCE_REMOVE;
         }
 
-        let selected = Tiling.spaces.selectedSpace;
+        let selected = spaces.selectedSpace;
         let y = selected.actor.y;
         if (selected === navigator.from && y <= 0.1 * selected.height) {
             navigator.finish();
@@ -665,6 +676,6 @@ export function endVertical() {
  * @param {Boolean} option
  */
 export function swipeTrackersEnable(option) {
-    let enable = option ?? true;
-    Patches.swipeTrackers.forEach(t => t.enabled = enable);
+    const enable = option ?? true;
+    host?.setSwipeTrackersEnabled(enable);
 }

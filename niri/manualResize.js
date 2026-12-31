@@ -1,32 +1,34 @@
 import Clutter from 'gi://Clutter';
-import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../shared/settings.js';
-import { getMonitorScaleFactor } from '../shared/lib.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
 import { NIRI_PRESETS } from './math.js';
-import { isResizeCommitReady, shouldIgnoreLayoutResize } from './resizeMath.js';
+import { isAnimatedResizeDelta, shouldIgnoreLayoutResize } from './resizeMath.js';
 import { createGnomeResizeBackend } from './resizeGnomeBackend.js';
-import { driver as NiriDriver, animationsAllowed } from './driver.js';
+import { animationsAllowed } from './driver.js';
+import {
+    MIN_ANIMATED_RESIZE_PX,
+    applyPrevSnapshotMetrics,
+    armPendingCommit,
+    armPendingRetargetCommit,
+    captureWindowSnapshot,
+    completeInitialCommit,
+    completeRetargetCommit,
+    connectResizeLifecycleSignals,
+    connectSessionSignal,
+    createResizeSessionState,
+    markObjectDestroyed,
+    retargetResizeSession,
+    setBufferEventListener,
+    startResizeSessionSprings,
+    syncResizeFrameUi,
+    teardownResizeSession,
+} from './resizeSession.js';
 
-/**
- * Strategy backend contract for pluggable resize visualizers.
- *
- * Each backend lives isolated in its own module under `niri/`, installs no
- * global Mutter hooks, and stores all per-window state on `ctx.backendState`.
- *
- * @typedef {object} ResizeBackend
- * @property {string} id Unique backend identifier (e.g. `'gnome'`, `'niri'`).
- * @property {(ctx: object) => void} create Initialize actors inside `ctx.overlay` and set `ctx.backendState`.
- * @property {(ctx: object) => void} onBufferReady Called once when the first client commit arrives (or deadline fires).
- * @property {(ctx: object) => void} onBufferUpdated Called on subsequent `size-changed`/`damaged` metric updates.
- * @property {(ctx: object) => void} onRetarget Called when a resize is interrupted and retargeted in-place.
- * @property {(ctx: object, curW: number, curH: number, clampedProgress: number) => void} update Per-frame visual update driven by spring tracks.
- * @property {(ctx: object) => void} destroy Synchronous unconditional cleanup (must release backend resources even if `ctx.overlayDestroyed` is true).
- */
+export { captureWindowSnapshot } from './resizeSession.js';
 
 export const DEFAULT_RESIZE_BACKEND = 'gnome';
 
@@ -34,14 +36,20 @@ const BACKEND_FACTORIES = new Map([
     ['gnome', createGnomeResizeBackend],
 ]);
 
-const MIN_ANIMATED_RESIZE_PX = 10;
-const RESIZE_BUFFER_WAIT_MS = 120;
+const PROP_W = '_niri_resize_w';
+const PROP_H = '_niri_resize_h';
+const PROP_X = '_niri_resize_x';
+const PROP_Y = '_niri_resize_y';
 
 let activeResizes = null;
 let bridge = null;
 let overviewShowingId = 0;
 let activeBackendId = DEFAULT_RESIZE_BACKEND;
 let activeBackend = null;
+
+function isStateAlive(state) {
+    return activeResizes?.get(state.metaWindow) === state;
+}
 
 /**
  * Return the list of registered resize backend identifiers.
@@ -81,84 +89,6 @@ export function setResizeBackend(backendId) {
     activeBackendId = resolvedId;
     activeBackend = BACKEND_FACTORIES.get(resolvedId)();
     return activeBackendId;
-}
-
-/**
- * Capture an immutable GPU texture snapshot of a stage-attached Meta.WindowActor
- * when mapped directly or while represented by its mapped live Clutter.Clone
- * or Overview WindowPreview container.
- * @param {Meta.WindowActor} actor
- * @param {Clutter.Actor|null} [clone]
- * @param {Clutter.Actor|null} [mappedProxy]
- * @returns {Clutter.Actor|null}
- */
-export function captureWindowSnapshot(actor, clone = null, mappedProxy = null) {
-    if (!actor || actor.is_destroyed() || actor.get_stage() === null)
-        return null;
-    if (actor.width <= 0 || actor.height <= 0)
-        return null;
-
-    const cloneMapped = Boolean(
-        clone && clone.cloneActor &&
-        clone.cloneActor.mapped &&
-        clone.cloneActor.source === actor
-    );
-    const proxyMapped = Boolean(mappedProxy && mappedProxy.mapped);
-    if (!actor.mapped && !cloneMapped && !proxyMapped)
-        return null;
-
-    let content = null;
-    try {
-        content = actor.paint_to_content(null);
-    } catch (e) {
-        return null;
-    }
-    if (!content)
-        return null;
-
-    const metaWindow = actor.get_meta_window();
-    if (!metaWindow)
-        return null;
-
-    const frame = metaWindow.get_frame_rect();
-    const buffer = metaWindow.get_buffer_rect();
-
-    return new Clutter.Actor({
-        content,
-        x: buffer.x - frame.x,
-        y: buffer.y - frame.y,
-        width: buffer.width,
-        height: buffer.height,
-        reactive: false,
-    });
-}
-
-/**
- * Disconnect and clear tracked signal connections for a resize state,
- * skipping actors that have already been destroyed.
- * @param {object} state
- */
-function disconnectStateSignals(state) {
-    for (const [obj, id] of state.signalIds) {
-        if (obj === state.actor && (state.actorDestroyed || obj.is_destroyed()))
-            continue;
-        if (obj === state.clone && state.cloneDestroyed)
-            continue;
-        if (obj === state.overlay && state.overlayDestroyed)
-            continue;
-        if (obj === state.floatingBackdrop && state.floatingBackdropDestroyed)
-            continue;
-        obj.disconnect(id);
-    }
-    state.signalIds.length = 0;
-}
-
-function clearWaitTimer(state) {
-    if (!state.waitTimerId)
-        return;
-    const waitTimerId = state.waitTimerId;
-    state.waitTimerId = 0;
-    GLib.Source.remove(waitTimerId);
 }
 
 function syncHasBlurBackdrop(state) {
@@ -205,61 +135,26 @@ export function syncOverlaySelection(clone, metaWindow, w, h) {
     BlurCompat.syncBackdropSize(metaWindow, w, h);
 }
 
-/**
- * Refresh next-buffer frame/buffer sizes and CSD offsets from current window rects.
- * Returns `true` when any metric changed.
- * @param {object} state
- * @returns {boolean}
- */
-function syncNextBufferMetrics(state) {
-    if (state.overlayDestroyed || !state.actor || state.actor.is_destroyed())
-        return false;
-
-    const curFrame = state.metaWindow.get_frame_rect();
-    const curBuf = state.metaWindow.get_buffer_rect();
-    const nextFrameW = Math.max(1, curFrame.width);
-    const nextFrameH = Math.max(1, curFrame.height);
-    const nextBufW = Math.max(1, curBuf.width);
-    const nextBufH = Math.max(1, curBuf.height);
-    const nextCsdOffsetX = curBuf.x - curFrame.x;
-    const nextCsdOffsetY = curBuf.y - curFrame.y;
-
-    const changed =
-        nextFrameW !== state.nextFrameW ||
-        nextFrameH !== state.nextFrameH ||
-        nextBufW !== state.nextBufW ||
-        nextBufH !== state.nextBufH ||
-        nextCsdOffsetX !== state.nextCsdOffsetX ||
-        nextCsdOffsetY !== state.nextCsdOffsetY;
-
-    state.nextFrameW = nextFrameW;
-    state.nextFrameH = nextFrameH;
-    state.nextBufW = nextBufW;
-    state.nextBufH = nextBufH;
-    state.nextCsdOffsetX = nextCsdOffsetX;
-    state.nextCsdOffsetY = nextCsdOffsetY;
-
-    return changed;
-}
-
-/**
- * Update overlay chrome/backdrop dimensions and delegate visual updates to the active backend.
- * @param {object} state
- * @param {number} clampedProgress
- */
 function syncFrameUi(state, clampedProgress) {
-    if (state.overlayDestroyed)
-        return;
-
-    state.lastClampedProgress = clampedProgress;
-    state.overlay.set_size(state.curW, state.curH);
-    if (state.isTiled)
-        syncOverlaySelection(state.metaWindow.clone, state.metaWindow, state.curW, state.curH);
-    else if (state.floatingBackdrop && !state.floatingBackdropDestroyed)
-        BlurCompat.syncOverlayBackdropSize(state.floatingBackdrop, state.curW, state.curH);
-
-    syncHasBlurBackdrop(state);
-    state.backend.update(state, state.curW, state.curH, clampedProgress);
+    syncResizeFrameUi(state, clampedProgress, {
+        beforeUpdate: current => {
+            if (current.isTiled) {
+                syncOverlaySelection(
+                    current.metaWindow.clone,
+                    current.metaWindow,
+                    current.curW,
+                    current.curH
+                );
+            } else if (current.floatingBackdrop && !current.floatingBackdropDestroyed) {
+                BlurCompat.syncOverlayBackdropSize(
+                    current.floatingBackdrop,
+                    current.curW,
+                    current.curH
+                );
+            }
+            syncHasBlurBackdrop(current);
+        },
+    });
 }
 
 /**
@@ -268,7 +163,11 @@ function syncFrameUi(state, clampedProgress) {
  * @param {boolean} [showRealWindow]
  * @param {object} [options]
  */
-export function finishResizeState(metaWindow, showRealWindow = true, { fromDisable = false, skipCloneRestore = false } = {}) {
+export function finishResizeState(
+    metaWindow,
+    showRealWindow = true,
+    { fromDisable = false, skipCloneRestore = false } = {}
+) {
     const state = activeResizes?.get(metaWindow);
     if (!state)
         return;
@@ -276,21 +175,8 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
     activeResizes.delete(metaWindow);
     WindowState.setResizing(metaWindow, false);
 
-    clearWaitTimer(state);
-    disconnectStateSignals(state);
+    teardownResizeSession(state);
 
-    // Always tear down backend state first so cleanup invariants run
-    // unconditionally on every exit path, even when overlay is already destroyed.
-    state.backend.destroy(state);
-
-    if (!state.overlayDestroyed) {
-        NiriDriver.cancelActor(state.overlay);
-        state.overlayDestroyed = true;
-        const parent = state.overlay.get_parent();
-        if (parent)
-            parent.remove_child(state.overlay);
-        state.overlay.destroy();
-    }
     if (!showRealWindow || fromDisable || !state.isTiled)
         BlurCompat.deactivateBackdrop(metaWindow);
 
@@ -307,69 +193,76 @@ export function finishResizeState(metaWindow, showRealWindow = true, { fromDisab
         bridge?.showWindow(metaWindow);
     }
 
-    if (showRealWindow && !WindowState.isUnmanaging(metaWindow) && state.actor && !state.actor.is_destroyed()) {
-        if (fromDisable) {
-            if (!metaWindow.minimized &&
-                (metaWindow.is_on_all_workspaces() ||
-                 Boolean(bridge?.isActiveWorkspace(metaWindow.get_workspace())))) {
-                bridge?.showWindow(metaWindow);
-            }
-            return;
+    if (!showRealWindow || WindowState.isUnmanaging(metaWindow) ||
+        !state.actor || state.actor.is_destroyed()) {
+        return;
+    }
+
+    if (fromDisable) {
+        if (!metaWindow.minimized &&
+            (metaWindow.is_on_all_workspaces() ||
+             Boolean(bridge?.isActiveWorkspace(metaWindow.get_workspace())))) {
+            bridge?.showWindow(metaWindow);
         }
+        return;
+    }
 
-        const wasFullscreenLocked = Boolean(metaWindow._fullscreen_lock);
-        if (!metaWindow.fullscreen) {
-            if (wasFullscreenLocked)
-                state.space?.enableWindowPositionBar();
-            delete metaWindow._fullscreen_lock;
+    const wasFullscreenLocked = Boolean(metaWindow._fullscreen_lock);
+    if (!metaWindow.fullscreen) {
+        if (wasFullscreenLocked)
+            state.space?.enableWindowPositionBar();
+        delete metaWindow._fullscreen_lock;
+    }
+
+    const actual = metaWindow.get_frame_rect();
+    const sizeMismatch = Math.abs(actual.width - state.targetW) > 1 ||
+        Math.abs(actual.height - state.targetH) > 1;
+
+    if (state.fromLayout && sizeMismatch) {
+        // Preserve the requested layout target so clients that clamp or reject
+        // a sibling resize do not re-trigger an infinite layout animation loop.
+        metaWindow._targetWidth = state.targetW;
+        metaWindow._targetHeight = state.targetH;
+        if (state.space?.monitor &&
+            state.startMonitorIndex === state.space.monitor.index &&
+            metaWindow.get_monitor() === state.space.monitor.index) {
+            metaWindow._clampedLayoutSize = {
+                monitorIndex: state.space.monitor.index,
+                width: state.targetW,
+                height: state.targetH,
+            };
         }
-
-        const actual = metaWindow.get_frame_rect();
-        const sizeMismatch = Math.abs(actual.width - state.targetW) > 1 ||
-            Math.abs(actual.height - state.targetH) > 1;
-
-        if (state.fromLayout && sizeMismatch) {
-            // Preserve the requested layout target so clients that clamp or reject
-            // a sibling resize do not re-trigger an infinite layout animation loop.
-            metaWindow._targetWidth = state.targetW;
-            metaWindow._targetHeight = state.targetH;
-            if (state.space?.monitor &&
-                state.startMonitorIndex === state.space.monitor.index &&
-                metaWindow.get_monitor() === state.space.monitor.index) {
-                metaWindow._clampedLayoutSize = {
-                    monitorIndex: state.space.monitor.index,
-                    width: state.targetW,
-                    height: state.targetH,
-                };
-            }
-            if (!metaWindow.fullscreen && !wasFullscreenLocked)
-                bridge?.saveFullscreenFrame(metaWindow, true);
-
-            if (state.space && state.space.indexOf(metaWindow) !== -1) {
-                if (actual.width !== state.startW || actual.height !== state.startH)
-                    state.space.layout(true, { preset: NIRI_PRESETS.windowResize, animateResizes: false });
-                state.space.moveDone();
-            } else {
-                bridge?.showWindow(metaWindow);
-            }
-            return;
-        }
-
-        delete metaWindow._clampedLayoutSize;
-
-        const isTiled = Boolean(state.space && state.space.indexOf(metaWindow) !== -1);
-        metaWindow._targetWidth = actual.width;
-        metaWindow._targetHeight = actual.height;
         if (!metaWindow.fullscreen && !wasFullscreenLocked)
-            bridge?.saveFullscreenFrame(metaWindow, isTiled);
+            bridge?.saveFullscreenFrame(metaWindow, true);
 
-        if (isTiled) {
-            if (sizeMismatch)
-                state.space.layout(true, { preset: NIRI_PRESETS.windowResize });
+        if (state.space && state.space.indexOf(metaWindow) !== -1) {
+            if (actual.width !== state.startW || actual.height !== state.startH) {
+                state.space.layout(true, {
+                    preset: NIRI_PRESETS.windowResize,
+                    animateResizes: false,
+                });
+            }
             state.space.moveDone();
         } else {
             bridge?.showWindow(metaWindow);
         }
+        return;
+    }
+
+    delete metaWindow._clampedLayoutSize;
+
+    const isTiled = Boolean(state.space && state.space.indexOf(metaWindow) !== -1);
+    metaWindow._targetWidth = actual.width;
+    metaWindow._targetHeight = actual.height;
+    if (!metaWindow.fullscreen && !wasFullscreenLocked)
+        bridge?.saveFullscreenFrame(metaWindow, isTiled);
+
+    if (isTiled) {
+        if (sizeMismatch)
+            state.space.layout(true, { preset: NIRI_PRESETS.windowResize });
+        state.space.moveDone();
+    } else {
+        bridge?.showWindow(metaWindow);
     }
 }
 
@@ -380,7 +273,9 @@ function ensureWindowOnSpaceMonitor(metaWindow, space) {
         metaWindow.move_to_monitor(space.monitor.index);
 }
 
-function runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout) {
+function runDirectResizeFallback(
+    metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout
+) {
     if (activeResizes?.has(metaWindow))
         finishResizeState(metaWindow, true);
     if (fromLayout) {
@@ -419,14 +314,22 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
 
     const existing = activeResizes?.get(metaWindow) ?? null;
     if (fromLayout && existing && !existing.overlayDestroyed &&
-        shouldIgnoreLayoutResize(existing.targetW, existing.targetH, clampedW, clampedH, MIN_ANIMATED_RESIZE_PX)) {
+        shouldIgnoreLayoutResize(
+            existing.targetW,
+            existing.targetH,
+            clampedW,
+            clampedH,
+            MIN_ANIMATED_RESIZE_PX
+        )) {
         return { eligible: false, alreadyActive: true };
     }
 
     const isTiled = Boolean(space && space.indexOf(metaWindow) !== -1);
     if (!fromLayout && existing && !existing.overlayDestroyed && existing.isTiled === isTiled &&
-        Math.abs(clampedW - existing.targetW) <= 1 && Math.abs(clampedH - existing.targetH) <= 1 &&
-        (isTiled || (Math.abs(destX - existing.targetX) <= 1 && Math.abs(destY - existing.targetY) <= 1))) {
+        Math.abs(clampedW - existing.targetW) <= 1 &&
+        Math.abs(clampedH - existing.targetH) <= 1 &&
+        (isTiled || (Math.abs(destX - existing.targetX) <= 1 &&
+            Math.abs(destY - existing.targetY) <= 1))) {
         return { eligible: false, alreadyActive: true };
     }
 
@@ -448,7 +351,9 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
         WindowState.isUnmanaging(metaWindow) ||
         actorOpenTransition ||
         cloneOpenTransition) {
-        runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout);
+        runDirectResizeFallback(
+            metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout
+        );
         return { eligible: false, alreadyActive: false };
     }
 
@@ -456,10 +361,8 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     const startH = existing ? existing.curH : oldFrame.height;
     const startX = existing ? existing.curX : oldFrame.x;
     const startY = existing ? existing.curY : oldFrame.y;
-    const dw = Math.abs(clampedW - startW);
-    const dh = Math.abs(clampedH - startH);
 
-    if (dw <= MIN_ANIMATED_RESIZE_PX && dh <= MIN_ANIMATED_RESIZE_PX) {
+    if (!isAnimatedResizeDelta(startW, startH, clampedW, clampedH, MIN_ANIMATED_RESIZE_PX)) {
         if (existing)
             finishResizeState(metaWindow, true);
         if (fromLayout) {
@@ -468,7 +371,8 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
         }
         if (!fromLayout && customAllocators && isTiled) {
             space.layout(true, { preset: NIRI_PRESETS.windowResize, customAllocators });
-        } else if (!fromLayout || oldFrame.width !== clampedW || oldFrame.height !== clampedH || existing) {
+        } else if (!fromLayout || oldFrame.width !== clampedW ||
+            oldFrame.height !== clampedH || existing) {
             if (isTiled)
                 ensureWindowOnSpaceMonitor(metaWindow, space);
             metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
@@ -498,34 +402,29 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
     };
 }
 
-function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clampedH, destX, destY, cropOnGrow, fromLayout) {
+function reuseResizeOverlayState(
+    existing, space, startW, startH, clampedW, clampedH, destX, destY, cropOnGrow, fromLayout
+) {
     // Reuse the live overlay in-place because the real actor is hidden during resize
-    const vx0 = NiriDriver.getVelocity(existing.overlay, '_niri_resize_w');
-    const vy0 = NiriDriver.getVelocity(existing.overlay, '_niri_resize_h');
-    const vPosX0 = existing.isTiled ? 0.0 : NiriDriver.getVelocity(existing.overlay, '_niri_resize_x');
-    const vPosY0 = existing.isTiled ? 0.0 : NiriDriver.getVelocity(existing.overlay, '_niri_resize_y');
-    NiriDriver.cancelActor(existing.overlay);
+    const { vx0, vy0, vPosX0, vPosY0 } = retargetResizeSession(existing, {
+        space,
+        startW,
+        startH,
+        targetW: clampedW,
+        targetH: clampedH,
+        propW: PROP_W,
+        propH: PROP_H,
+        propX: PROP_X,
+        propY: PROP_Y,
+        readPositionVelocity: !existing.isTiled,
+    });
 
-    const prevTargetW = existing.targetW;
-    const prevTargetH = existing.targetH;
-    existing.supersededW = prevTargetW;
-    existing.supersededH = prevTargetH;
-    clearWaitTimer(existing);
-
-    existing.space = space;
     existing.startMonitorIndex = existing.metaWindow.get_monitor();
-    existing.startW = startW;
-    existing.startH = startH;
-    existing.targetW = clampedW;
-    existing.targetH = clampedH;
     existing.targetX = destX;
     existing.targetY = destY;
     existing.cropOnGrow = cropOnGrow;
     existing.fromLayout = fromLayout;
     existing.growing = clampedW >= startW && clampedH >= startH;
-    existing.lastClampedProgress = 0.0;
-    existing.progressW = 0.0;
-    existing.progressH = 0.0;
 
     if (existing.springsStarted && !existing.retargetCommitPending) {
         const preparedBlurSnapshot = BlurCompat.prepareResizeSnapshot(existing.metaWindow);
@@ -535,17 +434,7 @@ function reuseResizeOverlayState(existing, space, startW, startH, clampedW, clam
             existing.backendState?.nextClone ?? null
         );
         if (freshSnapshot) {
-            const curFrame = existing.metaWindow.get_frame_rect();
-            const curBuf = existing.metaWindow.get_buffer_rect();
-            existing.prevSnapshot = freshSnapshot;
-            existing.prevFrameW = Math.max(1, curFrame.width);
-            existing.prevFrameH = Math.max(1, curFrame.height);
-            existing.prevBufW = Math.max(1, curBuf.width);
-            existing.prevBufH = Math.max(1, curBuf.height);
-            existing.prevCsdOffsetX = curBuf.x - curFrame.x;
-            existing.prevCsdOffsetY = curBuf.y - curFrame.y;
-            existing.preRequestW = curFrame.width;
-            existing.preRequestH = curFrame.height;
+            applyPrevSnapshotMetrics(existing, freshSnapshot);
             existing.retargetCommitPending = true;
         } else if (preparedBlurSnapshot) {
             BlurCompat.restoreResizeSnapshot(existing.metaWindow);
@@ -611,261 +500,94 @@ function createResizeOverlayState(
         actor.hide();
     }
 
-    const initBuf = metaWindow.get_buffer_rect();
-    const prevFrameW = Math.max(1, oldFrame.width);
-    const prevFrameH = Math.max(1, oldFrame.height);
-    const prevBufW = Math.max(1, initBuf.width);
-    const prevBufH = Math.max(1, initBuf.height);
-    const prevCsdOffsetX = initBuf.x - oldFrame.x;
-    const prevCsdOffsetY = initBuf.y - oldFrame.y;
-
-    const state = {
+    const state = createResizeSessionState({
         metaWindow,
         actor,
-        actorDestroyed: false,
-        clone,
         space,
-        startMonitorIndex: metaWindow.get_monitor(),
-        isTiled,
         overlay,
-        overlayDestroyed: false,
-        cloneDestroyed: false,
-        floatingBackdrop,
-        floatingBackdropDestroyed: false,
-        hasBlurBackdrop: false,
         backend: activeBackend,
-        backendState: null,
         prevSnapshot,
-        prevFrameW,
-        prevFrameH,
-        prevBufW,
-        prevBufH,
-        prevCsdOffsetX,
-        prevCsdOffsetY,
-        nextFrameW: prevFrameW,
-        nextFrameH: prevFrameH,
-        nextBufW: prevBufW,
-        nextBufH: prevBufH,
-        nextCsdOffsetX: prevCsdOffsetX,
-        nextCsdOffsetY: prevCsdOffsetY,
+        oldFrame,
         startW,
         startH,
         targetW: clampedW,
         targetH: clampedH,
-        targetX: destX,
-        targetY: destY,
-        curW: startW,
-        curH: startH,
-        curX: startX,
-        curY: startY,
-        preRequestW: oldFrame.width,
-        preRequestH: oldFrame.height,
-        newBufferReady: false,
-        springsStarted: false,
-        retargetCommitPending: false,
-        supersededW: null,
-        supersededH: null,
-        pendingSyncNeighbors: false,
-        pendingCustomAllocators: null,
-        progressW: 1.0,
-        progressH: 1.0,
-        lastClampedProgress: 0.0,
-        cropOnGrow,
-        fromLayout,
-        growing: clampedW >= startW && clampedH >= startH,
-        signalIds: [],
-        waitTimerId: 0,
-        generation: 0,
-        onBufferEvent: null,
-    };
+        extra: {
+            clone,
+            startMonitorIndex: metaWindow.get_monitor(),
+            isTiled,
+            cloneDestroyed: false,
+            floatingBackdrop,
+            floatingBackdropDestroyed: false,
+            hasBlurBackdrop: false,
+            targetX: destX,
+            targetY: destY,
+            curX: startX,
+            curY: startY,
+            pendingSyncNeighbors: false,
+            pendingCustomAllocators: null,
+            cropOnGrow,
+            fromLayout,
+            growing: clampedW >= startW && clampedH >= startH,
+        },
+    });
     syncHasBlurBackdrop(state);
     activeResizes.set(metaWindow, state);
 
-    state.signalIds.push(
-        [metaWindow, metaWindow.connect('size-changed', () => {
-            if (state.onBufferEvent)
-                state.onBufferEvent();
-        })],
-        [actor, actor.connect('damaged', () => {
-            if (state.onBufferEvent)
-                state.onBufferEvent();
-        })],
-        [metaWindow, metaWindow.connect('notify::minimized', () => {
-            if (metaWindow.minimized)
-                finishResizeState(metaWindow, false);
-        })],
-        [metaWindow, metaWindow.connect('notify::fullscreen', () => {
-            finishResizeState(metaWindow, !metaWindow.fullscreen);
-        })],
-        [metaWindow, metaWindow.connect('unmanaging', () => finishResizeState(metaWindow, false))],
-        [metaWindow, metaWindow.connect('unmanaged', () => finishResizeState(metaWindow, false))],
-        [actor, actor.connect('destroy', () => {
-            state.actorDestroyed = true;
-            finishResizeState(metaWindow, false);
-        })],
-        [overlay, overlay.connect('destroy', () => {
-            state.overlayDestroyed = true;
-            finishResizeState(metaWindow, false, { skipCloneRestore: true });
-        })]
-    );
+    connectResizeLifecycleSignals(state, {
+        onMinimized: () => finishResizeState(metaWindow, false),
+        onFullscreen: () => finishResizeState(metaWindow, !metaWindow.fullscreen),
+        onUnmanaging: () => finishResizeState(metaWindow, false),
+        onActorDestroy: () => finishResizeState(metaWindow, false),
+        onOverlayDestroy: () => finishResizeState(metaWindow, false, { skipCloneRestore: true }),
+    });
     if (isTiled) {
-        state.signalIds.push(
-            [clone, clone.connect('destroy', () => {
-                state.cloneDestroyed = true;
-                finishResizeState(metaWindow, false, { skipCloneRestore: true });
-            })]
-        );
+        connectSessionSignal(state, clone, 'destroy', () => {
+            state.cloneDestroyed = true;
+            markObjectDestroyed(state, clone);
+            finishResizeState(metaWindow, false, { skipCloneRestore: true });
+        });
     } else if (floatingBackdrop) {
-        state.signalIds.push(
-            [floatingBackdrop, floatingBackdrop.connect('destroy', () => {
-                state.floatingBackdropDestroyed = true;
-                state.floatingBackdrop = null;
-                state.hasBlurBackdrop = false;
-            })]
-        );
+        connectSessionSignal(state, floatingBackdrop, 'destroy', () => {
+            state.floatingBackdropDestroyed = true;
+            markObjectDestroyed(state, floatingBackdrop);
+            state.floatingBackdrop = null;
+            state.hasBlurBackdrop = false;
+        });
     }
 
     // Initialize backend AFTER state registration and signal hooks so any teardown
     // path is guaranteed to run cleanly.
     state.backend.create(state);
-
     return state;
 }
 
-function getCombinedProgress(state, doneW, doneH) {
-    if (!doneW && !doneH)
-        return Math.min(state.progressW, state.progressH);
-    if (!doneW)
-        return state.progressW;
-    if (!doneH)
-        return state.progressH;
-    return 1.0;
-}
-
-function startResizeSprings(state, startW, startH, clampedW, clampedH, startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0) {
-    const { metaWindow, space } = state;
-    const monitorIndex = space ? space.monitor.index : metaWindow.get_monitor();
-    const scaleFactor = getMonitorScaleFactor(monitorIndex, Main.layoutManager.monitors);
-
-    let doneW = Math.abs(clampedW - startW) < 1;
-    let doneH = Math.abs(clampedH - startH) < 1;
-    let doneX = state.isTiled || Math.abs(destX - startX) < 1;
-    let doneY = state.isTiled || Math.abs(destY - startY) < 1;
-    state.progressW = doneW ? 1.0 : 0.0;
-    state.progressH = doneH ? 1.0 : 0.0;
-
-    if (doneW)
-        state.curW = clampedW;
-    if (doneH)
-        state.curH = clampedH;
-    if (!state.isTiled) {
-        if (doneX) {
-            state.curX = destX;
-            state.overlay.x = destX;
-        }
-        if (doneY) {
-            state.curY = destY;
-            state.overlay.y = destY;
-        }
-    }
-    const generation = ++state.generation;
-
-    const checkAllDone = () => {
-        if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
-            return;
-        if (doneW && doneH && doneX && doneY)
-            finishResizeState(metaWindow, true);
-    };
-
-    if (!doneW) {
-        NiriDriver.animateSpring(state.overlay, '_niri_resize_w', clampedW, NIRI_PRESETS.windowResize, {
-            from: startW,
-            initialVelocity: vx0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: (w, _p, cp) => {
-                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
-                    return;
-                state.curW = w;
-                state.progressW = cp;
-                // _niri_resize_h is always registered after _niri_resize_w on state.overlay and
-                // runs later in the same _tick(), so let it flush syncFrameUi once with both axes.
-                if (!NiriDriver.isAnimating(state.overlay, '_niri_resize_h'))
-                    syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
-            },
-            onComplete: () => {
-                doneW = true;
-                state.progressW = 1.0;
-                checkAllDone();
-            },
-        });
-    }
-
-    if (!doneH) {
-        NiriDriver.animateSpring(state.overlay, '_niri_resize_h', clampedH, NIRI_PRESETS.windowResize, {
-            from: startH,
-            initialVelocity: vy0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: (h, _p, cp) => {
-                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
-                    return;
-                state.curH = h;
-                state.progressH = cp;
-                syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
-            },
-            onComplete: () => {
-                doneH = true;
-                state.progressH = 1.0;
-                checkAllDone();
-            },
-        });
-    }
-
-    if (!doneX) {
-        NiriDriver.animateSpring(state.overlay, '_niri_resize_x', destX, NIRI_PRESETS.windowResize, {
-            from: startX,
-            initialVelocity: vPosX0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: x => {
-                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
-                    return;
-                state.curX = x;
-                state.overlay.x = x;
-            },
-            onComplete: () => {
-                doneX = true;
-                checkAllDone();
-            },
-        });
-    }
-
-    if (!doneY) {
-        NiriDriver.animateSpring(state.overlay, '_niri_resize_y', destY, NIRI_PRESETS.windowResize, {
-            from: startY,
-            initialVelocity: vPosY0,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: y => {
-                if (activeResizes?.get(metaWindow) !== state || state.generation !== generation)
-                    return;
-                state.curY = y;
-                state.overlay.y = y;
-            },
-            onComplete: () => {
-                doneY = true;
-                checkAllDone();
-            },
-        });
-    }
-
-    if (doneW && doneH && doneX && doneY) {
-        checkAllDone();
-        return false;
-    }
-
-    return true;
+function startResizeSprings(
+    state, startW, startH, clampedW, clampedH,
+    startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0
+) {
+    return startResizeSessionSprings(state, {
+        propW: PROP_W,
+        propH: PROP_H,
+        propX: PROP_X,
+        propY: PROP_Y,
+        startW,
+        startH,
+        targetW: clampedW,
+        targetH: clampedH,
+        vx0,
+        vy0,
+        animatePosition: !state.isTiled,
+        startX,
+        startY,
+        targetX: destX,
+        targetY: destY,
+        vPosX0,
+        vPosY0,
+        isAlive: isStateAlive,
+        onSyncFrame: syncFrameUi,
+        onAllComplete: current => finishResizeState(current.metaWindow, true),
+    });
 }
 
 function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
@@ -897,82 +619,13 @@ function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
     });
 }
 
-function ensureBufferEventListener(state) {
-    const { metaWindow } = state;
-    state.onBufferEvent = () => {
-        if (activeResizes?.get(metaWindow) !== state || state.overlayDestroyed ||
-            !state.actor || state.actor.is_destroyed())
-            return;
-
-        if (!state.springsStarted) {
-            const curFrame = metaWindow.get_frame_rect();
-            if (isResizeCommitReady(
-                state.preRequestW,
-                state.preRequestH,
-                curFrame.width,
-                curFrame.height,
-                state.targetW,
-                state.targetH,
-                4,
-                state.supersededW,
-                state.supersededH
-            )) {
-                launchPendingTransition(state);
-            }
-            return;
-        }
-
-        if (state.retargetCommitPending) {
-            const curFrame = metaWindow.get_frame_rect();
-            if (isResizeCommitReady(
-                state.preRequestW,
-                state.preRequestH,
-                curFrame.width,
-                curFrame.height,
-                state.targetW,
-                state.targetH,
-                4,
-                state.supersededW,
-                state.supersededH
-            )) {
-                launchRetargetCommit(state);
-            }
-            return;
-        }
-
-        // Keep reacting to subsequent commits/two-stage resizes (no post-deadline dead zone)
-        if (syncNextBufferMetrics(state))
-            state.backend.onBufferUpdated(state);
-    };
-}
-
 function launchRetargetCommit(state) {
-    const { metaWindow } = state;
-    if (activeResizes?.get(metaWindow) !== state || state.overlayDestroyed || !state.retargetCommitPending)
-        return;
-
-    clearWaitTimer(state);
-    state.retargetCommitPending = false;
-    state.supersededW = null;
-    state.supersededH = null;
-
-    syncNextBufferMetrics(state);
-    state.backend.onBufferReady(state);
+    completeRetargetCommit(state, isStateAlive);
 }
 
 function launchPendingTransition(state) {
-    const { metaWindow } = state;
-    if (activeResizes?.get(metaWindow) !== state || state.overlayDestroyed || state.springsStarted)
+    if (!completeInitialCommit(state, isStateAlive))
         return;
-
-    clearWaitTimer(state);
-    state.newBufferReady = true;
-    state.springsStarted = true;
-    state.supersededW = null;
-    state.supersededH = null;
-
-    syncNextBufferMetrics(state);
-    state.backend.onBufferReady(state);
 
     const started = startResizeSprings(
         state,
@@ -994,36 +647,30 @@ function launchPendingTransition(state) {
         state.pendingSyncNeighbors = false;
         const allocs = state.pendingCustomAllocators;
         state.pendingCustomAllocators = null;
-        syncNeighborsForResize(metaWindow, state.space, state.targetW, allocs);
+        syncNeighborsForResize(state.metaWindow, state.space, state.targetW, allocs);
     }
 }
 
-function armPendingResizeCommit(state, destX, destY, clampedW, clampedH, customAllocators, fromLayout) {
-    const { metaWindow, isTiled } = state;
-    const preFrame = metaWindow.get_frame_rect();
-    state.preRequestW = preFrame.width;
-    state.preRequestH = preFrame.height;
-    state.pendingSyncNeighbors = !fromLayout && isTiled;
+function armPendingResizeCommit(
+    state, destX, destY, clampedW, clampedH, customAllocators, fromLayout
+) {
+    state.pendingSyncNeighbors = !fromLayout && state.isTiled;
     state.pendingCustomAllocators = customAllocators;
 
-    metaWindow._targetWidth = clampedW;
-    metaWindow._targetHeight = clampedH;
-
-    ensureBufferEventListener(state);
-    if (state.isTiled)
-        ensureWindowOnSpaceMonitor(metaWindow, state.space);
-    state.startMonitorIndex = metaWindow.get_monitor();
-    metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
-
-    clearWaitTimer(state);
-    // Guard against synchronous commits (e.g. XWayland) that already launched springs
-    if (activeResizes?.get(metaWindow) === state && !state.springsStarted) {
-        state.waitTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESIZE_BUFFER_WAIT_MS, () => {
-            state.waitTimerId = 0;
-            launchPendingTransition(state);
-            return GLib.SOURCE_REMOVE;
-        });
-    }
+    armPendingCommit(state, {
+        destX,
+        destY,
+        targetW: clampedW,
+        targetH: clampedH,
+        beforeMoveResize: () => {
+            if (state.isTiled)
+                ensureWindowOnSpaceMonitor(state.metaWindow, state.space);
+            state.startMonitorIndex = state.metaWindow.get_monitor();
+        },
+        isAlive: isStateAlive,
+        onCommitReady: launchPendingTransition,
+        onRetargetCommit: launchRetargetCommit,
+    });
 }
 
 function startWindowResizeTransition(metaWindow, space, targetW, targetH, options = {}) {
@@ -1058,7 +705,9 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
             cropOnGrow, fromLayout
         );
         if (!state) {
-            runDirectResizeFallback(metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout);
+            runDirectResizeFallback(
+                metaWindow, space, destX, destY, clampedW, clampedH, customAllocators, fromLayout
+            );
             return false;
         }
     }
@@ -1074,7 +723,11 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
     // the buffer listener alive to absorb subsequent commits dynamically.
     metaWindow._targetWidth = clampedW;
     metaWindow._targetHeight = clampedH;
-    ensureBufferEventListener(state);
+    setBufferEventListener(state, {
+        isAlive: isStateAlive,
+        onInitialCommit: launchPendingTransition,
+        onRetargetCommit: launchRetargetCommit,
+    });
     if (isTiled)
         ensureWindowOnSpaceMonitor(metaWindow, space);
     state.startMonitorIndex = metaWindow.get_monitor();
@@ -1083,28 +736,13 @@ function startWindowResizeTransition(metaWindow, space, targetW, targetH, option
     const started = startResizeSprings(
         state, startW, startH, clampedW, clampedH, startX, startY, destX, destY, vx0, vy0, vPosX0, vPosY0
     );
-    if (started && activeResizes?.get(metaWindow) === state && state.retargetCommitPending) {
-        const afterFrame = metaWindow.get_frame_rect();
-        if (isResizeCommitReady(
-            state.preRequestW,
-            state.preRequestH,
-            afterFrame.width,
-            afterFrame.height,
-            clampedW,
-            clampedH,
-            4,
-            state.supersededW,
-            state.supersededH
-        )) {
-            launchRetargetCommit(state);
-        } else {
-            clearWaitTimer(state);
-            state.waitTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESIZE_BUFFER_WAIT_MS, () => {
-                state.waitTimerId = 0;
-                launchRetargetCommit(state);
-                return GLib.SOURCE_REMOVE;
-            });
-        }
+    if (started) {
+        armPendingRetargetCommit(state, {
+            targetW: clampedW,
+            targetH: clampedH,
+            isAlive: isStateAlive,
+            onRetargetCommit: launchRetargetCommit,
+        });
     }
     if (started && !fromLayout && isTiled)
         syncNeighborsForResize(metaWindow, space, clampedW, customAllocators);

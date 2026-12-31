@@ -2,8 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    computeBufferMetrics,
+    computeCombinedResizeProgress,
     computePrevSnapshotOpacity,
     computeScaledCsdTransform,
+    haveNextBufferMetricsChanged,
+    isAnimatedResizeDelta,
     isResizeCommitReady,
     shouldIgnoreLayoutResize,
 } from '../../niri/resizeMath.js';
@@ -155,5 +159,94 @@ describe('computePrevSnapshotOpacity', () => {
         assert.equal(computePrevSnapshotOpacity(0.1, 255, 120, 0.0), 120);
         assert.equal(computePrevSnapshotOpacity(-0.5, 191, 191, 0.0), 191);
         assert.equal(computePrevSnapshotOpacity(1.5, 191, 191, 0.0), 0);
+    });
+});
+
+describe('computeBufferMetrics & haveNextBufferMetricsChanged', () => {
+    it('extracts positive frame/buffer sizes and CSD shadow offsets', () => {
+        const metrics = computeBufferMetrics(
+            { x: 100, y: 80, width: 800, height: 600 },
+            { x: 74, y: 57, width: 852, height: 646 }
+        );
+        assert.deepEqual(metrics, {
+            frameW: 800,
+            frameH: 600,
+            bufW: 852,
+            bufH: 646,
+            csdOffsetX: -26,
+            csdOffsetY: -23,
+        });
+    });
+
+    it('clamps zero or negative dimensions to 1 px safely', () => {
+        const metrics = computeBufferMetrics(
+            { x: 0, y: 0, width: 0, height: -5 },
+            { x: 0, y: 0, width: -10, height: 0 }
+        );
+        assert.deepEqual(metrics, {
+            frameW: 1,
+            frameH: 1,
+            bufW: 1,
+            bufH: 1,
+            csdOffsetX: 0,
+            csdOffsetY: 0,
+        });
+    });
+
+    it('detects changes across any frame, buffer, or CSD offset field', () => {
+        const state = {
+            nextFrameW: 800,
+            nextFrameH: 600,
+            nextBufW: 852,
+            nextBufH: 646,
+            nextCsdOffsetX: -26,
+            nextCsdOffsetY: -23,
+        };
+        const same = {
+            frameW: 800,
+            frameH: 600,
+            bufW: 852,
+            bufH: 646,
+            csdOffsetX: -26,
+            csdOffsetY: -23,
+        };
+        assert.equal(haveNextBufferMetricsChanged(state, same), false);
+        assert.equal(haveNextBufferMetricsChanged(state, { ...same, frameW: 900 }), true);
+        assert.equal(haveNextBufferMetricsChanged(state, { ...same, frameH: 500 }), true);
+        assert.equal(haveNextBufferMetricsChanged(state, { ...same, bufW: 952 }), true);
+        assert.equal(haveNextBufferMetricsChanged(state, { ...same, bufH: 546 }), true);
+        assert.equal(haveNextBufferMetricsChanged(state, { ...same, csdOffsetX: -20 }), true);
+        assert.equal(haveNextBufferMetricsChanged(state, { ...same, csdOffsetY: -18 }), true);
+    });
+});
+
+describe('computeCombinedResizeProgress', () => {
+    it('returns the minimum progress while both axes are still animating', () => {
+        assert.equal(computeCombinedResizeProgress(0.3, 0.7, false, false), 0.3);
+        assert.equal(computeCombinedResizeProgress(0.8, 0.4, false, false), 0.4);
+    });
+
+    it('uses the single remaining active axis when the other has settled', () => {
+        assert.equal(computeCombinedResizeProgress(0.65, 1.0, false, true), 0.65);
+        assert.equal(computeCombinedResizeProgress(1.0, 0.25, true, false), 0.25);
+    });
+
+    it('returns 1.0 once both axes are done', () => {
+        assert.equal(computeCombinedResizeProgress(0.4, 0.9, true, true), 1.0);
+    });
+});
+
+describe('isAnimatedResizeDelta', () => {
+    it('returns false when both axes stay within threshold (inclusive)', () => {
+        assert.equal(isAnimatedResizeDelta(800, 600, 800, 600), false);
+        assert.equal(isAnimatedResizeDelta(800, 600, 810, 590), false);
+        assert.equal(isAnimatedResizeDelta(800, 600, 790, 610, 10), false);
+    });
+
+    it('returns true when either width or height changes strictly beyond threshold', () => {
+        assert.equal(isAnimatedResizeDelta(800, 600, 811, 600), true);
+        assert.equal(isAnimatedResizeDelta(800, 600, 800, 589), true);
+        assert.equal(isAnimatedResizeDelta(800, 600, 900, 700, 10), true);
+        assert.equal(isAnimatedResizeDelta(800, 600, 805, 600, 4), true);
     });
 });

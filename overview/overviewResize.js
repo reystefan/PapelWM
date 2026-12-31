@@ -1,5 +1,4 @@
 import Clutter from 'gi://Clutter';
-import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import Shell from 'gi://Shell';
@@ -8,25 +7,36 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as BlurCompat from '../core/blurCompat.js';
 import * as WindowState from '../core/windowState.js';
-import { getMonitorScaleFactor } from '../shared/lib.js';
-import { NIRI_PRESETS } from '../niri/math.js';
-import { isResizeCommitReady, shouldIgnoreLayoutResize } from '../niri/resizeMath.js';
+import { isAnimatedResizeDelta, shouldIgnoreLayoutResize } from '../niri/resizeMath.js';
 import { createGnomeResizeBackend } from '../niri/resizeGnomeBackend.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
-import { captureWindowSnapshot } from '../niri/manualResize.js';
+import { animationsAllowed } from '../niri/driver.js';
+import {
+    MIN_ANIMATED_RESIZE_PX,
+    armPendingCommit,
+    captureWindowSnapshot,
+    completeInitialCommit,
+    connectResizeLifecycleSignals,
+    connectSessionSignal,
+    createResizeSessionState,
+    markObjectDestroyed,
+    retargetResizeSession,
+    startResizeSessionSprings,
+    syncResizeFrameUi,
+    teardownResizeSession,
+} from '../niri/resizeSession.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
-const MIN_ANIMATED_RESIZE_PX = 10;
-const RESIZE_BUFFER_WAIT_MS = 120;
 const RESIZE_HOST_NAME = 'papelwm-overview-resize-host';
-const RESIZE_PROPS = [
-    '_niri_overview_resize_w',
-    '_niri_overview_resize_h',
-];
+const PROP_W = '_niri_overview_resize_w';
+const PROP_H = '_niri_overview_resize_h';
 
 /** @type {Map<object, object>|null} */
 let activePreviewResizes = null;
 let host = null;
+
+function isStateAlive(state) {
+    return activePreviewResizes?.get(state.preview) === state;
+}
 
 /**
  * Inject runtime host callbacks so `overview/overviewResize.js` stays acyclic
@@ -44,89 +54,11 @@ export function setHost(callbacks) {
     host = callbacks;
 }
 
-function clearWaitTimer(state) {
-    if (!state.waitTimerId)
-        return;
-    const waitTimerId = state.waitTimerId;
-    state.waitTimerId = 0;
-    GLib.Source.remove(waitTimerId);
-}
-
-function disconnectStateSignals(state) {
-    for (const [obj, id] of state.signalIds) {
-        if (obj === state.actor && (state.actorDestroyed || obj.is_destroyed()))
-            continue;
-        if (obj === state.preview && state.previewDestroyed)
-            continue;
-        if (obj === state.windowContainer && state.windowContainerDestroyed)
-            continue;
-        if (obj === state.overlayContainer && state.overlayDestroyed)
-            continue;
-        obj.disconnect(id);
-    }
-    state.signalIds.length = 0;
-}
-
-function syncNextBufferMetrics(state) {
-    if (state.overlayDestroyed || !state.actor || state.actor.is_destroyed())
-        return false;
-
-    const curFrame = state.metaWindow.get_frame_rect();
-    const curBuf = state.metaWindow.get_buffer_rect();
-    const nextFrameW = Math.max(1, curFrame.width);
-    const nextFrameH = Math.max(1, curFrame.height);
-    const nextBufW = Math.max(1, curBuf.width);
-    const nextBufH = Math.max(1, curBuf.height);
-    const nextCsdOffsetX = curBuf.x - curFrame.x;
-    const nextCsdOffsetY = curBuf.y - curFrame.y;
-
-    const changed =
-        nextFrameW !== state.nextFrameW ||
-        nextFrameH !== state.nextFrameH ||
-        nextBufW !== state.nextBufW ||
-        nextBufH !== state.nextBufH ||
-        nextCsdOffsetX !== state.nextCsdOffsetX ||
-        nextCsdOffsetY !== state.nextCsdOffsetY;
-
-    state.nextFrameW = nextFrameW;
-    state.nextFrameH = nextFrameH;
-    state.nextBufW = nextBufW;
-    state.nextBufH = nextBufH;
-    state.nextCsdOffsetX = nextCsdOffsetX;
-    state.nextCsdOffsetY = nextCsdOffsetY;
-
-    return changed;
-}
-
-function shouldFlushFrame(state, propName) {
-    const idx = RESIZE_PROPS.indexOf(propName);
-    if (idx === -1)
-        return true;
-    for (let i = idx + 1; i < RESIZE_PROPS.length; i++) {
-        if (NiriDriver.isAnimating(state.overlay, RESIZE_PROPS[i]))
-            return false;
-    }
-    return true;
-}
-
-function getCombinedProgress(state, doneW, doneH) {
-    if (!doneW && !doneH)
-        return Math.min(state.progressW, state.progressH);
-    if (!doneW)
-        return state.progressW;
-    if (!doneH)
-        return state.progressH;
-    return 1.0;
-}
-
 function syncFrameUi(state, clampedProgress) {
-    if (state.overlayDestroyed || state.previewDestroyed)
-        return;
-
-    state.lastClampedProgress = clampedProgress;
-    state.overlay.set_size(state.curW, state.curH);
-    state.backend.update(state, state.curW, state.curH, clampedProgress);
-    host?.invalidateStripSlots(state.workspace, false);
+    syncResizeFrameUi(state, clampedProgress, {
+        canSync: current => !current.previewDestroyed,
+        afterUpdate: current => host?.invalidateStripSlots(current.workspace, false),
+    });
 }
 
 function findMatchingPreviewTargets(space, metaWindow) {
@@ -176,28 +108,20 @@ function finishPreviewResize(preview, {
 
     activePreviewResizes.delete(preview);
     OverviewSlotMotion.releaseCommitHold(preview);
-    clearWaitTimer(state);
-    disconnectStateSignals(state);
 
-    state.backend.destroy(state);
-
-    if (state.scaleXBinding) {
-        state.scaleXBinding.unbind();
-        state.scaleXBinding = null;
-    }
-    if (state.scaleYBinding) {
-        state.scaleYBinding.unbind();
-        state.scaleYBinding = null;
-    }
-
-    if (!state.overlayDestroyed) {
-        NiriDriver.cancelActor(state.overlay);
-        state.overlayDestroyed = true;
-        const parent = state.overlayContainer.get_parent();
-        if (parent)
-            parent.remove_child(state.overlayContainer);
-        state.overlayContainer.destroy();
-    }
+    teardownResizeSession(state, {
+        overlayActor: state.overlayContainer,
+        beforeOverlayDestroy: () => {
+            if (state.scaleXBinding) {
+                state.scaleXBinding.unbind();
+                state.scaleXBinding = null;
+            }
+            if (state.scaleYBinding) {
+                state.scaleYBinding.unbind();
+                state.scaleYBinding = null;
+            }
+        },
+    });
 
     if (!state.previewDestroyed && !state.windowContainerDestroyed && state.windowContainer)
         state.windowContainer.opacity = 255;
@@ -278,101 +202,52 @@ function createPreviewResizeState(
     preview.insert_child_above(overlayContainer, windowContainer);
     windowContainer.opacity = 0;
 
-    const initBuf = metaWindow.get_buffer_rect();
-    const prevFrameW = Math.max(1, oldFrame.width);
-    const prevFrameH = Math.max(1, oldFrame.height);
-    const prevBufW = Math.max(1, initBuf.width);
-    const prevBufH = Math.max(1, initBuf.height);
-    const prevCsdOffsetX = initBuf.x - oldFrame.x;
-    const prevCsdOffsetY = initBuf.y - oldFrame.y;
-
-    const state = {
-        workspace,
-        stripState,
-        preview,
-        windowContainer,
+    const state = createResizeSessionState({
         metaWindow,
         actor,
         space,
-        overlayContainer,
         overlay,
-        scaleXBinding,
-        scaleYBinding,
-        stripScale,
-        actorDestroyed: false,
-        previewDestroyed: false,
-        windowContainerDestroyed: false,
-        overlayDestroyed: false,
         backend: createGnomeResizeBackend(),
-        backendState: null,
         prevSnapshot,
-        prevFrameW,
-        prevFrameH,
-        prevBufW,
-        prevBufH,
-        prevCsdOffsetX,
-        prevCsdOffsetY,
-        nextFrameW: prevFrameW,
-        nextFrameH: prevFrameH,
-        nextBufW: prevBufW,
-        nextBufH: prevBufH,
-        nextCsdOffsetX: prevCsdOffsetX,
-        nextCsdOffsetY: prevCsdOffsetY,
+        oldFrame,
         startW,
         startH,
         targetW: clampedW,
         targetH: clampedH,
-        curW: startW,
-        curH: startH,
-        preRequestW: oldFrame.width,
-        preRequestH: oldFrame.height,
-        newBufferReady: false,
-        springsStarted: false,
-        progressW: 1.0,
-        progressH: 1.0,
-        lastClampedProgress: 0.0,
-        signalIds: [],
-        waitTimerId: 0,
-        generation: 0,
-        onBufferEvent: null,
-    };
-
+        extra: {
+            workspace,
+            stripState,
+            preview,
+            windowContainer,
+            overlayContainer,
+            scaleXBinding,
+            scaleYBinding,
+            stripScale,
+            previewDestroyed: false,
+            windowContainerDestroyed: false,
+        },
+    });
     activePreviewResizes.set(preview, state);
 
-    state.signalIds.push(
-        [metaWindow, metaWindow.connect('size-changed', () => state.onBufferEvent?.())],
-        [metaWindow, metaWindow.connect_after('size-changed', () => consumeNeedsLayoutIfResizing(workspace))],
-        [actor, actor.connect('damaged', () => state.onBufferEvent?.())],
-        [metaWindow, metaWindow.connect('notify::minimized', () => {
-            if (metaWindow.minimized)
-                finishPreviewResize(preview, { rebuildTopology: true });
-        })],
-        [metaWindow, metaWindow.connect('notify::fullscreen', () => {
-            finishPreviewResize(preview, { rebuildTopology: true });
-        })],
-        [metaWindow, metaWindow.connect('unmanaging', () => {
-            finishPreviewResize(preview, { rebuildTopology: false });
-        })],
-        [metaWindow, metaWindow.connect('unmanaged', () => {
-            finishPreviewResize(preview, { rebuildTopology: false });
-        })],
-        [actor, actor.connect('destroy', () => {
-            state.actorDestroyed = true;
-            finishPreviewResize(preview, { rebuildTopology: false });
-        })],
-        [preview, preview.connect('destroy', () => {
-            state.previewDestroyed = true;
-            finishPreviewResize(preview, { rebuildTopology: false });
-        })],
-        [windowContainer, windowContainer.connect('destroy', () => {
-            state.windowContainerDestroyed = true;
-            finishPreviewResize(preview, { rebuildTopology: false });
-        })],
-        [overlayContainer, overlayContainer.connect('destroy', () => {
-            state.overlayDestroyed = true;
-            finishPreviewResize(preview, { rebuildTopology: false });
-        })]
-    );
+    connectResizeLifecycleSignals(state, {
+        overlayOwner: overlayContainer,
+        afterSizeChanged: () => consumeNeedsLayoutIfResizing(workspace),
+        onMinimized: () => finishPreviewResize(preview, { rebuildTopology: true }),
+        onFullscreen: () => finishPreviewResize(preview, { rebuildTopology: true }),
+        onUnmanaging: () => finishPreviewResize(preview, { rebuildTopology: false }),
+        onActorDestroy: () => finishPreviewResize(preview, { rebuildTopology: false }),
+        onOverlayDestroy: () => finishPreviewResize(preview, { rebuildTopology: false }),
+    });
+    connectSessionSignal(state, preview, 'destroy', () => {
+        state.previewDestroyed = true;
+        markObjectDestroyed(state, preview);
+        finishPreviewResize(preview, { rebuildTopology: false });
+    });
+    connectSessionSignal(state, windowContainer, 'destroy', () => {
+        state.windowContainerDestroyed = true;
+        markObjectDestroyed(state, windowContainer);
+        finishPreviewResize(preview, { rebuildTopology: false });
+    });
 
     // Create backend actors after state registration so teardown invariants always hold
     state.backend.create(state);
@@ -380,162 +255,60 @@ function createPreviewResizeState(
 }
 
 function reusePreviewResizeState(existing, space, clampedW, clampedH) {
-    const vx0 = NiriDriver.getVelocity(existing.overlay, '_niri_overview_resize_w');
-    const vy0 = NiriDriver.getVelocity(existing.overlay, '_niri_overview_resize_h');
-    NiriDriver.cancelActor(existing.overlay);
-
-    existing.space = space;
-    existing.startW = existing.curW;
-    existing.startH = existing.curH;
-    existing.targetW = clampedW;
-    existing.targetH = clampedH;
-    existing.lastClampedProgress = 0.0;
-    existing.progressW = 0.0;
-    existing.progressH = 0.0;
+    const { vx0, vy0 } = retargetResizeSession(existing, {
+        space,
+        startW: existing.curW,
+        startH: existing.curH,
+        targetW: clampedW,
+        targetH: clampedH,
+        propW: PROP_W,
+        propH: PROP_H,
+    });
     existing.backend.onRetarget(existing);
-
     return { vx0, vy0 };
 }
 
 function startPreviewSprings(state, vx0 = 0, vy0 = 0) {
-    const monitorIndex = state.space?.monitor?.index ?? state.metaWindow.get_monitor();
-    const scaleFactor = getMonitorScaleFactor(monitorIndex, Main.layoutManager.monitors);
-
-    let doneW = Math.abs(state.targetW - state.startW) < 1;
-    let doneH = Math.abs(state.targetH - state.startH) < 1;
-
-    state.progressW = doneW ? 1.0 : 0.0;
-    state.progressH = doneH ? 1.0 : 0.0;
-    if (doneW)
-        state.curW = state.targetW;
-    if (doneH)
-        state.curH = state.targetH;
-
-    const generation = ++state.generation;
-    const isAlive = () =>
-        activePreviewResizes?.get(state.preview) === state && state.generation === generation;
-
-    const checkAllDone = () => {
-        if (!isAlive())
-            return;
-        if (doneW && doneH)
-            finishPreviewResize(state.preview, { completedNormally: true, rebuildTopology: true });
-    };
-
-    const animateAxis = (propName, from, to, initialVelocity, onAxisUpdate, onAxisComplete) => {
-        NiriDriver.animateSpring(state.overlay, propName, to, NIRI_PRESETS.windowResize, {
-            from,
-            initialVelocity,
-            snapToPixel: true,
-            scaleFactor,
-            onUpdate: (value, _p, cp) => {
-                if (!isAlive())
-                    return;
-                onAxisUpdate(value, cp);
-                if (shouldFlushFrame(state, propName))
-                    syncFrameUi(state, getCombinedProgress(state, doneW, doneH));
-            },
-            onComplete: () => {
-                onAxisComplete();
-                checkAllDone();
-            },
-        });
-    };
-
-    if (!doneW) {
-        animateAxis('_niri_overview_resize_w', state.startW, state.targetW, vx0,
-            (w, cp) => { state.curW = w; state.progressW = cp; },
-            () => { doneW = true; state.progressW = 1.0; });
-    }
-
-    if (!doneH) {
-        animateAxis('_niri_overview_resize_h', state.startH, state.targetH, vy0,
-            (h, cp) => { state.curH = h; state.progressH = cp; },
-            () => { doneH = true; state.progressH = 1.0; });
-    }
-
-    if (doneW && doneH)
-        checkAllDone();
+    startResizeSessionSprings(state, {
+        propW: PROP_W,
+        propH: PROP_H,
+        startW: state.startW,
+        startH: state.startH,
+        targetW: state.targetW,
+        targetH: state.targetH,
+        vx0,
+        vy0,
+        isAlive: isStateAlive,
+        onSyncFrame: syncFrameUi,
+        onAllComplete: current => finishPreviewResize(current.preview, {
+            completedNormally: true,
+            rebuildTopology: true,
+        }),
+    });
 }
 
 function launchPendingTransition(state, velocities = null) {
-    if (activePreviewResizes?.get(state.preview) !== state ||
-        state.overlayDestroyed || state.springsStarted) {
+    if (!completeInitialCommit(state, isStateAlive))
         return;
-    }
-
-    clearWaitTimer(state);
-    state.newBufferReady = true;
-    state.springsStarted = true;
-
-    syncNextBufferMetrics(state);
-    state.backend.onBufferReady(state);
 
     startPreviewSprings(state, velocities?.vx0 ?? 0, velocities?.vy0 ?? 0);
     OverviewSlotMotion.releaseCommitHold(state.preview);
 }
 
-function armPendingCommit(state, destX, destY, clampedW, clampedH, sendMoveResize, velocities = null) {
-    const { metaWindow } = state;
-    const preFrame = metaWindow.get_frame_rect();
-    state.preRequestW = preFrame.width;
-    state.preRequestH = preFrame.height;
-    state.springsStarted = false;
-
-    state.onBufferEvent = () => {
-        if (activePreviewResizes?.get(state.preview) !== state ||
-            state.overlayDestroyed ||
-            !state.actor || state.actor.is_destroyed()) {
-            return;
-        }
-
-        if (!state.springsStarted) {
-            const curFrame = metaWindow.get_frame_rect();
-            if (isResizeCommitReady(
-                state.preRequestW,
-                state.preRequestH,
-                curFrame.width,
-                curFrame.height,
-                state.targetW,
-                state.targetH
-            )) {
-                launchPendingTransition(state, velocities);
-            }
-            return;
-        }
-
-        if (syncNextBufferMetrics(state))
-            state.backend.onBufferUpdated(state);
-    };
-
-    metaWindow._targetWidth = clampedW;
-    metaWindow._targetHeight = clampedH;
-    if (sendMoveResize)
-        metaWindow.move_resize_frame(true, destX, destY, clampedW, clampedH);
-
-    // Check immediately for synchronous commits (e.g., XWayland)
-    const afterFrame = metaWindow.get_frame_rect();
-    if (isResizeCommitReady(
-        state.preRequestW,
-        state.preRequestH,
-        afterFrame.width,
-        afterFrame.height,
-        clampedW,
-        clampedH
-    )) {
-        launchPendingTransition(state, velocities);
-        return;
-    }
-
-    clearWaitTimer(state);
-    state.waitTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESIZE_BUFFER_WAIT_MS, () => {
-        state.waitTimerId = 0;
-        launchPendingTransition(state, velocities);
-        return GLib.SOURCE_REMOVE;
+function armPreviewPendingCommit(
+    state, destX, destY, clampedW, clampedH, sendMoveResize, velocities = null
+) {
+    armPendingCommit(state, {
+        destX,
+        destY,
+        targetW: clampedW,
+        targetH: clampedH,
+        sendMoveResize,
+        isAlive: isStateAlive,
+        onCommitReady: current => launchPendingTransition(current, velocities),
+        // Lock the slot at start geometry while waiting for the first client commit
+        onWaiting: () => host?.invalidateStripSlots(state.workspace, false),
     });
-
-    // Lock the slot at start geometry while waiting for the first client commit
-    host?.invalidateStripSlots(state.workspace, false);
 }
 
 /**
@@ -614,17 +387,21 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
     for (const { workspace, stripState, preview } of eligible) {
         const existing = activePreviewResizes.get(preview) ?? null;
         if (existing && !existing.overlayDestroyed &&
-            shouldIgnoreLayoutResize(existing.targetW, existing.targetH, clampedW, clampedH, MIN_ANIMATED_RESIZE_PX)) {
+            shouldIgnoreLayoutResize(
+                existing.targetW,
+                existing.targetH,
+                clampedW,
+                clampedH,
+                MIN_ANIMATED_RESIZE_PX
+            )) {
             handledAny = true;
             continue;
         }
 
         const startW = existing ? existing.curW : oldFrame.width;
         const startH = existing ? existing.curH : oldFrame.height;
-        const dw = Math.abs(clampedW - startW);
-        const dh = Math.abs(clampedH - startH);
 
-        if (dw <= MIN_ANIMATED_RESIZE_PX && dh <= MIN_ANIMATED_RESIZE_PX) {
+        if (!isAnimatedResizeDelta(startW, startH, clampedW, clampedH, MIN_ANIMATED_RESIZE_PX)) {
             if (existing)
                 finishPreviewResize(preview, { rebuildTopology: true });
             continue;
@@ -635,7 +412,9 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
             OverviewSlotMotion.capturePreviewIfNeeded(workspace, preview);
             const velocities = reusePreviewResizeState(existing, space, clampedW, clampedH);
             OverviewSlotMotion.holdForResizeCommit(preview);
-            armPendingCommit(existing, destX, destY, clampedW, clampedH, shouldSendMoveResize, velocities);
+            armPreviewPendingCommit(
+                existing, destX, destY, clampedW, clampedH, shouldSendMoveResize, velocities
+            );
             if (shouldSendMoveResize)
                 moveResizeSent = true;
             handledAny = true;
@@ -652,7 +431,7 @@ export function animateOverviewLayoutResize(metaWindow, space, targetW, targetH,
             continue;
 
         OverviewSlotMotion.holdForResizeCommit(preview);
-        armPendingCommit(state, destX, destY, clampedW, clampedH, shouldSendMoveResize);
+        armPreviewPendingCommit(state, destX, destY, clampedW, clampedH, shouldSendMoveResize);
         if (shouldSendMoveResize)
             moveResizeSent = true;
         handledAny = true;

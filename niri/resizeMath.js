@@ -143,3 +143,93 @@ export function computePrevSnapshotOpacity(
 
     return Math.min(ceiling, Math.round((1.0 - normalizedP) * start));
 }
+
+/**
+ * Normalize window frame and buffer dimensions plus CSD shadow offsets
+ * (`buffer - frame`) for resize snapshot/live-clone alignment.
+ *
+ * @param {{ x: number, y: number, width: number, height: number }} frameRect
+ * @param {{ x: number, y: number, width: number, height: number }} bufferRect
+ * @returns {{ frameW: number, frameH: number, bufW: number, bufH: number, csdOffsetX: number, csdOffsetY: number }}
+ */
+export function computeBufferMetrics(frameRect, bufferRect) {
+    return {
+        frameW: Math.max(1, frameRect.width),
+        frameH: Math.max(1, frameRect.height),
+        bufW: Math.max(1, bufferRect.width),
+        bufH: Math.max(1, bufferRect.height),
+        csdOffsetX: bufferRect.x - frameRect.x,
+        csdOffsetY: bufferRect.y - frameRect.y,
+    };
+}
+
+/**
+ * Return `true` when any next-buffer metric differs from the values currently
+ * tracked on a resize session state.
+ *
+ * @param {{
+ *   nextFrameW: number,
+ *   nextFrameH: number,
+ *   nextBufW: number,
+ *   nextBufH: number,
+ *   nextCsdOffsetX: number,
+ *   nextCsdOffsetY: number,
+ * }} current
+ * @param {{
+ *   frameW: number,
+ *   frameH: number,
+ *   bufW: number,
+ *   bufH: number,
+ *   csdOffsetX: number,
+ *   csdOffsetY: number,
+ * }} next
+ * @returns {boolean}
+ */
+export function haveNextBufferMetricsChanged(current, next) {
+    return (
+        next.frameW !== current.nextFrameW ||
+        next.frameH !== current.nextFrameH ||
+        next.bufW !== current.nextBufW ||
+        next.bufH !== current.nextBufH ||
+        next.csdOffsetX !== current.nextCsdOffsetX ||
+        next.csdOffsetY !== current.nextCsdOffsetY
+    );
+}
+
+/**
+ * Combine width and height spring progress into a single `[0, 1]` crossfade
+ * progress value, ignoring axes that are already settled.
+ *
+ * @param {number} progressW Width spring progress in `[0, 1]`.
+ * @param {number} progressH Height spring progress in `[0, 1]`.
+ * @param {boolean} doneW Whether the width axis has already settled.
+ * @param {boolean} doneH Whether the height axis has already settled.
+ * @returns {number}
+ */
+export function computeCombinedResizeProgress(progressW, progressH, doneW, doneH) {
+    if (!doneW && !doneH)
+        return Math.min(progressW, progressH);
+    if (!doneW)
+        return progressW;
+    if (!doneH)
+        return progressH;
+    return 1.0;
+}
+
+/**
+ * Return `true` when at least one dimension changes strictly beyond `thresholdPx`,
+ * warranting an animated resize overlay rather than a direct frame resize.
+ *
+ * @param {number} startW
+ * @param {number} startH
+ * @param {number} targetW
+ * @param {number} targetH
+ * @param {number} [thresholdPx=10]
+ * @returns {boolean}
+ */
+export function isAnimatedResizeDelta(startW, startH, targetW, targetH, thresholdPx = 10) {
+    return (
+        Math.abs(targetW - startW) > thresholdPx ||
+        Math.abs(targetH - startH) > thresholdPx
+    );
+}

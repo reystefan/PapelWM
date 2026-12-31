@@ -13,8 +13,8 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
 - **`core/`**: Pure-JS state/signal/multimonitor helpers, window lifecycle helpers, Overview introspection, and modular Blur my Shell compatibility:
   - `core/windowState.js` (pure JS), `core/signals.js` (pure JS), `core/displayConfigController.js` (pure JS), `core/pointerWarpGuard.js` (pure JS), `core/sessionSnapshot.js` (pure JS), `core/windowStabilizerGuards.js` (pure JS), `core/utils.js`, `core/easer.js`, `core/displayConfig.js`, `core/pointerWarp.js`, `core/overviewIntrospection.js`, `core/windowStabilizer.js`.
   - `core/blurCompat.js` (facade/orchestrator) and `core/blur/` (strict DAG, 0 cycles): `blurCompatParams.js` (pure JS), `blurOverviewCacheMath.js` (pure JS), `blurStaticSyncMath.js` (pure JS), `bmsPipelineDelegate.js`, `blurShaders.js`, `blurEffects.js`, `bmsAdapter.js`, `bmsStaticSync.js`, `blurCacheManager.js`, `blurOverviewCache.js`, `blurOverview.js`, `blurDesktop.js`.
-- **`niri/`**: Analytical spring motion engine, GPU shaders, and modular manual resize transitions:
-  - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
+- **`niri/`**: Analytical spring motion engine, GPU shaders, and unified commit-first resize transitions:
+  - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/resizeSession.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
 - **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, theme-adaptive interactive mini-minimap, resize transitions, and window/app DnD (strict DAG, 0 cycles):
   - Pure-JS math/state: `overview/dropTarget.js`, `overview/overviewMotionMath.js`, `overview/overviewScrollMath.js`, `overview/overviewMinimapMath.js`, `overview/minimapThemeMath.js`, `overview/edgeFadeMath.js`, `overview/appDropQueue.js`.
   - Layout strategies: `overview/unalignedLayout.js`, `overview/overviewLayout.js`.

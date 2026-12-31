@@ -17,7 +17,7 @@ import { computePrevSnapshotOpacity, computeScaledCsdTransform } from './resizeM
  *   already hidden behind the opaque snapshot, letting `actor::damaged` signal
  *   immediately without deferring surface flush to the spring launch frame.
  *
- * @returns {import('./manualResize.js').ResizeBackend}
+ * @returns {import('./resizeSession.js').ResizeBackend}
  */
 export function createGnomeResizeBackend() {
     return {

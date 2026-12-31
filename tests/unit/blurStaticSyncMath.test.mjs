@@ -7,9 +7,9 @@ import {
     computeStaticBackgroundAction,
     shouldDetachStaticRecord,
     isStaticBlurActorSynced,
-} from '../../core/blurStaticSyncMath.js';
+} from '../../core/blur/blurStaticSyncMath.js';
 
-describe('core/blurStaticSyncMath', () => {
+describe('core/blur/blurStaticSyncMath', () => {
     it('parses monitor indices from BMS _shared_backgrounds keys with fallback', () => {
         assert.equal(parseSharedBackgroundMonitorIndex('0:pipeline_default'), 0);
         assert.equal(parseSharedBackgroundMonitorIndex('1:pipeline_12345'), 1);

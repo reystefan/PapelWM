@@ -17,11 +17,11 @@ import {
     computeOverviewBackdropBox,
     normalizeEdgeFadeParams,
     shouldResyncOverviewEntry,
-} from '../blurCompatParams.js';
+} from './blurCompatParams.js';
 import {
     resolveOverviewWorkspaceBackground,
     shouldRedrawOverviewBackdrop,
-} from '../blurOverviewCacheMath.js';
+} from './blurOverviewCacheMath.js';
 import { BACKDROP_NAME, getSharedPoint } from './blurShaders.js';
 import { XrayBackdrop, destroyBackdropActor } from './blurEffects.js';
 import {

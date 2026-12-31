@@ -15,7 +15,7 @@ import {
     computeXrayCacheDimensions,
     computeXrayUvRect,
     normalizeEdgeFadeParams,
-} from '../blurCompatParams.js';
+} from './blurCompatParams.js';
 import {
     DOWNSAMPLE_CODE,
     DOWNSAMPLE_DECLARATIONS,

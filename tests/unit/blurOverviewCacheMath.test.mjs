@@ -7,9 +7,9 @@ import {
     computeOverviewCachePruneList,
     resolveOverviewWorkspaceBackground,
     shouldRedrawOverviewBackdrop,
-} from '../../core/blurOverviewCacheMath.js';
+} from '../../core/blur/blurOverviewCacheMath.js';
 
-describe('core/blurOverviewCacheMath', () => {
+describe('core/blur/blurOverviewCacheMath', () => {
     it('exports expected per-monitor cache cap constant', () => {
         assert.equal(OVERVIEW_MAX_CACHES_PER_MONITOR, 8);
     });

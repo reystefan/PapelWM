@@ -8,9 +8,8 @@ import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../shared/settings.js';
-import { createBlurFallbackTracker } from './blurCompatParams.js';
-import { BMS_EXTENSION_UUID } from './bmsPipelineDelegate.js';
+import { createBlurFallbackTracker } from './blur/blurCompatParams.js';
+import { BMS_EXTENSION_UUID } from './blur/bmsPipelineDelegate.js';
 import { clearSharedGeometry, clearSnippets } from './blur/blurShaders.js';
 import {
     disableBmsAdapter,
@@ -80,6 +79,7 @@ const fallbackTracker = createBlurFallbackTracker();
 let host = null;
 let gsettings = null;
 let gsettingsSignalIds = [];
+let uiGroupDestroyId = 0;
 let overviewShowingId = 0;
 let overviewHiddenId = 0;
 let extensionStateChangedId = 0;
@@ -164,6 +164,52 @@ function syncRestBackdropsForSpace(space) {
         syncRestBackdrop(w);
 }
 
+function connectRuntimeSignals() {
+    if (!extensionStateChangedId) {
+        extensionStateChangedId = Main.extensionManager.connect(
+            'extension-state-changed',
+            (_mgr, ext) => {
+                if (ext?.uuid === BMS_EXTENSION_UUID) {
+                    teardownAllSpaceDelegatedSlots();
+                    teardownAllOverviewDelegatedSlots();
+                    fallbackTracker.resetLevel1();
+                    handleBmsExtensionStateChanged();
+                    if (isEnabled()) {
+                        if (Main.overview.visible)
+                            scheduleOverviewSync(null, true);
+                        else
+                            syncAllVisibleRestBackdrops();
+                    }
+                }
+            }
+        );
+    }
+    if (!windowEnteredMonitorId) {
+        windowEnteredMonitorId = global.display.connect(
+            'window-entered-monitor',
+            (_display, _monitorIndex, metaWindow) => {
+                if (!isEnabled() || !metaWindow)
+                    return;
+                if (Main.overview.visible)
+                    scheduleOverviewSync(null, true);
+                else
+                    scheduleDesktopResync(metaWindow);
+            }
+        );
+    }
+}
+
+function disconnectRuntimeSignals() {
+    if (extensionStateChangedId) {
+        Main.extensionManager.disconnect(extensionStateChangedId);
+        extensionStateChangedId = 0;
+    }
+    if (windowEnteredMonitorId) {
+        global.display.disconnect(windowEnteredMonitorId);
+        windowEnteredMonitorId = 0;
+    }
+}
+
 function cancelDeferredWork() {
     if (pendingTripLaterId) {
         global.compositor.get_laters().remove(pendingTripLaterId);
@@ -204,6 +250,7 @@ function executeTripTeardown(shouldNotify) {
     if (!gsettings)
         return;
 
+    disconnectRuntimeSignals();
     cancelDeferredWork();
     deactivateStaticSync();
     destroyAllBackdrops();
@@ -275,7 +322,6 @@ export function enable(extension) {
     pendingDesktopResyncWindows = new Set();
 
     const isTripped = () => fallbackTracker.isTripped();
-    const isActive = () => gsettings !== null && !fallbackTracker.isTripped();
     const onTrip = (reason, opts) => tripBlurCompat(reason, opts);
 
     enableBmsAdapter({
@@ -283,9 +329,11 @@ export function enable(extension) {
         isTripped,
         onTrip,
         onSuppressedActorDestroyed: handleSuppressedActorDestroyed,
+        getAutoCornerRadius: () => gsettings?.get_boolean('blur-my-shell-auto-corner-radius') ?? true,
+        getManualCornerRadius: () => gsettings?.get_int('blur-my-shell-corner-radius') ?? 0,
     });
     enableCacheManager({
-        isActive,
+        isActive: isEnabled,
         isTripped,
         onTrip,
         onNotifyLevel1: notifyLevel1Fallback,
@@ -313,6 +361,11 @@ export function enable(extension) {
         getActiveSpaceForMonitor: monitorIndex => host?.getActiveSpaceForMonitor(monitorIndex) ?? null,
     });
 
+    // Tear down backdrops and caches before GC sweep during GNOME Shell shutdown.
+    uiGroupDestroyId = Main.layoutManager.uiGroup.connect('destroy', () => {
+        uiGroupDestroyId = 0;
+        teardownAll({ restoreBms: false, restoreOriginal: false });
+    });
     overviewShowingId = Main.overview.connect('showing', () => deactivateAllForOverview());
     overviewHiddenId = Main.overview.connect('hidden', () => {
         handleOverviewHidden();
@@ -321,40 +374,15 @@ export function enable(extension) {
             syncAllVisibleRestBackdrops();
         }
     });
-    extensionStateChangedId = Main.extensionManager.connect(
-        'extension-state-changed',
-        (_mgr, ext) => {
-            if (ext?.uuid === BMS_EXTENSION_UUID) {
-                teardownAllSpaceDelegatedSlots();
-                teardownAllOverviewDelegatedSlots();
-                fallbackTracker.resetLevel1();
-                handleBmsExtensionStateChanged();
-                if (isEnabled()) {
-                    if (Main.overview.visible)
-                        scheduleOverviewSync(null, true);
-                    else
-                        syncAllVisibleRestBackdrops();
-                }
-            }
-        }
-    );
-    windowEnteredMonitorId = global.display.connect(
-        'window-entered-monitor',
-        (_display, _monitorIndex, metaWindow) => {
-            if (!isEnabled() || !metaWindow)
-                return;
-            if (Main.overview.visible)
-                scheduleOverviewSync(null, true);
-            else
-                scheduleDesktopResync(metaWindow);
-        }
-    );
+    if (isEnabled())
+        connectRuntimeSignals();
 
     gsettingsSignalIds = [
         gsettings.connect('changed::blur-my-shell-compat', () => {
             if (settingCompatFromTrip)
                 return;
             if (!gsettings.get_boolean('blur-my-shell-compat')) {
+                disconnectRuntimeSignals();
                 cancelDeferredWork();
                 deactivateStaticSync();
                 fallbackTracker.resetLevel1();
@@ -366,6 +394,7 @@ export function enable(extension) {
                 fallbackTracker.resetForReenable();
                 if (gsettings.get_boolean('blur-my-shell-compat-failed'))
                     gsettings.set_boolean('blur-my-shell-compat-failed', false);
+                connectRuntimeSignals();
                 activateStaticSync();
                 if (Main.overview.visible)
                     scheduleOverviewSync(null, true);
@@ -382,10 +411,7 @@ export function enable(extension) {
     ];
 }
 
-/**
- * Synchronously disconnect listeners, restore suppressed BMS actors, and free GPU resources.
- */
-export function disable() {
+function teardownAll({ restoreBms = true, restoreOriginal = true } = {}) {
     if (gsettings) {
         for (const id of gsettingsSignalIds)
             gsettings.disconnect(id);
@@ -394,6 +420,10 @@ export function disable() {
     gsettings = null;
 
     cancelDeferredWork();
+    if (uiGroupDestroyId) {
+        Main.layoutManager.uiGroup.disconnect(uiGroupDestroyId);
+        uiGroupDestroyId = 0;
+    }
     if (overviewShowingId) {
         Main.overview.disconnect(overviewShowingId);
         overviewShowingId = 0;
@@ -402,20 +432,13 @@ export function disable() {
         Main.overview.disconnect(overviewHiddenId);
         overviewHiddenId = 0;
     }
-    if (extensionStateChangedId) {
-        Main.extensionManager.disconnect(extensionStateChangedId);
-        extensionStateChangedId = 0;
-    }
-    if (windowEnteredMonitorId) {
-        global.display.disconnect(windowEnteredMonitorId);
-        windowEnteredMonitorId = 0;
-    }
+    disconnectRuntimeSignals();
 
-    disableStaticSync();
+    disableStaticSync({ restoreOriginal });
     disableOverview();
-    disableDesktop();
+    disableDesktop({ restoreBms });
     disableCacheManager();
-    disableBmsAdapter();
+    disableBmsAdapter({ restoreBms });
     pendingDesktopResyncWindows = null;
     clearSnippets();
     clearSharedGeometry();
@@ -425,11 +448,20 @@ export function disable() {
 }
 
 /**
+ * Synchronously disconnect listeners, restore suppressed BMS actors, and free GPU resources.
+ */
+export function disable() {
+    teardownAll();
+}
+
+/**
  * Return whether Blur my Shell compatibility is currently active.
  * @returns {boolean}
  */
 export function isEnabled() {
-    return Boolean(gsettings !== null && !fallbackTracker.isTripped() && Settings.prefs?.blur_my_shell_compat);
+    return gsettings !== null &&
+        !fallbackTracker.isTripped() &&
+        gsettings.get_boolean('blur-my-shell-compat');
 }
 
 /**

@@ -10,8 +10,8 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { getMonitorScaleFactor } from '../../shared/lib.js';
-import { BMS_MAX_DELEGATED_SLOTS_PER_SPACE } from '../blurCompatParams.js';
-import { BmsPipelineDelegate, inspectBmsPipelineDescriptor } from '../bmsPipelineDelegate.js';
+import { BMS_MAX_DELEGATED_SLOTS_PER_SPACE } from './blurCompatParams.js';
+import { BmsPipelineDelegate, inspectBmsPipelineDescriptor } from './bmsPipelineDelegate.js';
 import {
     CACHE_CLONE_NAME,
     CACHE_EFFECT_NAME,

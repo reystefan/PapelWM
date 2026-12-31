@@ -15,7 +15,7 @@ import {
     parseSharedBackgroundMonitorIndex,
     resolveStaticTargetBackground,
     shouldDetachStaticRecord,
-} from '../blurStaticSyncMath.js';
+} from './blurStaticSyncMath.js';
 
 const BMS_OVERVIEW_BACKGROUNDS_NAME = 'bms-overview-backgrounds';
 const BMS_PANEL_BACKGROUND_GROUP_NAME = 'bms-panel-backgroundgroup';
@@ -488,7 +488,7 @@ export function activateStaticSync() {
     collectAndSyncTargets();
 }
 
-export function deactivateStaticSync() {
+export function deactivateStaticSync({ restoreOriginal = true } = {}) {
     cancelPendingSync();
     if (shellSignals) {
         for (const { obj, id } of shellSignals)
@@ -502,7 +502,7 @@ export function deactivateStaticSync() {
 
     if (trackedRecords) {
         for (const bgManager of [...trackedRecords.keys()])
-            cleanupRecord(bgManager, true);
+            cleanupRecord(bgManager, restoreOriginal);
         trackedRecords.clear();
         trackedRecords = null;
     }
@@ -514,8 +514,8 @@ export function enableStaticSync(newCallbacks) {
         activateStaticSync();
 }
 
-export function disableStaticSync() {
-    deactivateStaticSync();
+export function disableStaticSync({ restoreOriginal = true } = {}) {
+    deactivateStaticSync({ restoreOriginal });
     callbacks = null;
 }
 

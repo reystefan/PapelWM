@@ -7,7 +7,6 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../../shared/settings.js';
 import {
     BMS_BLUR_ACTOR_NAME,
     clampCornerRadius,
@@ -15,8 +14,8 @@ import {
     extractBlurEffectParams,
     hasNonDefaultPipelineEffects,
     resolveCornerConfig,
-} from '../blurCompatParams.js';
-import { inspectBmsPipelineDescriptor } from '../bmsPipelineDelegate.js';
+} from './blurCompatParams.js';
+import { inspectBmsPipelineDescriptor } from './bmsPipelineDelegate.js';
 
 let suppressedBlurActors = null;
 let callbacks = null;
@@ -26,8 +25,18 @@ export function enableBmsAdapter(newCallbacks) {
     suppressedBlurActors = new Map();
 }
 
-export function disableBmsAdapter() {
-    restoreAllSuppressedBlurActors();
+export function disableBmsAdapter({ restoreBms = true } = {}) {
+    if (restoreBms) {
+        restoreAllSuppressedBlurActors();
+    } else if (suppressedBlurActors) {
+        for (const entry of suppressedBlurActors.values()) {
+            if (entry.visibleId)
+                entry.blurActor.disconnect(entry.visibleId);
+            if (entry.destroyId)
+                entry.blurActor.disconnect(entry.destroyId);
+        }
+        suppressedBlurActors.clear();
+    }
     suppressedBlurActors = null;
     callbacks = null;
 }
@@ -42,8 +51,8 @@ export function getSuppressedBlurActor(metaWindow) {
 
 export function getEffectiveCornerConfig(detectedCorners) {
     return resolveCornerConfig({
-        autoCornerRadius: Boolean(Settings.prefs?.blur_my_shell_auto_corner_radius ?? true),
-        manualCornerRadius: Settings.prefs?.blur_my_shell_corner_radius ?? 0,
+        autoCornerRadius: callbacks ? callbacks.getAutoCornerRadius() : true,
+        manualCornerRadius: callbacks ? callbacks.getManualCornerRadius() : 0,
         detectedCorners,
     });
 }
@@ -217,12 +226,8 @@ export function suppressBmsBlurActor(metaWindow, blurActor) {
         entry.visibleId = blurActor.connect('notify::visible', () => {
             if (callbacks?.isTripped())
                 return;
-            try {
-                if (blurActor.visible && suppressedBlurActors?.get(metaWindow) === entry)
-                    blurActor.hide();
-            } catch (error) {
-                callbacks?.onTrip(error);
-            }
+            if (blurActor.visible && suppressedBlurActors?.get(metaWindow) === entry)
+                blurActor.hide();
         });
         entry.destroyId = blurActor.connect('destroy', () => {
             entry.visibleId = 0;

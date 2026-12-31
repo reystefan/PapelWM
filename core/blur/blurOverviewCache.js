@@ -14,7 +14,7 @@ import {
     OVERVIEW_MAX_CACHES_PER_MONITOR,
     computeOverviewCacheEvictionForInsert,
     computeOverviewCachePruneList,
-} from '../blurOverviewCacheMath.js';
+} from './blurOverviewCacheMath.js';
 import { OVERVIEW_CACHE_HOLDER_NAME } from './blurShaders.js';
 import {
     applyCacheMode,

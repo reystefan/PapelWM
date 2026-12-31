@@ -34,9 +34,9 @@ import {
     normalizeEdgeFadeParams,
     shouldResyncOverviewEntry,
     needsRestStaticBackdrop,
-} from '../../core/blurCompatParams.js';
+} from '../../core/blur/blurCompatParams.js';
 
-describe('core/blurCompatParams', () => {
+describe('core/blur/blurCompatParams', () => {
     it('exports expected constants and clamps corner radius to [0, 32]', () => {
         assert.equal(BLUR_CORNER_RADIUS_MIN, 0);
         assert.equal(BLUR_CORNER_RADIUS_MAX, 32);

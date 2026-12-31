@@ -133,15 +133,10 @@ function safeRemoveEffect(effectsManager, effect) {
 }
 
 function safeDisconnectSignals(pipelinesManager, signalIds) {
-    if (!pipelinesManager)
+    if (!pipelinesManager || typeof pipelinesManager.disconnect !== 'function')
         return;
-    for (const id of signalIds) {
-        try {
-            pipelinesManager.disconnect(id);
-        } catch {
-            // Ignore teardown errors from an already-broken BMS manager.
-        }
-    }
+    for (const id of signalIds)
+        pipelinesManager.disconnect(id);
 }
 
 function applyEffectParamUpdate(effectsManager, entry, key, value) {

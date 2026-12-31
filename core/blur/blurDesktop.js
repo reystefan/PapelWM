@@ -8,7 +8,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { getMonitorScaleFactor } from '../../shared/lib.js';
-import { computeBlurBackdropSize, needsRestStaticBackdrop } from '../blurCompatParams.js';
+import { computeBlurBackdropSize, needsRestStaticBackdrop } from './blurCompatParams.js';
 import { BACKDROP_NAME } from './blurShaders.js';
 import { XrayBackdrop, destroyBackdropActor } from './blurEffects.js';
 import {
@@ -34,8 +34,8 @@ export function enableDesktop(newCallbacks) {
     floatingBackdrops = new Set();
 }
 
-export function disableDesktop() {
-    destroyAllDesktopBackdrops();
+export function disableDesktop({ restoreBms = true } = {}) {
+    destroyAllDesktopBackdrops({ restoreBms });
     tiledBackdrops = null;
     restBackdrops = null;
     floatingBackdrops = null;
@@ -113,7 +113,7 @@ function insertBackdropInClone(clone, backdrop) {
         clone.insert_child_at_index(backdrop, 0);
 }
 
-function destroyFloatingEntry(entry) {
+function destroyFloatingEntry(entry, { restoreBms = true } = {}) {
     if (!entry)
         return;
     floatingBackdrops?.delete(entry);
@@ -121,18 +121,18 @@ function destroyFloatingEntry(entry) {
         entry.backdrop.disconnect(entry.destroyId);
         entry.destroyId = 0;
     }
-    if (entry.metaWindow)
+    if (restoreBms && entry.metaWindow)
         restoreBmsBlurActor(entry.metaWindow);
     const backdrop = entry.backdrop;
     entry.backdrop = null;
     destroyBackdropActor(backdrop);
 }
 
-export function destroyAllFloatingBackdrops() {
+export function destroyAllFloatingBackdrops({ restoreBms = true } = {}) {
     if (!floatingBackdrops)
         return;
     for (const entry of [...floatingBackdrops])
-        destroyFloatingEntry(entry);
+        destroyFloatingEntry(entry, { restoreBms });
     floatingBackdrops.clear();
 }
 
@@ -187,14 +187,14 @@ export function destroyAllRestBackdrops({ restoreBms = true } = {}) {
     restBackdrops.clear();
 }
 
-export function destroyAllDesktopBackdrops() {
+export function destroyAllDesktopBackdrops({ restoreBms = true } = {}) {
     if (tiledBackdrops) {
         for (const metaWindow of [...tiledBackdrops.keys()])
-            destroyBackdrop(metaWindow);
+            destroyBackdrop(metaWindow, { restoreBms });
         tiledBackdrops.clear();
     }
-    destroyAllRestBackdrops();
-    destroyAllFloatingBackdrops();
+    destroyAllRestBackdrops({ restoreBms });
+    destroyAllFloatingBackdrops({ restoreBms });
 }
 
 /**
@@ -412,7 +412,7 @@ export function hasActiveBackdrop(metaWindow) {
  * Destroy and remove the tiled and rest xray backdrop entries for @metaWindow.
  * @param {Meta.Window} metaWindow
  */
-export function destroyBackdrop(metaWindow) {
+export function destroyBackdrop(metaWindow, { restoreBms = true } = {}) {
     const entry = tiledBackdrops?.get(metaWindow);
     if (entry) {
         tiledBackdrops.delete(metaWindow);
@@ -425,7 +425,8 @@ export function destroyBackdrop(metaWindow) {
         destroyBackdropActor(backdrop);
     }
     destroyRestBackdrop(metaWindow, { restoreBms: false });
-    restoreBmsBlurActor(metaWindow);
+    if (restoreBms)
+        restoreBmsBlurActor(metaWindow);
 }
 
 /**

@@ -31,7 +31,8 @@ import {
 } from './windowLifecycle.js';
 import { setHost as setSpaceLayoutHost } from './spaceLayout.js';
 import { setHost as setSpaceHost } from './space.js';
-import { setHost as setSpacesHost, SaveState, Spaces } from './spaces.js';
+import { SaveState } from './saveState.js';
+import { setHost as setSpacesHost, Spaces } from './spaces.js';
 
 export {
     stack_margin,
@@ -278,7 +279,6 @@ function wireSubmoduleHosts() {
         gesturesHorizontalScroll: (space, actor, event) => Gestures.horizontalScroll(space, actor, event),
     });
     setSpacesHost({
-        getSpaces: () => spaces,
         getGsettings: () => gsettings,
         getInPreview: () => inPreview,
         setInPreview: mode => { inPreview = mode; },
@@ -352,8 +352,7 @@ function handleShellShutdown() {
     cancelPendingAsyncWork();
     grabSignals?.destroy();
     signals?.destroy();
-    spaces?.signals?.destroy();
-    spaces?.forEach(space => space.signals?.destroy());
+    spaces?.onShellShutdown();
 }
 
 export function enable(extension) {
@@ -367,7 +366,7 @@ export function enable(extension) {
     interfaceSettings = new Gio.Settings({ schema_id: "org.gnome.desktop.interface" });
 
     displayConfig = new DisplayConfig();
-    saveState = new SaveState();
+    saveState = new SaveState(() => spaces);
     saveState.loadFromSerialized(gsettings.get_string(RESTORE_SESSION_LAYOUT_KEY), {
         nowMs: Date.now(),
         monotonicUs: GLib.get_monotonic_time(),

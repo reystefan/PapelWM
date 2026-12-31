@@ -22,7 +22,7 @@ import * as Utils from '../core/utils.js';
 import { getOverviewWorkspacesViews } from '../core/overviewIntrospection.js';
 import * as WindowState from '../core/windowState.js';
 import * as NiriTransitions from '../niri/transitions.js';
-import * as OverviewLayout from '../overview/overviewLayout.js';
+import * as OverviewLayout from '../overview/strip/overviewLayout.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';
 
@@ -264,7 +264,7 @@ export function setupOverrides() {
 
     /**
      * Select StripLayoutStrategy (or the customized UnalignedLayoutStrategy fallback in
-     * overview/overviewLayout.js / overview/unalignedLayout.js) for Overview workspaces.
+     * overview/strip/overviewLayout.js / overview/strip/unalignedLayout.js) for Overview workspaces.
      */
     registerOverridePrototype(Workspace.WorkspaceLayout, '_createBestLayout', function(area) {
         // Delegate non-Workspace subclasses (e.g. ScreenshotUI's UIWindowSelectorLayout) to native layout

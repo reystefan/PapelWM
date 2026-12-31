@@ -17,7 +17,7 @@ import {
     resolveTrackStyle,
     resolveWindowTileStyle,
     stripCssComments,
-} from '../../overview/minimapThemeMath.js';
+} from '../../overview/minimap/minimapThemeMath.js';
 
 describe('minimapThemeMath color helpers', () => {
     it('computes accurate relative luminance and WCAG contrast ratios', () => {

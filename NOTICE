@@ -34,7 +34,7 @@ under GPL-3.0-or-later):
   Adapted from GNOME Shell's js/ui/background.js.
   https://gitlab.gnome.org/GNOME/gnome-shell
 
-- overview/unalignedLayout.js (re-exported by overview/overviewLayout.js)
+- overview/strip/unalignedLayout.js (re-exported by overview/strip/overviewLayout.js)
   UnalignedLayoutStrategy adapted from GNOME Shell's js/ui/workspace.js.
   https://gitlab.gnome.org/GNOME/gnome-shell
 

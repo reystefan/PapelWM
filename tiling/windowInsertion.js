@@ -15,7 +15,7 @@ import * as WindowState from '../core/windowState.js';
 import { shouldSkipWorkspaceWindowAdded } from '../core/windowStabilizerGuards.js';
 import { driver as NiriDriver } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
-import { shouldConsumePendingAppDrop } from '../overview/appDropQueue.js';
+import { shouldConsumePendingAppDrop } from '../overview/dnd/appDropQueue.js';
 import { SlurpInsertPosition } from './constants.js';
 import {
     isTransient,

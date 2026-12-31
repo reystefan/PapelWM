@@ -9,7 +9,7 @@ import {
     computeChromeHorizontalRect,
     computeHorizontalEdgeFadeParams,
     resolveAllocatedChromeWidth,
-} from '../../overview/edgeFadeMath.js';
+} from '../../overview/strip/edgeFadeMath.js';
 
 function approx(actual, expected, eps = 1e-6) {
     assert.ok(

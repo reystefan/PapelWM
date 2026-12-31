@@ -20,7 +20,7 @@ import {
     createScrollClassifierState,
     isEmptyStripAreaCurrent,
     resetScrollClassifierState,
-} from '../../overview/overviewScrollMath.js';
+} from '../../overview/strip/overviewScrollMath.js';
 
 function approx(actual, expected, eps = 1e-6) {
     assert.ok(

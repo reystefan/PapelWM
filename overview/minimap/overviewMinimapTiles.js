@@ -7,7 +7,7 @@ import Graphene from 'gi://Graphene';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import { clamp } from './dropTarget.js';
+import { clamp } from '../dnd/dropTarget.js';
 import {
     MINIMAP_BASE_ICON_SIZE,
     alignLocalPointToPhysicalGrid,

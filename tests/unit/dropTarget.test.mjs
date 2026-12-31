@@ -25,8 +25,8 @@ import {
     isMismatchedMonitorWorkspaceCard,
     isSameWorkspaceDrop,
     resolveDropIndicatorPresentation,
-} from '../../overview/dropTarget.js';
-import { computeEmptyStripGeometry } from '../../overview/overviewScrollMath.js';
+} from '../../overview/dnd/dropTarget.js';
+import { computeEmptyStripGeometry } from '../../overview/strip/overviewScrollMath.js';
 
 function makeStripState(overrides = {}) {
     return {

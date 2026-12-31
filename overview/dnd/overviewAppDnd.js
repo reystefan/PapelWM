@@ -4,13 +4,13 @@ import Shell from 'gi://Shell';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Utils from '../core/utils.js';
-import { animationsAllowed } from '../niri/driver.js';
+import * as Utils from '../../core/utils.js';
+import { animationsAllowed } from '../../niri/driver.js';
 import {
     canHandleOverviewAppDrop,
     createAppDropQueue,
 } from './appDropQueue.js';
-import * as OverviewSlotMotion from './overviewSlotMotion.js';
+import * as OverviewSlotMotion from '../overviewSlotMotion.js';
 
 const SETTING_KEY = 'overview-app-drop-positioning';
 

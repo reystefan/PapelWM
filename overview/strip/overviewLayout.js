@@ -10,12 +10,12 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
-import * as Settings from '../shared/settings.js';
-import * as WindowState from '../core/windowState.js';
-import * as OverviewDnd from './overviewDnd.js';
-import * as OverviewResize from './overviewResize.js';
-import * as OverviewSlotMotion from './overviewSlotMotion.js';
-import { applySlotOffset } from './overviewMotionMath.js';
+import * as Settings from '../../shared/settings.js';
+import * as WindowState from '../../core/windowState.js';
+import * as OverviewDnd from '../overviewDnd.js';
+import * as OverviewResize from '../overviewResize.js';
+import * as OverviewSlotMotion from '../overviewSlotMotion.js';
+import { applySlotOffset } from '../overviewMotionMath.js';
 import {
     USER_MIN_ZOOM,
     computeEffectiveMaxZoom,

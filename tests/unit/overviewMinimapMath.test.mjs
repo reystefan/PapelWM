@@ -17,7 +17,7 @@ import {
     createEmptyMinimapLayout,
     findHoveredMinimapItem,
     isTileVisibleInViewport,
-} from '../../overview/overviewMinimapMath.js';
+} from '../../overview/minimap/overviewMinimapMath.js';
 
 describe('computeMinimapLayout', () => {
     it('spans the workspace wallpaper width concentrically and expands upward from the bottom edge', () => {

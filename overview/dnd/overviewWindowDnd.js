@@ -13,14 +13,14 @@ import * as WindowPreview from 'resource:///org/gnome/shell/ui/windowPreview.js'
 import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 
-import * as WindowState from '../core/windowState.js';
+import * as WindowState from '../../core/windowState.js';
 import {
     isMismatchedMonitorWorkspaceCard,
     isSameWorkspaceDrop,
 } from './dropTarget.js';
 import * as OverviewAppDnd from './overviewAppDnd.js';
-import * as OverviewResize from './overviewResize.js';
-import * as OverviewSlotMotion from './overviewSlotMotion.js';
+import * as OverviewResize from '../overviewResize.js';
+import * as OverviewSlotMotion from '../overviewSlotMotion.js';
 
 const OVERRIDE_SCOPE = 'overview-window-dnd';
 const PENDING_INTER_DROP_TTL_US = 1_500_000; // 1.5 s lazy expiration via GLib.get_monotonic_time()

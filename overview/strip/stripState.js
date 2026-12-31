@@ -3,19 +3,19 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../shared/settings.js';
-import { animationsAllowed } from '../niri/driver.js';
+import * as Settings from '../../shared/settings.js';
+import { animationsAllowed } from '../../niri/driver.js';
 import {
     clamp,
     workspaceToStrip as stripFromWorkspaceCoords,
     stripToWorkspaceRect as workspaceRectFromStrip,
-} from './dropTarget.js';
-import { OverviewMinimap } from './overviewMinimap.js';
+} from '../dnd/dropTarget.js';
+import { OverviewMinimap } from '../minimap/overviewMinimap.js';
 import { StripEdgeEffects } from './edgeEffects.js';
-import { StripDragFeedback } from './dragFeedback.js';
+import { StripDragFeedback } from '../dnd/dragFeedback.js';
 import { StripScrollController } from './stripScrollController.js';
-import * as OverviewResize from './overviewResize.js';
-import * as OverviewSlotMotion from './overviewSlotMotion.js';
+import * as OverviewResize from '../overviewResize.js';
+import * as OverviewSlotMotion from '../overviewSlotMotion.js';
 
 import {
     MAX_ZOOM,

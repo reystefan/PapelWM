@@ -7,7 +7,7 @@ import {
     canHandleOverviewAppDrop,
     shouldConsumePendingAppDrop,
     createAppDropQueue,
-} from '../../overview/appDropQueue.js';
+} from '../../overview/dnd/appDropQueue.js';
 
 describe('createAppDropQueue', () => {
     it('consumes entries FIFO per appId across interleaved apps and duplicate drops', () => {

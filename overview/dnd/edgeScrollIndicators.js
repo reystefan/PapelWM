@@ -11,9 +11,9 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { findActiveOverviewWorkspaceForMonitor } from '../core/overviewIntrospection.js';
-import { scaleDurationMs } from '../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
+import { findActiveOverviewWorkspaceForMonitor } from '../../core/overviewIntrospection.js';
+import { scaleDurationMs } from '../../niri/math.js';
+import { driver as NiriDriver, animationsAllowed } from '../../niri/driver.js';
 import { clamp } from './dropTarget.js';
 import {
     EDGE_SCROLL_SLIDE_SCALE,
@@ -23,7 +23,7 @@ import {
     evaluateEdgeScrollHit,
     resolveAvailableScrollDirections,
 } from './edgeScrollMath.js';
-import { resolveEdgeScrollStyle } from './minimapThemeMath.js';
+import { resolveEdgeScrollStyle } from '../minimap/minimapThemeMath.js';
 
 const FADE_IN_DURATION_MS = 160;
 const FADE_OUT_DURATION_MS = 150;

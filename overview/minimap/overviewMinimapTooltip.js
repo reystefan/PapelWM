@@ -8,7 +8,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import { clamp } from './dropTarget.js';
+import { clamp } from '../dnd/dropTarget.js';
 import {
     alignLocalPointToPhysicalGrid,
     computeTooltipPosition,

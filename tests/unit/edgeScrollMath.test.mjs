@@ -9,7 +9,7 @@ import {
     computeIndicatorX,
     evaluateEdgeScrollHit,
     resolveAvailableScrollDirections,
-} from '../../overview/edgeScrollMath.js';
+} from '../../overview/dnd/edgeScrollMath.js';
 
 describe('resolveAvailableScrollDirections', () => {
     it('returns false on both sides when strip cannot scroll', () => {

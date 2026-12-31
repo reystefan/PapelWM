@@ -7,9 +7,9 @@ import Clutter from 'gi://Clutter';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { NIRI_PRESETS } from '../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
-import { clamp } from './dropTarget.js';
+import { NIRI_PRESETS } from '../../niri/math.js';
+import { driver as NiriDriver, animationsAllowed } from '../../niri/driver.js';
+import { clamp } from '../dnd/dropTarget.js';
 import {
     MAX_ZOOM,
     USER_MIN_ZOOM,

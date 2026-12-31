@@ -3,7 +3,7 @@
  * Copyright (C) 2026 PapelWM contributors
  */
 
-import { clamp } from './dropTarget.js';
+import { clamp } from '../dnd/dropTarget.js';
 
 export const DEFAULT_DARK_SURFACE = Object.freeze({ r: 34, g: 34, b: 38, a: 255 });
 export const DEFAULT_LIGHT_INK = Object.freeze({ r: 250, g: 250, b: 251, a: 255 });

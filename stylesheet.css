@@ -116,7 +116,7 @@ NOTE: please update `./config/user.css` with any new styles added here.
 }
 
 /*
- * Minimap colors are applied dynamically by overview/minimapTheme.js so theme
+ * Minimap colors are applied dynamically by overview/minimap/minimapTheme.js so theme
  * stylesheets (application_stylesheet) and user.css/custom.css overrides are not
  * shadowed by extension stylesheet precedence in St.Theme.
  */
@@ -171,7 +171,7 @@ NOTE: please update `./config/user.css` with any new styles added here.
 }
 
 /*
- * Edge auto-scroll indicator colors are applied dynamically by overview/minimapTheme.js
+ * Edge auto-scroll indicator colors are applied dynamically by overview/minimap/minimapTheme.js
  * from the active Shell theme's dock surface unless overridden in user.css/custom CSS.
  */
 .papelwm-overview-edge-scroll {

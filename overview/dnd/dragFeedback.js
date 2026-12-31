@@ -5,9 +5,9 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../shared/settings.js';
-import { NIRI_PRESETS, scaleDurationMs } from '../niri/math.js';
-import { driver as NiriDriver, animationsAllowed, getSlowDownFactor } from '../niri/driver.js';
+import * as Settings from '../../shared/settings.js';
+import { NIRI_PRESETS, scaleDurationMs } from '../../niri/math.js';
+import { driver as NiriDriver, animationsAllowed, getSlowDownFactor } from '../../niri/driver.js';
 import {
     PENDING_INDICATOR_MAX_OPACITY,
     PENDING_INDICATOR_STATIC_OPACITY,

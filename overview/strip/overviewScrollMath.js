@@ -3,7 +3,7 @@
  * Copyright (C) 2026 PapelWM contributors
  */
 
-import { clamp } from './dropTarget.js';
+import { clamp } from '../dnd/dropTarget.js';
 
 export const USER_MIN_ZOOM = 0.35;
 export const MAX_ZOOM = 1.0;

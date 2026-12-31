@@ -10,10 +10,10 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../shared/settings.js';
-import { getMonitorScaleFactor } from '../shared/lib.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
-import { clamp } from './dropTarget.js';
+import * as Settings from '../../shared/settings.js';
+import { getMonitorScaleFactor } from '../../shared/lib.js';
+import { driver as NiriDriver, animationsAllowed } from '../../niri/driver.js';
+import { clamp } from '../dnd/dropTarget.js';
 import {
     MINIMAP_EXPAND_SCALE,
     MINIMAP_EXPAND_SPRING,

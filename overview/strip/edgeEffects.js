@@ -2,16 +2,16 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import * as Settings from '../shared/settings.js';
-import * as BlurCompat from '../core/blurCompat.js';
-import { NiriOverviewEdgeFadeEffect } from '../niri/shaders.js';
-import { clamp } from './dropTarget.js';
+import * as Settings from '../../shared/settings.js';
+import * as BlurCompat from '../../core/blurCompat.js';
+import { NiriOverviewEdgeFadeEffect } from '../../niri/shaders.js';
+import { clamp } from '../dnd/dropTarget.js';
 import {
     computeChromeEdgeFadeParams,
     computeHorizontalEdgeFadeParams,
     resolveAllocatedChromeWidth,
 } from './edgeFadeMath.js';
-import * as OverviewResize from './overviewResize.js';
+import * as OverviewResize from '../overviewResize.js';
 
 function resolveChromeActorWidth(actor, slotWidth) {
     const [minW, natW] = actor.get_preferred_width(-1);

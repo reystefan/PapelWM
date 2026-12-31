@@ -3,7 +3,7 @@
  * Copyright (C) 2026 PapelWM contributors
  */
 
-import { clamp } from './dropTarget.js';
+import { clamp } from '../dnd/dropTarget.js';
 
 export const MINIMAP_EXPAND_SPRING = Object.freeze({
     kind: 'spring',

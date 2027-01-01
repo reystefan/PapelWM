@@ -3,7 +3,11 @@ import { describe, it } from 'node:test';
 
 import {
     MIN_SLOT_OFFSET_PX,
+    MIN_INITIAL_DROP_SCALE,
+    MAX_INITIAL_DROP_SCALE,
     computeVisualOriginFromBox,
+    computeInitialDropScale,
+    resolveInitialDropOpacity,
     projectVisualOriginToStripOffset,
     shouldAnimateOffset,
     applySlotOffset,
@@ -29,6 +33,70 @@ describe('overview/overviewMotionMath', () => {
             computeVisualOriginFromBox({ x: 400, y: 200, width: 256, height: 180, anchorCenter: true }, 560, 400),
             { visX: 400 + (256 - 560) / 2, visY: 200 + (180 - 400) / 2 }
         );
+    });
+
+    it('computes uniform initial drop scale for center-anchored drag thumbnails', () => {
+        assert.equal(computeInitialDropScale(null, 500, 400), null);
+        assert.equal(
+            computeInitialDropScale({ width: 256, height: 180, anchorCenter: false }, 512, 360),
+            null
+        );
+        assert.equal(
+            computeInitialDropScale({ width: 256, height: 180, anchorCenter: true }, 512, 360),
+            0.5
+        );
+        // Uses minimum axis ratio when aspect differs so Frame 0 never exceeds miniature bounds
+        assert.equal(
+            computeInitialDropScale({ width: 200, height: 256, anchorCenter: true }, 400, 320),
+            0.5
+        );
+        // Near-full-size or oversized thumbnails skip redundant scale animation
+        assert.equal(
+            computeInitialDropScale({ width: 254, height: 179, anchorCenter: true }, 256, 180),
+            null
+        );
+        assert.equal(
+            computeInitialDropScale({ width: 300, height: 220, anchorCenter: true }, 256, 180),
+            null
+        );
+        // Boundary around MAX_INITIAL_DROP_SCALE
+        assert.ok(
+            computeInitialDropScale(
+                { width: 100 * (MAX_INITIAL_DROP_SCALE - 0.01), height: 100, anchorCenter: true },
+                100,
+                100
+            ) !== null
+        );
+        // Clamps degenerate tiny thumbnails to MIN_INITIAL_DROP_SCALE
+        assert.equal(
+            computeInitialDropScale({ width: 1, height: 1, anchorCenter: true }, 1000, 1000),
+            MIN_INITIAL_DROP_SCALE
+        );
+        // Rejects non-finite or non-positive inputs
+        assert.equal(
+            computeInitialDropScale({ width: NaN, height: 100, anchorCenter: true }, 400, 400),
+            null
+        );
+        assert.equal(
+            computeInitialDropScale({ width: 256, height: 180, anchorCenter: true }, 0, 360),
+            null
+        );
+        assert.equal(
+            computeInitialDropScale({ width: 256, height: 180, anchorCenter: true }, 512, -10),
+            null
+        );
+    });
+
+    it('normalizes starting drop opacity only for center-anchored thumbnails below 255', () => {
+        assert.equal(resolveInitialDropOpacity(null), null);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: false, startOpacity: 100 }), null);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true }), null);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true, startOpacity: NaN }), null);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true, startOpacity: 255 }), null);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true, startOpacity: 300 }), null);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true, startOpacity: 100 }), 100);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true, startOpacity: 173.6 }), 174);
+        assert.equal(resolveInitialDropOpacity({ anchorCenter: true, startOpacity: -20 }), 0);
     });
 
     it('projects Frame-0 visual origin across scroll, origin, and scale changes with zero error', () => {

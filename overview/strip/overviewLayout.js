@@ -38,6 +38,15 @@ function resolveWindowTiledWidth(metaWindow, fallbackWidth) {
     return fallbackWidth;
 }
 
+function resolveWindowTiledHeight(metaWindow, fallbackHeight) {
+    const ovTarget = OverviewResize.getActiveTargetSize(metaWindow);
+    if (ovTarget?.height > 0)
+        return ovTarget.height;
+    if (WindowState.isResizing(metaWindow) && metaWindow._targetHeight > 0)
+        return metaWindow._targetHeight;
+    return fallbackHeight;
+}
+
 /**
  * Layout strategy projecting the 2D [[MetaWindow]] Space strip 1:1 into GNOME Shell 51's
  * Overview using the Workspace card's exact workarea scale and PaperWM clone coordinates.
@@ -127,13 +136,8 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                 for (let i = 0; i < activeWins.length; i++) {
                     const { metaWindow, preview } = activeWins[i];
                     const frame = metaWindow.get_frame_rect();
-                    const ovTarget = OverviewResize.getActiveTargetSize(metaWindow);
                     const entryW = resolveWindowTiledWidth(metaWindow, frame.width);
-                    const entryH = ovTarget?.height ?? (
-                        WindowState.isResizing(metaWindow) && metaWindow._targetHeight > 0
-                            ? metaWindow._targetHeight
-                            : frame.height
-                    );
+                    const entryH = resolveWindowTiledHeight(metaWindow, frame.height);
                     winEntries.push({
                         metaWindow,
                         preview,
@@ -163,7 +167,7 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
                 const colWidth = Math.min(Math.max(200, rawMaxW), maxColW);
 
                 const rawHeights = activeWins.map(({ metaWindow }) =>
-                    Math.max(120, metaWindow.get_frame_rect().height)
+                    Math.max(120, resolveWindowTiledHeight(metaWindow, metaWindow.get_frame_rect().height))
                 );
                 const sumRawH = rawHeights.reduce((a, b) => a + b, 0);
                 const totalGapsH = gap * Math.max(0, activeWins.length - 1);
@@ -350,46 +354,58 @@ export class StripLayoutStrategy extends Workspace.LayoutStrategy {
             const cellY = originY + (entry.y + oy) * scale;
             const bbox = entry.preview?.boundingBox ?? entry.metaWindow.get_frame_rect();
 
+            const animSize = OverviewResize.getAnimatedEntrySize(entry.preview);
+            let drawnW;
+            let drawnH;
+            let targetX;
+            let targetY;
+
             if (!layout.isDraggingThisSpace) {
-                const animSize = OverviewResize.getAnimatedEntrySize(entry.preview);
-                const drawnW = Math.max(1, (animSize ? animSize.width : bbox.width) * scale);
-                const drawnH = Math.max(1, (animSize ? animSize.height : bbox.height) * scale);
+                drawnW = Math.max(1, (animSize ? animSize.width : bbox.width) * scale);
+                drawnH = Math.max(1, (animSize ? animSize.height : bbox.height) * scale);
                 if (animSize)
                     OverviewResize.syncPreviewOverlayScale(entry.preview, scale);
+                targetX = cellX;
+                targetY = cellY;
+            } else if (animSize) {
+                const cellW = entry.width * scale;
+                const cellH = entry.height * scale;
+                drawnW = Math.max(1, animSize.width * scale);
+                drawnH = Math.max(1, animSize.height * scale);
+                OverviewResize.syncPreviewOverlayScale(entry.preview, scale);
+                targetX = cellX + Math.max(0, cellW - drawnW) / 2;
+                targetY = cellY + Math.max(0, cellH - drawnH) / 2;
+            } else {
+                const cellW = entry.width * scale;
+                const cellH = entry.height * scale;
+                const fitScaleX = bbox.width > 0 ? cellW / bbox.width : scale;
+                const fitScaleY = bbox.height > 0 ? cellH / bbox.height : scale;
+                const fitScale = Math.min(scale, fitScaleX, fitScaleY);
 
-                const { offsetX, offsetY } = OverviewSlotMotion.resolveAndGetOffset(
-                    state?.workspace ?? null,
-                    entry.preview,
-                    cellX,
-                    cellY,
-                    drawnW,
-                    drawnH,
-                    scale
-                );
-                const pos = applySlotOffset(cellX, cellY, offsetX, offsetY, scale);
-                slots.push([pos.x, pos.y, drawnW, drawnH, entry.preview]);
-                return;
+                drawnW = Math.max(1, bbox.width * fitScale);
+                drawnH = Math.max(1, bbox.height * fitScale);
+                targetX = cellX + Math.max(0, cellW - drawnW) / 2;
+                targetY = cellY + Math.max(0, cellH - drawnH) / 2;
             }
 
-            const cellW = entry.width * scale;
-            const cellH = entry.height * scale;
-            const fitScaleX = bbox.width > 0 ? cellW / bbox.width : scale;
-            const fitScaleY = bbox.height > 0 ? cellH / bbox.height : scale;
-            const fitScale = Math.min(fitScaleX, fitScaleY);
-
-            const drawnW = Math.max(1, Math.round(bbox.width * fitScale));
-            const drawnH = Math.max(1, Math.round(bbox.height * fitScale));
-            const centeredX = Math.round(cellX + (cellW - drawnW) / 2);
-            const centeredY = Math.round(cellY + (cellH - drawnH) / 2);
-
-            slots.push([centeredX, centeredY, drawnW, drawnH, entry.preview]);
+            const { offsetX, offsetY } = OverviewSlotMotion.resolveAndGetOffset(
+                state?.workspace ?? null,
+                entry.preview,
+                targetX,
+                targetY,
+                drawnW,
+                drawnH,
+                scale
+            );
+            const pos = applySlotOffset(targetX, targetY, offsetX, offsetY, scale);
+            slots.push([pos.x, pos.y, drawnW, drawnH, entry.preview]);
         };
 
         for (const col of layout.columns) {
             for (const entry of col.windows)
                 pushEntry(entry);
         }
-        if (state?.workspace && !layout.isDraggingThisSpace)
+        if (state?.workspace)
             OverviewSlotMotion.clearPendingSnapshot(state.workspace);
         for (const entry of layout.floatingEntries) {
             if (liveWindows && !liveWindows.has(entry.preview))

@@ -1,4 +1,6 @@
 export const MIN_SLOT_OFFSET_PX = 1.0;
+export const MIN_INITIAL_DROP_SCALE = 0.05;
+export const MAX_INITIAL_DROP_SCALE = 0.99;
 
 function normalizeScale(scale) {
     return Number.isFinite(scale) && scale > 0.01 ? scale : 1.0;
@@ -29,6 +31,43 @@ export function computeVisualOriginFromBox(box, slotW, slotH) {
     }
 
     return { visX: box.x, visY: box.y };
+}
+
+/**
+ * Compute the uniform initial scale factor for a center-anchored dropped preview
+ * so Frame 0 matches the dragged miniature's visual size before springing to 1.0.
+ * Returns `null` when the box is not a dropped thumbnail or is already near full size.
+ * @param {{ width: number, height: number, anchorCenter?: boolean } | null | undefined} box
+ * @param {number} slotW
+ * @param {number} slotH
+ * @returns {number | null}
+ */
+export function computeInitialDropScale(box, slotW, slotH) {
+    if (!box?.anchorCenter ||
+        !Number.isFinite(box.width) || !Number.isFinite(box.height) ||
+        !Number.isFinite(slotW) || !Number.isFinite(slotH) ||
+        box.width <= 0 || box.height <= 0 || slotW <= 0 || slotH <= 0) {
+        return null;
+    }
+
+    const ratio = Math.min(box.width / slotW, box.height / slotH);
+    if (!Number.isFinite(ratio) || ratio <= 0 || ratio >= MAX_INITIAL_DROP_SCALE)
+        return null;
+
+    return Math.max(MIN_INITIAL_DROP_SCALE, ratio);
+}
+
+/**
+ * Normalize an optional starting opacity captured from a dropped drag thumbnail.
+ * Returns a clamped integer in `[0, 254]` when a fade-in is needed, or `null`.
+ * @param {{ anchorCenter?: boolean, startOpacity?: number } | null | undefined} box
+ * @returns {number | null}
+ */
+export function resolveInitialDropOpacity(box) {
+    if (!box?.anchorCenter || !Number.isFinite(box.startOpacity))
+        return null;
+    const clamped = Math.round(Math.max(0, Math.min(255, box.startOpacity)));
+    return clamped < 255 ? clamped : null;
 }
 
 /**

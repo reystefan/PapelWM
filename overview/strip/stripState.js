@@ -106,6 +106,7 @@ export class WorkspaceStripState {
     }
 
     freezeZoom() {
+        this.stopZoom();
         if (this._zoomFrozenValue === null)
             this._zoomFrozenValue = this.zoomFactor;
     }

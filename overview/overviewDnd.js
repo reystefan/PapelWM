@@ -284,10 +284,11 @@ export function invalidateStripSlots(workspace, rebuildTopology = false) {
             lm.layout_frozen = false;
         }
         if (isPaperStripLayout(lm) && lm._workarea) {
-            if (!stripHost.isDragActive() &&
-                Main.overview.visible && !Main.overview.closing &&
+            if (Main.overview.visible && !Main.overview.closing &&
                 !Main.overview.animationInProgress && shouldAnimate()) {
-                OverviewSlotMotion.captureWorkspaceSnapshot(workspace);
+                OverviewSlotMotion.captureWorkspaceSnapshot(workspace, {
+                    excludePreview: OverviewWindowDnd.getActiveDraggedPreview(),
+                });
             }
             if (OverviewResize.hasResizingPreviewInWorkspace(workspace) ||
                 OverviewSlotMotion.hasActiveOrPendingForWorkspace(workspace)) {

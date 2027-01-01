@@ -28,7 +28,53 @@ const PENDING_INTER_DROP_TTL_US = 1_500_000; // 1.5 s lazy expiration via GLib.g
 let dragMonitor = null;
 let activeDrag = null;
 let pendingInterDrop = null;
+let dragOpacityLaterId = 0;
 let host = null;
+
+function cancelDragStartOpacityFade() {
+    if (dragOpacityLaterId !== 0) {
+        global.compositor.get_laters().remove(dragOpacityLaterId);
+        dragOpacityLaterId = 0;
+    }
+}
+
+/**
+ * Smoothly fade the dragged thumbnail opacity (255 -> dnd.js target) in sync with
+ * dnd.js's scale-down ease. Runs on BEFORE_REDRAW so dnd.js has already captured
+ * _dragOrigOpacity = 255 before applying its dragActorOpacity.
+ */
+function scheduleDragStartOpacityFade(preview) {
+    if (dragOpacityLaterId !== 0) {
+        global.compositor.get_laters().remove(dragOpacityLaterId);
+        dragOpacityLaterId = 0;
+    }
+    if (!preview || !host?.shouldAnimate())
+        return;
+
+    dragOpacityLaterId = global.compositor.get_laters().add(
+        Meta.LaterType.BEFORE_REDRAW,
+        () => {
+            dragOpacityLaterId = 0;
+            if (!host?.getWorkspaceStates() ||
+                activeDrag?.preview !== preview ||
+                !preview.inDrag ||
+                preview.get_parent() !== Main.uiGroup ||
+                !host.shouldAnimate()) {
+                return GLib.SOURCE_REMOVE;
+            }
+            const targetOpacity = preview.opacity;
+            if (targetOpacity >= 255)
+                return GLib.SOURCE_REMOVE;
+            preview.opacity = 255;
+            preview.ease({
+                opacity: targetOpacity,
+                duration: DND.SCALE_ANIMATION_TIME,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            return GLib.SOURCE_REMOVE;
+        }
+    );
+}
 
 function isDraggablePaperWindow(metaWindow) {
     if (!metaWindow)
@@ -73,7 +119,14 @@ function captureDroppedPreviewRect(container, preview) {
         width <= 0 || height <= 0) {
         return null;
     }
-    return { x: x1, y: y1, width, height, anchorCenter: true };
+    return {
+        x: x1,
+        y: y1,
+        width,
+        height,
+        anchorCenter: true,
+        startOpacity: preview.opacity,
+    };
 }
 
 /**
@@ -161,6 +214,7 @@ export function clearPendingInterDrop() {
 }
 
 export function clearAllDragStates(immediate = false) {
+    cancelDragStartOpacityFade();
     OverviewAppDnd.clearActiveDrag(immediate);
     const workspaceStates = host?.getWorkspaceStates() ?? null;
     const prevSourceWs = activeDrag?.sourceWorkspace ?? null;
@@ -260,7 +314,7 @@ function registerDragOverrides() {
 
         if (ws && isDraggablePaperWindow(metaWindow) && host.isPaperStripLayout(ws._container?.layout_manager)) {
             OverviewResize.finishForPreview(this, { rebuildTopology: false });
-            OverviewSlotMotion.finishForWorkspace(ws);
+            OverviewSlotMotion.finishForPreview(this);
             activeDrag = {
                 metaWindow,
                 preview: this,
@@ -270,6 +324,7 @@ function registerDragOverrides() {
             };
             const state = host.getOrCreateWorkspaceState(ws);
             if (state) {
+                state.stopScroll();
                 state.freezeZoom();
                 state.clearEdgeFadeForPreview(this);
                 state.syncMinimapInteractivity();
@@ -279,6 +334,7 @@ function registerDragOverrides() {
             }
             host.invalidateStripSlots(ws, true);
             host.onDragStarted(ws);
+            scheduleDragStartOpacityFade(this);
         }
 
         return orig.apply(this, args);
@@ -403,6 +459,7 @@ function registerDragOverrides() {
         });
 
         if (isSameWorkspace) {
+            cancelDragStartOpacityFade();
             const preview = source instanceof Clutter.Actor ? source : actor;
             if (host.shouldAnimate() && !Main.overview.closing && !Main.overview.animationInProgress) {
                 const droppedVisualRect = captureDroppedPreviewRect(this._container, preview);
@@ -456,6 +513,7 @@ function registerDragOverrides() {
             return true;
         }
 
+        cancelDragStartOpacityFade();
         state.clearDragFeedback(true);
 
         const prevSourceWs = activeDrag?.sourceWorkspace ?? null;
@@ -588,6 +646,7 @@ export function enable(hostCallbacks) {
     host = hostCallbacks;
     activeDrag = null;
     pendingInterDrop = null;
+    dragOpacityLaterId = 0;
     registerDragMonitor();
     registerDragOverrides();
 }

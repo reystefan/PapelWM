@@ -1,13 +1,17 @@
 import { SPRING_PRESETS } from '../motion/math.js';
 import { driver as MotionDriver, animationsAllowed } from '../motion/driver.js';
 import {
+    computeInitialDropScale,
     computeVisualOriginFromBox,
     projectVisualOriginToStripOffset,
+    resolveInitialDropOpacity,
     shouldAnimateOffset,
 } from './overviewMotionMath.js';
 
 const SLOT_OFFSET_X_PROP = '_motion_overview_slot_dx';
 const SLOT_OFFSET_Y_PROP = '_motion_overview_slot_dy';
+const SLOT_SCALE_PROP = 'scale_x';
+const SLOT_OPACITY_PROP = '_motion_overview_slot_opacity';
 
 /**
  * @typedef {{
@@ -16,6 +20,7 @@ const SLOT_OFFSET_Y_PROP = '_motion_overview_slot_dy';
  *   width: number,
  *   height: number,
  *   anchorCenter: boolean,
+ *   startOpacity?: number,
  * }} VisualBox
  *
  * @typedef {{
@@ -23,8 +28,12 @@ const SLOT_OFFSET_Y_PROP = '_motion_overview_slot_dy';
  *   preview: object,
  *   curOffsetX: number,
  *   curOffsetY: number,
+ *   curScale: number,
+ *   curOpacity: number,
+ *   scaleActive: boolean,
+ *   opacityActive: boolean,
  *   pausedForCommit: boolean,
- *   pendingVelocities: { vx0: number, vy0: number } | null,
+ *   pendingVelocities: { vx0: number, vy0: number, vScale0: number, vOpacity0: number } | null,
  *   destroyId: number,
  *   generation: number,
  * }} MotionState
@@ -81,6 +90,13 @@ function ensureWorkspaceSnapshotMap(workspace) {
     return wsSnapshot;
 }
 
+function hasPendingMotion(motion) {
+    return Math.abs(motion.curOffsetX) >= 0.1 ||
+        Math.abs(motion.curOffsetY) >= 0.1 ||
+        motion.scaleActive ||
+        motion.opacityActive;
+}
+
 function removeMotion(preview, { disconnectDestroy = true } = {}) {
     const motion = activeMotions?.get(preview);
     if (!motion)
@@ -89,6 +105,14 @@ function removeMotion(preview, { disconnectDestroy = true } = {}) {
     activeMotions.delete(preview);
     MotionDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
     MotionDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_SCALE_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_OPACITY_PROP);
+
+    if (disconnectDestroy) {
+        preview.set_scale(1, 1);
+        preview.set_pivot_point(0, 0);
+        preview.opacity = 255;
+    }
 
     if (motion.destroyId !== 0) {
         const destroyId = motion.destroyId;
@@ -98,17 +122,33 @@ function removeMotion(preview, { disconnectDestroy = true } = {}) {
     }
 }
 
-function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
+function launchMotionSprings(motion, { vx0 = 0, vy0 = 0, vScale0 = 0, vOpacity0 = 0 } = {}) {
     const { preview } = motion;
     motion.pausedForCommit = false;
     motion.pendingVelocities = null;
 
-    let doneX = Math.abs(motion.curOffsetX) < 0.1;
-    let doneY = Math.abs(motion.curOffsetY) < 0.1;
+    let doneX = Math.abs(motion.curOffsetX) < 0.1 && Math.abs(vx0) < 0.5;
+    let doneY = Math.abs(motion.curOffsetY) < 0.1 && Math.abs(vy0) < 0.5;
+    let doneScale = !motion.scaleActive ||
+        (Math.abs(1.0 - motion.curScale) <= 1e-4 && Math.abs(vScale0) <= 1e-3);
+    let doneOpacity = !motion.opacityActive ||
+        (Math.abs(255 - motion.curOpacity) < 0.5 && Math.abs(vOpacity0) < 0.5);
+
     if (doneX)
         motion.curOffsetX = 0;
     if (doneY)
         motion.curOffsetY = 0;
+    if (doneScale && motion.scaleActive) {
+        motion.scaleActive = false;
+        motion.curScale = 1.0;
+        preview.set_scale(1, 1);
+        preview.set_pivot_point(0, 0);
+    }
+    if (doneOpacity && motion.opacityActive) {
+        motion.opacityActive = false;
+        motion.curOpacity = 255;
+        preview.opacity = 255;
+    }
 
     const generation = ++motion.generation;
     const isAlive = () =>
@@ -117,7 +157,7 @@ function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
     const checkAllDone = () => {
         if (!isAlive())
             return;
-        if (doneX && doneY) {
+        if (doneX && doneY && doneScale && doneOpacity) {
             const ws = motion.workspace;
             removeMotion(preview);
             if (ws)
@@ -125,7 +165,7 @@ function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
         }
     };
 
-    if (!doneX) {
+    if (!doneX && isAlive()) {
         MotionDriver.animateSpring(preview, SLOT_OFFSET_X_PROP, 0, SPRING_PRESETS.windowMovement, {
             from: motion.curOffsetX,
             initialVelocity: vx0,
@@ -144,7 +184,7 @@ function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
         });
     }
 
-    if (!doneY) {
+    if (!doneY && isAlive()) {
         MotionDriver.animateSpring(preview, SLOT_OFFSET_Y_PROP, 0, SPRING_PRESETS.windowMovement, {
             from: motion.curOffsetY,
             initialVelocity: vy0,
@@ -162,7 +202,54 @@ function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
         });
     }
 
-    if (doneX && doneY)
+    if (!doneScale && isAlive()) {
+        preview.remove_transition('scale-y');
+        MotionDriver.animateSpring(preview, SLOT_SCALE_PROP, 1.0, SPRING_PRESETS.windowMovement, {
+            from: motion.curScale,
+            initialVelocity: vScale0,
+            onUpdate: value => {
+                if (!isAlive())
+                    return;
+                motion.curScale = value;
+                preview.scale_y = value;
+            },
+            onComplete: () => {
+                if (!isAlive())
+                    return;
+                doneScale = true;
+                motion.scaleActive = false;
+                motion.curScale = 1.0;
+                preview.set_scale(1, 1);
+                preview.set_pivot_point(0, 0);
+                checkAllDone();
+            },
+        });
+    }
+
+    if (!doneOpacity && isAlive()) {
+        preview.remove_transition('opacity');
+        MotionDriver.animateSpring(preview, SLOT_OPACITY_PROP, 255, SPRING_PRESETS.windowMovement, {
+            from: motion.curOpacity,
+            initialVelocity: vOpacity0,
+            onUpdate: value => {
+                if (!isAlive())
+                    return;
+                motion.curOpacity = value;
+                preview.opacity = Math.round(Math.max(0, Math.min(255, value)));
+            },
+            onComplete: () => {
+                if (!isAlive())
+                    return;
+                doneOpacity = true;
+                motion.opacityActive = false;
+                motion.curOpacity = 255;
+                preview.opacity = 255;
+                checkAllDone();
+            },
+        });
+    }
+
+    if (doneX && doneY && doneScale && doneOpacity)
         checkAllDone();
 }
 
@@ -191,9 +278,17 @@ export function disable() {
  * topology rebuild or drop. Reuses an existing unconsumed snapshot map for the
  * same workspace so multiple `invalidateStripSlots()` calls cannot clobber Frame-0 anchors.
  * @param {object} workspace
- * @param {{ droppedPreview?: object | null, droppedVisualRect?: VisualBox | null }} [options]
+ * @param {{
+ *   droppedPreview?: object | null,
+ *   droppedVisualRect?: VisualBox | null,
+ *   excludePreview?: object | null,
+ * }} [options]
  */
-export function captureWorkspaceSnapshot(workspace, { droppedPreview = null, droppedVisualRect = null } = {}) {
+export function captureWorkspaceSnapshot(workspace, {
+    droppedPreview = null,
+    droppedVisualRect = null,
+    excludePreview = null,
+} = {}) {
     if (!activeMotions || !pendingSnapshots || !workspace)
         return;
 
@@ -203,16 +298,21 @@ export function captureWorkspaceSnapshot(workspace, { droppedPreview = null, dro
         return;
 
     const wsSnapshot = ensureWorkspaceSnapshotMap(workspace);
+    if (excludePreview && excludePreview !== droppedPreview)
+        wsSnapshot.delete(excludePreview);
     if (droppedPreview && droppedVisualRect)
         wsSnapshot.set(droppedPreview, droppedVisualRect);
 
     for (const preview of windows.keys()) {
-        if (wsSnapshot.has(preview))
+        if (preview === excludePreview || wsSnapshot.has(preview))
             continue;
         const box = readPreviewAllocationBox(container, preview);
         if (box)
             wsSnapshot.set(preview, box);
     }
+
+    if (wsSnapshot.size === 0)
+        pendingSnapshots.delete(workspace);
 }
 
 /**
@@ -253,10 +353,14 @@ export function holdForResizeCommit(preview) {
 
     const vx0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_X_PROP);
     const vy0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_Y_PROP);
+    const vScale0 = motion.scaleActive ? MotionDriver.getVelocity(preview, SLOT_SCALE_PROP) : 0;
+    const vOpacity0 = motion.opacityActive ? MotionDriver.getVelocity(preview, SLOT_OPACITY_PROP) : 0;
     MotionDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
     MotionDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_SCALE_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_OPACITY_PROP);
     motion.pausedForCommit = true;
-    motion.pendingVelocities = { vx0, vy0 };
+    motion.pendingVelocities = { vx0, vy0, vScale0, vOpacity0 };
 }
 
 /**
@@ -272,10 +376,9 @@ export function releaseCommitHold(preview) {
     if (!motion || !motion.pausedForCommit)
         return;
 
-    const velocities = motion.pendingVelocities ?? { vx0: 0, vy0: 0 };
-    if (animationsAllowed() &&
-        (Math.abs(motion.curOffsetX) >= 0.1 || Math.abs(motion.curOffsetY) >= 0.1)) {
-        launchOffsetSprings(motion, velocities.vx0, velocities.vy0);
+    const velocities = motion.pendingVelocities ?? { vx0: 0, vy0: 0, vScale0: 0, vOpacity0: 0 };
+    if (animationsAllowed() && hasPendingMotion(motion)) {
+        launchMotionSprings(motion, velocities);
     } else {
         const ws = motion.workspace;
         removeMotion(preview);
@@ -324,8 +427,15 @@ export function resolveAndGetOffset(workspace, preview, targetX, targetY, slotW,
             return { offsetX: 0, offsetY: 0 };
         }
 
+        const startScale = computeInitialDropScale(box, slotW, slotH);
+        const startOpacity = resolveInitialDropOpacity(box);
+        const hasScaleMotion = startScale !== null;
+        const hasOpacityMotion = startOpacity !== null;
+        const hasOffsetMotion = shouldAnimateOffset(offsetX, offsetY, scale);
+
         const existing = activeMotions.get(preview) ?? null;
         if (existing && !existing.pausedForCommit && !commitHeldPreviews.has(preview) &&
+            !hasScaleMotion && !hasOpacityMotion &&
             Math.abs(offsetX - existing.curOffsetX) < 0.5 &&
             Math.abs(offsetY - existing.curOffsetY) < 0.5) {
             return { offsetX: existing.curOffsetX, offsetY: existing.curOffsetY };
@@ -333,31 +443,51 @@ export function resolveAndGetOffset(workspace, preview, targetX, targetY, slotW,
 
         let vx0 = 0;
         let vy0 = 0;
+        let vScale0 = 0;
+        let vOpacity0 = 0;
         if (existing) {
             if (existing.pausedForCommit) {
                 vx0 = existing.pendingVelocities?.vx0 ?? 0;
                 vy0 = existing.pendingVelocities?.vy0 ?? 0;
+                vScale0 = existing.pendingVelocities?.vScale0 ?? 0;
+                vOpacity0 = existing.pendingVelocities?.vOpacity0 ?? 0;
             } else {
                 vx0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_X_PROP);
                 vy0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_Y_PROP);
+                vScale0 = existing.scaleActive ? MotionDriver.getVelocity(preview, SLOT_SCALE_PROP) : 0;
+                vOpacity0 = existing.opacityActive ? MotionDriver.getVelocity(preview, SLOT_OPACITY_PROP) : 0;
             }
             MotionDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
             MotionDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
+            MotionDriver.cancelProperty(preview, SLOT_SCALE_PROP);
+            MotionDriver.cancelProperty(preview, SLOT_OPACITY_PROP);
         }
 
-        if (!shouldAnimateOffset(offsetX, offsetY, scale)) {
+        const keepExistingScale = Boolean(existing?.scaleActive) && !hasScaleMotion;
+        const keepExistingOpacity = Boolean(existing?.opacityActive) && !hasOpacityMotion;
+        if (!hasOffsetMotion && !hasScaleMotion && !hasOpacityMotion &&
+            !keepExistingScale && !keepExistingOpacity) {
             if (existing)
                 removeMotion(preview);
             return { offsetX: 0, offsetY: 0 };
         }
+
+        const resolvedOffsetX = hasOffsetMotion ? offsetX : 0;
+        const resolvedOffsetY = hasOffsetMotion ? offsetY : 0;
+        const nextVx0 = hasOffsetMotion ? vx0 : 0;
+        const nextVy0 = hasOffsetMotion ? vy0 : 0;
 
         let motion = existing;
         if (!motion) {
             motion = {
                 workspace,
                 preview,
-                curOffsetX: offsetX,
-                curOffsetY: offsetY,
+                curOffsetX: resolvedOffsetX,
+                curOffsetY: resolvedOffsetY,
+                curScale: 1.0,
+                curOpacity: 255,
+                scaleActive: false,
+                opacityActive: false,
                 pausedForCommit: false,
                 pendingVelocities: null,
                 destroyId: 0,
@@ -370,18 +500,35 @@ export function resolveAndGetOffset(workspace, preview, targetX, targetY, slotW,
             activeMotions.set(preview, motion);
         } else {
             motion.workspace = workspace;
-            motion.curOffsetX = offsetX;
-            motion.curOffsetY = offsetY;
+            motion.curOffsetX = resolvedOffsetX;
+            motion.curOffsetY = resolvedOffsetY;
+        }
+
+        if (hasScaleMotion) {
+            motion.curScale = startScale;
+            motion.scaleActive = true;
+            vScale0 = 0;
+            preview.remove_transition('scale-x');
+            preview.remove_transition('scale-y');
+            preview.set_pivot_point(0.5, 0.5);
+            preview.set_scale(startScale, startScale);
+        }
+        if (hasOpacityMotion) {
+            motion.curOpacity = startOpacity;
+            motion.opacityActive = true;
+            vOpacity0 = 0;
+            preview.remove_transition('opacity');
+            preview.opacity = startOpacity;
         }
 
         if (commitHeldPreviews.has(preview)) {
             motion.pausedForCommit = true;
-            motion.pendingVelocities = { vx0, vy0 };
+            motion.pendingVelocities = { vx0: nextVx0, vy0: nextVy0, vScale0, vOpacity0 };
         } else {
-            launchOffsetSprings(motion, vx0, vy0);
+            launchMotionSprings(motion, { vx0: nextVx0, vy0: nextVy0, vScale0, vOpacity0 });
         }
 
-        return { offsetX, offsetY };
+        return { offsetX: resolvedOffsetX, offsetY: resolvedOffsetY };
     }
 
     const active = activeMotions.get(preview);

@@ -20,7 +20,7 @@ import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { getOverviewWorkspacesViews } from '../core/overviewIntrospection.js';
 import * as WindowState from '../core/windowState.js';
-import * as ResizeTransitions from '../niri/transitions.js';
+import * as ResizeTransitions from '../motion/transitions.js';
 import * as OverviewLayout from '../overview/strip/overviewLayout.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Scratch from '../tiling/scratch.js';

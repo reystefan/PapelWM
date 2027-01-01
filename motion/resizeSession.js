@@ -16,7 +16,7 @@ import { driver as MotionDriver } from './driver.js';
 /**
  * Strategy backend contract for pluggable resize visualizers.
  *
- * Each backend lives isolated in its own module under `niri/`, installs no
+ * Each backend lives isolated in its own module under `motion/`, installs no
  * global Mutter hooks, and stores all per-window state on `ctx.backendState`.
  *
  * @typedef {object} ResizeBackend

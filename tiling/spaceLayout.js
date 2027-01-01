@@ -14,8 +14,8 @@ import {
     normalizeWindowId,
     reconcileSpaceColumns,
 } from '../core/sessionSnapshot.js';
-import { driver as MotionDriver, SPRING_PRESETS } from '../niri/animator.js';
-import * as ResizeTransitions from '../niri/transitions.js';
+import { driver as MotionDriver, SPRING_PRESETS } from '../motion/animator.js';
+import * as ResizeTransitions from '../motion/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     getMonitorScaleFactor,

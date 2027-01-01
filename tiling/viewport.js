@@ -4,7 +4,7 @@ import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
-import { driver as MotionDriver, SPRING_PRESETS } from '../niri/animator.js';
+import { driver as MotionDriver, SPRING_PRESETS } from '../motion/animator.js';
 import {
     FocusModes,
     getMonitorScaleFactor,

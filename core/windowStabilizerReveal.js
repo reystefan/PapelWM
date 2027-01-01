@@ -13,7 +13,7 @@ import {
     animationsAllowed,
     driver as MotionDriver,
     scaleDurationMs,
-} from '../niri/animator.js';
+} from '../motion/animator.js';
 import * as Navigator from '../tiling/navigator.js';
 import * as Scratch from '../tiling/scratch.js';
 import * as Tiling from '../tiling/tiling.js';

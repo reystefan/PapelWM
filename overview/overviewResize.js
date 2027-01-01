@@ -7,9 +7,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as BlurCompat from '../core/blurCompat.js';
 import * as WindowState from '../core/windowState.js';
-import { isAnimatedResizeDelta, shouldIgnoreLayoutResize } from '../niri/resizeMath.js';
-import { createGnomeResizeBackend } from '../niri/resizeGnomeBackend.js';
-import { animationsAllowed } from '../niri/driver.js';
+import { isAnimatedResizeDelta, shouldIgnoreLayoutResize } from '../motion/resizeMath.js';
+import { createGnomeResizeBackend } from '../motion/resizeGnomeBackend.js';
+import { animationsAllowed } from '../motion/driver.js';
 import {
     MIN_ANIMATED_RESIZE_PX,
     armPendingCommit,
@@ -23,7 +23,7 @@ import {
     startResizeSessionSprings,
     syncResizeFrameUi,
     teardownResizeSession,
-} from '../niri/resizeSession.js';
+} from '../motion/resizeSession.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
 const RESIZE_HOST_NAME = 'papelwm-overview-resize-host';

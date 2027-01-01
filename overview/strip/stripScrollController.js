@@ -7,8 +7,8 @@ import Clutter from 'gi://Clutter';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { SPRING_PRESETS } from '../../niri/math.js';
-import { driver as MotionDriver, animationsAllowed } from '../../niri/driver.js';
+import { SPRING_PRESETS } from '../../motion/math.js';
+import { driver as MotionDriver, animationsAllowed } from '../../motion/driver.js';
 import { clamp } from '../dnd/dropTarget.js';
 import {
     MAX_ZOOM,

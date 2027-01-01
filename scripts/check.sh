@@ -79,7 +79,7 @@ gnome-extensions pack --force -o "$PACK_TMPDIR" \
     --extra-source=shared \
     --extra-source=core \
     --extra-source=tiling \
-    --extra-source=niri \
+    --extra-source=motion \
     --extra-source=overview \
     --extra-source=ui \
     --extra-source=shell \
@@ -108,6 +108,8 @@ const required = [
     "shared/schema.js",
     "core/windowStabilizer.js",
     "core/windowStabilizerReveal.js",
+    "motion/animator.js",
+    "motion/transitions.js",
     "tiling/grab.js",
     "tiling/grabDrop.js",
     "overview/overviewDnd.js",

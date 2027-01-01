@@ -37,8 +37,6 @@ export const SPRING_PRESETS = Object.freeze({
     }),
 });
 
-export { SPRING_PRESETS as NIRI_PRESETS };
-
 export const EasingCurves = Object.freeze({
     linear: t => t,
     'ease-out-quad': t => 1.0 - (1.0 - t) * (1.0 - t),

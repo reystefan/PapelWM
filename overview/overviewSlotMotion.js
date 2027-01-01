@@ -1,5 +1,5 @@
-import { SPRING_PRESETS } from '../niri/math.js';
-import { driver as MotionDriver, animationsAllowed } from '../niri/driver.js';
+import { SPRING_PRESETS } from '../motion/math.js';
+import { driver as MotionDriver, animationsAllowed } from '../motion/driver.js';
 import {
     computeVisualOriginFromBox,
     projectVisualOriginToStripOffset,

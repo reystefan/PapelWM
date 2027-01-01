@@ -16,7 +16,7 @@ import {
     clutterPropName,
     computeTrackStepSec,
     snapValue,
-} from '../../niri/math.js';
+} from '../../motion/math.js';
 
 describe('SpringSolver', () => {
     it('exhibits overshoot and converges in underdamped regime (dampingRatio < 1)', () => {

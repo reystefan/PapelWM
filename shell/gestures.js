@@ -10,7 +10,7 @@ import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
-import { SPRING_PRESETS } from '../niri/animator.js';
+import { SPRING_PRESETS } from '../motion/animator.js';
 import { StackPositions } from '../tiling/constants.js';
 
 const DIRECTIONS = {

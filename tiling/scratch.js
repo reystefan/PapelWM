@@ -10,7 +10,7 @@ import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { monitorOfPoint } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
-import { driver as MotionDriver } from '../niri/animator.js';
+import { driver as MotionDriver } from '../motion/animator.js';
 import * as Tiling from './tiling.js';
 import * as Topbar from '../ui/topbar.js';
 

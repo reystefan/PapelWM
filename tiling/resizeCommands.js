@@ -1,6 +1,6 @@
 import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
-import * as ResizeTransitions from '../niri/transitions.js';
+import * as ResizeTransitions from '../motion/transitions.js';
 import { CycleWindowSizesDirection, sizeSlack } from './constants.js';
 import { isMaximized, isScratch, unmaximize } from './windowPredicates.js';
 

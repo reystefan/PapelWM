@@ -11,8 +11,8 @@ import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
-import { SPRING_PRESETS } from '../niri/animator.js';
-import * as ResizeTransitions from '../niri/transitions.js';
+import { SPRING_PRESETS } from '../motion/animator.js';
+import * as ResizeTransitions from '../motion/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     stack_margin,

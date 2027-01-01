@@ -13,8 +13,8 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
 - **`core/`**: Pure-JS state/signal/multimonitor helpers, window lifecycle helpers, Overview introspection, and modular Blur my Shell compatibility:
   - `core/windowState.js` (pure JS), `core/signals.js` (pure JS), `core/displayConfigController.js` (pure JS), `core/pointerWarpGuard.js` (pure JS), `core/sessionSnapshot.js` (pure JS), `core/windowStabilizerGuards.js` (pure JS), `core/utils.js`, `core/easer.js`, `core/displayConfig.js`, `core/pointerWarp.js`, `core/overviewIntrospection.js`, `core/windowStabilizer.js`, `core/windowStabilizerReveal.js`.
   - `core/blurCompat.js` (facade/orchestrator) and `core/blur/` (strict DAG, 0 cycles): `blurCompatParams.js` (pure JS), `blurOverviewCacheMath.js` (pure JS), `blurStaticSyncMath.js` (pure JS), `bmsPipelineDelegate.js`, `blurShaders.js`, `blurEffects.js`, `bmsAdapter.js`, `bmsStaticSync.js`, `blurCacheManager.js`, `blurOverviewCache.js`, `blurOverview.js`, `blurDesktop.js`.
-- **`niri/`**: Analytical spring motion engine, GPU shaders, and unified commit-first resize transitions:
-  - `niri/math.js` (pure JS), `niri/resizeMath.js` (pure JS), `niri/shaders.js`, `niri/driver.js`, `niri/resizeGnomeBackend.js`, `niri/resizeSession.js`, `niri/manualResize.js`, `niri/animator.js`, `niri/transitions.js`.
+- **`motion/`**: Analytical spring motion engine, GPU shaders, and unified commit-first resize transitions:
+  - `motion/math.js` (pure JS), `motion/resizeMath.js` (pure JS), `motion/shaders.js`, `motion/driver.js`, `motion/resizeGnomeBackend.js`, `motion/resizeSession.js`, `motion/manualResize.js`, `motion/animator.js`, `motion/transitions.js`.
 - **`overview/`**: 1:1 scrollable Overview strip layout, adaptive zoom, edge fade, theme-adaptive interactive mini-minimap, per-workspace backgrounds, resize transitions, `WorkspaceThumbnail` sync, and window/app DnD (strict DAG, 0 cycles):
   - Facade & shared runtime (`overview/`): `overview/overviewDnd.js` (facade/orchestrator), `overview/thumbnailSync.js`, `overview/overviewBackground.js`, `overview/overviewBackgroundMath.js` (pure JS), `overview/overviewMotionMath.js` (pure JS), `overview/overviewSlotMotion.js`, `overview/overviewResize.js`.
   - Strip subdomain (`overview/strip/`): `overview/strip/overviewLayout.js`, `overview/strip/unalignedLayout.js`, `overview/strip/overviewScrollMath.js` (pure JS), `overview/strip/stripState.js`, `overview/strip/stripScrollController.js`, `overview/strip/edgeEffects.js`, `overview/strip/edgeFadeMath.js` (pure JS).
@@ -27,7 +27,7 @@ The extension uses pure ESModules (zero legacy `imports.*`) split by responsibil
   - Pure-JS helpers: `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`.
   - Shell, search & widget helpers: `prefs/prefsWidgets.js`, `prefs/prefsSearch.js`, `prefs/prefsShell.js`.
   - 7 pages & rows: `prefs/tilingPage.js`, `prefs/interfacePage.js`, `prefs/navigationPage.js`, `prefs/workspacesPage.js`, `prefs/keybindingsModel.js`, `prefs/keybindingsRow.js`, `prefs/keybindingsPage.js`, `prefs/winpropsRow.js`, `prefs/winpropsPage.js`, `prefs/aboutPage.js`.
-- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blur/blurCompatParams.js`, `core/blur/blurOverviewCacheMath.js`, `core/blur/blurStaticSyncMath.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/overviewBackgroundMath.js`, `overview/overviewMotionMath.js`, `overview/strip/overviewScrollMath.js`, `overview/strip/edgeFadeMath.js`, `overview/dnd/dropTarget.js`, `overview/dnd/appDropQueue.js`, `overview/dnd/edgeScrollMath.js`, `overview/minimap/overviewMinimapMath.js`, `overview/minimap/minimapThemeMath.js`, `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`, `shell/overrideRegistry.js`, `tiling/constants.js`, `tiling/driftMath.js` via `tests/unit/driftMath.test.mjs`, `tiling/grabMath.js`).
+- **`tests/unit/`**: Native Node (`node --test`) unit tests for pure-JS modules (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blur/blurCompatParams.js`, `core/blur/blurOverviewCacheMath.js`, `core/blur/blurStaticSyncMath.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `motion/math.js`, `motion/resizeMath.js`, `overview/overviewBackgroundMath.js`, `overview/overviewMotionMath.js`, `overview/strip/overviewScrollMath.js`, `overview/strip/edgeFadeMath.js`, `overview/dnd/dropTarget.js`, `overview/dnd/appDropQueue.js`, `overview/dnd/edgeScrollMath.js`, `overview/minimap/overviewMinimapMath.js`, `overview/minimap/minimapThemeMath.js`, `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`, `shell/overrideRegistry.js`, `tiling/constants.js`, `tiling/driftMath.js` via `tests/unit/driftMath.test.mjs`, `tiling/grabMath.js`).
 - **`scripts/`**: Static verification (`scripts/check.sh`, `scripts/check-graph.mjs`).
 
 ## Development & Verification Workflow
@@ -43,7 +43,7 @@ make check
 2. `glib-compile-schemas --strict --dry-run` and `xmllint` on `schemas/*.gschema.xml`.
 3. `xmllint` (and `gtk4-builder-tool validate` when a display is available) if any `prefs/*.ui` files are present (skipped with `0` `.ui` files).
 4. `node scripts/check-graph.mjs`:
-   - Dependency cycle ratchet (Tarjan SCC; **0 cycles** permitted in `shared/`, `core/`, `niri/`, `overview/`, `prefs/`, `shell/`).
+   - Dependency cycle ratchet (Tarjan SCC; **0 cycles** permitted in `shared/`, `core/`, `motion/`, `overview/`, `prefs/`, `shell/`).
    - Strict process isolation (`prefs.js` cannot transitively import `Meta`/`Shell`/`Clutter`/`St`/`Cogl` or `resource:///org/gnome/shell/`; `extension.js` cannot transitively import `Gtk`/`Gdk`/`Adw`).
    - EGO compliance checks (no `eval(`, `new Function`, `Mainloop`, `ByteArray`, `ExtensionUtils`, or legacy `imports`).
    - Cross-check between `shared/schema.js`, `metadata.json`, and `schemas/*.gschema.xml`.
@@ -70,7 +70,7 @@ make release
 - Keep `disable()` **100% synchronous** (`async disable()` is rejected by GNOME Shell).
 - Never create timers, signals, `Gio.Settings` instances, actors, or `global.*` hooks at module top-level or in `Extension`/`ExtensionPreferences` constructors.
 - Clean up every `GLib.timeout_add`/`idle_add`, `Meta.Later` (`later_add`), signal handler, Clutter timeline/effect, and prototype override in `disable()`.
-- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blur/blurCompatParams.js`, `core/blur/blurOverviewCacheMath.js`, `core/blur/blurStaticSyncMath.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `niri/math.js`, `niri/resizeMath.js`, `overview/overviewBackgroundMath.js`, `overview/overviewMotionMath.js`, `overview/strip/overviewScrollMath.js`, `overview/strip/edgeFadeMath.js`, `overview/dnd/dropTarget.js`, `overview/dnd/appDropQueue.js`, `overview/dnd/edgeScrollMath.js`, `overview/minimap/overviewMinimapMath.js`, `overview/minimap/minimapThemeMath.js`, `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`, `shell/overrideRegistry.js`, `tiling/constants.js`, `tiling/driftMath.js`, `tiling/grabMath.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
+- Keep pure-JS logic (`shared/schema.js`, `core/windowState.js`, `core/signals.js`, `core/blur/blurCompatParams.js`, `core/blur/blurOverviewCacheMath.js`, `core/blur/blurStaticSyncMath.js`, `core/displayConfigController.js`, `core/pointerWarpGuard.js`, `core/sessionSnapshot.js`, `core/windowStabilizerGuards.js`, `motion/math.js`, `motion/resizeMath.js`, `overview/overviewBackgroundMath.js`, `overview/overviewMotionMath.js`, `overview/strip/overviewScrollMath.js`, `overview/strip/edgeFadeMath.js`, `overview/dnd/dropTarget.js`, `overview/dnd/appDropQueue.js`, `overview/dnd/edgeScrollMath.js`, `overview/minimap/overviewMinimapMath.js`, `overview/minimap/minimapThemeMath.js`, `prefs/prefsValidation.js`, `prefs/sidebarHoverController.js`, `shell/overrideRegistry.js`, `tiling/constants.js`, `tiling/driftMath.js`, `tiling/grabMath.js`) free of `gi://` and `resource://` imports and covered by `node --test`.
 
 ## Extension Identity & GType Invariants
 
@@ -80,7 +80,7 @@ make release
 - **GSettings Schema**: `org.gnome.shell.extensions.papelwm` (`schemas/org.gnome.shell.extensions.papelwm.gschema.xml`)
 - **All 20 `GTypeName`s (`PapelWM*` prefix)** — must remain explicit and unique:
   - `core/blur/blurEffects.js` (3): `PapelWMXrayCacheEffect`, `PapelWMPipelineCaptureEffect`, `PapelWMXrayBackdrop`
-  - `niri/shaders.js` (1): `PapelWMNiriOverviewEdgeFadeEffect`
+  - `motion/shaders.js` (1): `PapelWMOverviewEdgeFadeEffect`
   - `ui/background.js` (2): `PapelWMBackground`, `PapelWMBackgroundAnimation`
   - `ui/topbarWidgets.js` (7): `PapelWMPopupMenuEntry`, `PapelWMBaseIcon`, `PapelWMFocusIcon`, `PapelWMFocusButton`, `PapelWMOpenPositionIcon`, `PapelWMOpenPositionButton`, `PapelWMWorkspaceMenu`
   - `ui/liveAltTab.js` (1): `PapelWMLiveAltTab`

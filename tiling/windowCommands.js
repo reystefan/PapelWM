@@ -9,7 +9,7 @@ import * as Utils from '../core/utils.js';
 import { DispatcherMode } from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
-import { SPRING_PRESETS } from '../niri/animator.js';
+import { SPRING_PRESETS } from '../motion/animator.js';
 import {
     FocusModes,
     SlurpInsertPosition,

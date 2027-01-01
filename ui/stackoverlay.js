@@ -13,7 +13,7 @@ import {
     warpPointer,
 } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
-import { driver as MotionDriver, scaleDurationMs } from '../niri/animator.js';
+import { driver as MotionDriver, scaleDurationMs } from '../motion/animator.js';
 import * as PointerWatcher from '../shell/pointerwatcher.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Grab from '../tiling/grab.js';

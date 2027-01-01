@@ -15,7 +15,7 @@ export {
 let host = null;
 
 /**
- * Inject runtime host callbacks so `niri/` stays decoupled and acyclic.
+ * Inject runtime host callbacks so `motion/` stays decoupled and acyclic.
  * @param {object} callbacks
  */
 export function setHost(callbacks) {

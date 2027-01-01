@@ -11,7 +11,7 @@ TARGET      := $(EXT_DIR)/$(EXT_ID)
 
 CONFIG_FILES   = config/user.css
 GSCHEMA_FILES  = schemas/org.gnome.shell.extensions.papelwm.gschema.xml
-JS_FILES       = $(wildcard *.js) $(wildcard shared/*.js) $(wildcard core/*.js) $(wildcard core/blur/*.js) $(wildcard niri/*.js) $(wildcard overview/*.js) $(wildcard overview/*/*.js) $(wildcard tiling/*.js) $(wildcard ui/*.js) $(wildcard shell/*.js) $(wildcard prefs/*.js)
+JS_FILES       = $(wildcard *.js) $(wildcard shared/*.js) $(wildcard core/*.js) $(wildcard core/blur/*.js) $(wildcard motion/*.js) $(wildcard overview/*.js) $(wildcard overview/*/*.js) $(wildcard tiling/*.js) $(wildcard ui/*.js) $(wildcard shell/*.js) $(wildcard prefs/*.js)
 RESOURCE_FILES = $(wildcard resources/*)
 
 RELEASE_FILES = $(JS_FILES) $(RESOURCE_FILES) \
@@ -22,7 +22,7 @@ RELEASE_FILES = $(JS_FILES) $(RESOURCE_FILES) \
 				LICENSE \
 				NOTICE
 
-PACK_SOURCES = shared core tiling niri overview ui shell prefs resources config LICENSE NOTICE
+PACK_SOURCES = shared core tiling motion overview ui shell prefs resources config LICENSE NOTICE
 PACK_FLAGS   = --force --schema=$(GSCHEMA_FILES) $(addprefix --extra-source=,$(PACK_SOURCES))
 BUNDLE       = $(EXT_ID).shell-extension.zip
 

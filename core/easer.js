@@ -10,7 +10,7 @@ import {
     driver as MotionDriver,
     SPRING_PRESETS,
     scaleDurationSec,
-} from '../niri/animator.js';
+} from '../motion/animator.js';
 
 const DEFAULT_AUX_ANIMATION_SEC = 0.25;
 

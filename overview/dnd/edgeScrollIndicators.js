@@ -12,8 +12,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { findActiveOverviewWorkspaceForMonitor } from '../../core/overviewIntrospection.js';
-import { scaleDurationMs } from '../../niri/math.js';
-import { driver as MotionDriver, animationsAllowed } from '../../niri/driver.js';
+import { scaleDurationMs } from '../../motion/math.js';
+import { driver as MotionDriver, animationsAllowed } from '../../motion/driver.js';
 import { clamp } from './dropTarget.js';
 import {
     EDGE_SCROLL_SLIDE_SCALE,

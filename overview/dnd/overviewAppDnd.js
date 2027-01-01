@@ -5,7 +5,7 @@ import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Utils from '../../core/utils.js';
-import { animationsAllowed } from '../../niri/driver.js';
+import { animationsAllowed } from '../../motion/driver.js';
 import {
     canHandleOverviewAppDrop,
     createAppDropQueue,

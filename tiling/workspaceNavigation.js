@@ -11,7 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
-import { SPRING_PRESETS } from '../niri/animator.js';
+import { SPRING_PRESETS } from '../motion/animator.js';
 import {
     PreviewMode,
     StackPositions,

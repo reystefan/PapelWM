@@ -4,7 +4,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../../shared/settings.js';
-import { animationsAllowed } from '../../niri/driver.js';
+import { animationsAllowed } from '../../motion/driver.js';
 import {
     clamp,
     workspaceToStrip as stripFromWorkspaceCoords,

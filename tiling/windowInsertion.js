@@ -13,7 +13,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
 import { shouldSkipWorkspaceWindowAdded } from '../core/windowStabilizerGuards.js';
-import { driver as MotionDriver } from '../niri/animator.js';
+import { driver as MotionDriver } from '../motion/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import { shouldConsumePendingAppDrop } from '../overview/dnd/appDropQueue.js';
 import { SlurpInsertPosition } from './constants.js';

@@ -36,7 +36,7 @@ export function getSlowDownFactor() {
 }
 
 function isVirtualTrack(prop) {
-    return prop.startsWith('_motion_') || prop.startsWith('_niri_');
+    return prop.startsWith('_motion_');
 }
 
 export class MotionDriver {

@@ -6,8 +6,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../../shared/settings.js';
-import { SPRING_PRESETS, scaleDurationMs } from '../../niri/math.js';
-import { driver as MotionDriver, animationsAllowed, getSlowDownFactor } from '../../niri/driver.js';
+import { SPRING_PRESETS, scaleDurationMs } from '../../motion/math.js';
+import { driver as MotionDriver, animationsAllowed, getSlowDownFactor } from '../../motion/driver.js';
 import {
     PENDING_INDICATOR_MAX_OPACITY,
     PENDING_INDICATOR_STATIC_OPACITY,

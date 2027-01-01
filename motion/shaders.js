@@ -122,5 +122,3 @@ export const OverviewEdgeFadeEffect = GObject.registerClass({
         super.vfunc_paint_target(node, paintContext);
     }
 });
-
-export { OverviewEdgeFadeEffect as NiriOverviewEdgeFadeEffect };

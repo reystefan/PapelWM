@@ -1,6 +1,5 @@
 export {
     SPRING_PRESETS,
-    NIRI_PRESETS,
     EasingCurves,
     SpringSolver,
     MIN_ANIMATION_SPEED,
@@ -14,7 +13,6 @@ export {
 
 export {
     OverviewEdgeFadeEffect,
-    NiriOverviewEdgeFadeEffect,
 } from './shaders.js';
 
 export {

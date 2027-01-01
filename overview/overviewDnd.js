@@ -8,7 +8,7 @@ import * as BlurCompat from '../core/blurCompat.js';
 import { collectOverviewContainers } from '../core/overviewIntrospection.js';
 import * as Utils from '../core/utils.js';
 import * as WindowState from '../core/windowState.js';
-import { animationsAllowed } from '../niri/driver.js';
+import { animationsAllowed } from '../motion/driver.js';
 import { OverviewEdgeScrollIndicators } from './dnd/edgeScrollIndicators.js';
 import * as MinimapTheme from './minimap/minimapTheme.js';
 import * as OverviewAppDnd from './dnd/overviewAppDnd.js';

@@ -4,7 +4,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../../shared/settings.js';
 import * as BlurCompat from '../../core/blurCompat.js';
-import { OverviewEdgeFadeEffect } from '../../niri/shaders.js';
+import { OverviewEdgeFadeEffect } from '../../motion/shaders.js';
 import { clamp } from '../dnd/dropTarget.js';
 import {
     computeChromeEdgeFadeParams,

@@ -10,7 +10,7 @@ import {
     isAnimatedResizeDelta,
     isResizeCommitReady,
     shouldIgnoreLayoutResize,
-} from '../../niri/resizeMath.js';
+} from '../../motion/resizeMath.js';
 
 describe('computeScaledCsdTransform', () => {
     it('keeps frame top-left pinned to (0, 0) and bottom-right to (curW, curH) with CSD shadows', () => {

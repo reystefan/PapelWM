@@ -6,8 +6,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../../shared/settings.js';
-import { NIRI_PRESETS, scaleDurationMs } from '../../niri/math.js';
-import { driver as NiriDriver, animationsAllowed, getSlowDownFactor } from '../../niri/driver.js';
+import { SPRING_PRESETS, scaleDurationMs } from '../../niri/math.js';
+import { driver as MotionDriver, animationsAllowed, getSlowDownFactor } from '../../niri/driver.js';
 import {
     PENDING_INDICATOR_MAX_OPACITY,
     PENDING_INDICATOR_STATIC_OPACITY,
@@ -24,7 +24,7 @@ import {
     computeEdgeScrollVelocity,
 } from './edgeScrollMath.js';
 
-const OVERVIEW_GAP_PREFIX = '_niri_overview_gap_';
+const OVERVIEW_GAP_PREFIX = '_motion_overview_gap_';
 const DROP_INDICATOR_DURATION_MS = 110;
 
 const windowTrackIds = new WeakMap();
@@ -272,10 +272,10 @@ export class StripDragFeedback {
         const otherProp = getGapPropName(win, axis === 'x' ? 'y' : 'x');
 
         if (st[targetKey] === targetVal &&
-            (NiriDriver.isAnimating(container, prop) || Math.abs(st[axis] - targetVal) <= 0.1)) {
+            (MotionDriver.isAnimating(container, prop) || Math.abs(st[axis] - targetVal) <= 0.1)) {
             if (st.targetX === 0 && st.targetY === 0 &&
-                !NiriDriver.isAnimating(container, prop) &&
-                !NiriDriver.isAnimating(container, otherProp)) {
+                !MotionDriver.isAnimating(container, prop) &&
+                !MotionDriver.isAnimating(container, otherProp)) {
                 this._state.windowOffsets.delete(win);
             }
             return;
@@ -283,11 +283,11 @@ export class StripDragFeedback {
 
         st[targetKey] = targetVal;
 
-        NiriDriver.animateSpring(
+        MotionDriver.animateSpring(
             container,
             prop,
             targetVal,
-            NIRI_PRESETS.windowMovement,
+            SPRING_PRESETS.windowMovement,
             {
                 from: st[axis],
                 onUpdate: val => {
@@ -302,7 +302,7 @@ export class StripDragFeedback {
                         return;
                     st[axis] = targetVal;
                     if (st.targetX === 0 && st.targetY === 0 &&
-                        !NiriDriver.isAnimating(container, otherProp)) {
+                        !MotionDriver.isAnimating(container, otherProp)) {
                         this._state.windowOffsets.delete(win);
                     }
                     this._host.invalidateStripSlots(this._state.workspace);
@@ -314,7 +314,7 @@ export class StripDragFeedback {
         );
 
         // Add after animateSpring because retargeting invokes prevTrack.onStop() synchronously
-        if (NiriDriver.isAnimating(container, prop))
+        if (MotionDriver.isAnimating(container, prop))
             this._activeGapProps.add(prop);
     }
 
@@ -322,7 +322,7 @@ export class StripDragFeedback {
         const container = this._state.workspace?._container;
         for (const prop of [...this._activeGapProps]) {
             if (container)
-                NiriDriver.cancelProperty(container, prop);
+                MotionDriver.cancelProperty(container, prop);
         }
         this._activeGapProps.clear();
     }
@@ -506,7 +506,7 @@ export class StripDragFeedback {
                     y,
                     width,
                     height,
-                    duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, NiriDriver.getAnimationSpeed()),
+                    duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, MotionDriver.getAnimationSpeed()),
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 });
             }
@@ -524,7 +524,7 @@ export class StripDragFeedback {
                 indicator.opacity = 0;
                 indicator.ease({
                     opacity: 255,
-                    duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, NiriDriver.getAnimationSpeed()),
+                    duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, MotionDriver.getAnimationSpeed()),
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 });
             } else {
@@ -537,7 +537,7 @@ export class StripDragFeedback {
                 width,
                 height,
                 opacity: 255,
-                duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, NiriDriver.getAnimationSpeed()),
+                duration: scaleDurationMs(DROP_INDICATOR_DURATION_MS, MotionDriver.getAnimationSpeed()),
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         }

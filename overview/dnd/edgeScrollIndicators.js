@@ -13,7 +13,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { findActiveOverviewWorkspaceForMonitor } from '../../core/overviewIntrospection.js';
 import { scaleDurationMs } from '../../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../../niri/driver.js';
+import { driver as MotionDriver, animationsAllowed } from '../../niri/driver.js';
 import { clamp } from './dropTarget.js';
 import {
     EDGE_SCROLL_SLIDE_SCALE,
@@ -27,8 +27,8 @@ import { resolveEdgeScrollStyle } from '../minimap/minimapThemeMath.js';
 
 const FADE_IN_DURATION_MS = 160;
 const FADE_OUT_DURATION_MS = 150;
-const SLIDE_PROP_LEFT = '_niri_overview_edge_slide_left';
-const SLIDE_PROP_RIGHT = '_niri_overview_edge_slide_right';
+const SLIDE_PROP_LEFT = '_motion_overview_edge_slide_left';
+const SLIDE_PROP_RIGHT = '_motion_overview_edge_slide_right';
 
 function resolveMonitorIndexAtStagePoint(stageX, stageY, fallbackIndex = -1) {
     const monitors = Main.layoutManager.monitors;
@@ -430,7 +430,7 @@ export class OverviewEdgeScrollIndicators {
         entry.slideTarget = target;
 
         if (immediate || !animationsAllowed()) {
-            NiriDriver.cancelProperty(entry.actor, entry.propName);
+            MotionDriver.cancelProperty(entry.actor, entry.propName);
             entry.slideProgress = target;
             if (entry.sideLayout) {
                 entry.actor.set_position(
@@ -442,12 +442,12 @@ export class OverviewEdgeScrollIndicators {
         }
 
         if (sameTarget &&
-            (NiriDriver.isAnimating(entry.actor, entry.propName) ||
+            (MotionDriver.isAnimating(entry.actor, entry.propName) ||
              Math.abs(entry.slideProgress - target) < 1e-4)) {
             return;
         }
 
-        NiriDriver.animateSpring(
+        MotionDriver.animateSpring(
             entry.actor,
             entry.propName,
             target * EDGE_SCROLL_SLIDE_SCALE,
@@ -490,7 +490,7 @@ export class OverviewEdgeScrollIndicators {
         palette,
     }) {
         if (workspaceSwitched) {
-            NiriDriver.cancelProperty(entry.actor, entry.propName);
+            MotionDriver.cancelProperty(entry.actor, entry.propName);
             entry.slideProgress = 0;
             entry.slideTarget = 0;
         }
@@ -516,7 +516,7 @@ export class OverviewEdgeScrollIndicators {
                 }
                 entry.actor.ease({
                     opacity: 255,
-                    duration: scaleDurationMs(FADE_IN_DURATION_MS, NiriDriver.getAnimationSpeed()),
+                    duration: scaleDurationMs(FADE_IN_DURATION_MS, MotionDriver.getAnimationSpeed()),
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 });
             }
@@ -530,7 +530,7 @@ export class OverviewEdgeScrollIndicators {
             entry.sideLayout = sideLayout;
 
         if (immediate || workspaceSwitched || !animationsAllowed() || !entry.actor.visible) {
-            NiriDriver.cancelProperty(entry.actor, entry.propName);
+            MotionDriver.cancelProperty(entry.actor, entry.propName);
             entry.slideProgress = 0;
             entry.slideTarget = 0;
             entry.actor.remove_all_transitions();
@@ -543,7 +543,7 @@ export class OverviewEdgeScrollIndicators {
         if (!wasVisible) {
             if (entry.actor.get_transition('opacity'))
                 return;
-            NiriDriver.cancelProperty(entry.actor, entry.propName);
+            MotionDriver.cancelProperty(entry.actor, entry.propName);
             entry.slideProgress = 0;
             entry.slideTarget = 0;
             entry.actor.opacity = 0;
@@ -555,12 +555,12 @@ export class OverviewEdgeScrollIndicators {
         entry.actor.remove_transition('opacity');
         entry.actor.ease({
             opacity: 0,
-            duration: scaleDurationMs(FADE_OUT_DURATION_MS, NiriDriver.getAnimationSpeed()),
+            duration: scaleDurationMs(FADE_OUT_DURATION_MS, MotionDriver.getAnimationSpeed()),
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onComplete: () => {
                 if (!this._sides || entry.visible)
                     return;
-                NiriDriver.cancelProperty(entry.actor, entry.propName);
+                MotionDriver.cancelProperty(entry.actor, entry.propName);
                 entry.slideProgress = 0;
                 entry.slideTarget = 0;
                 entry.actor.hide();
@@ -638,7 +638,7 @@ export class OverviewEdgeScrollIndicators {
         if (!this._sides)
             return;
         for (const entry of [this._sides.left, this._sides.right]) {
-            NiriDriver.cancelProperty(entry.actor, entry.propName);
+            MotionDriver.cancelProperty(entry.actor, entry.propName);
             entry.actor.remove_all_transitions();
             entry.slideProgress = entry.visible ? entry.slideTarget : 0;
             if (entry.visible && entry.sideLayout) {
@@ -663,7 +663,7 @@ export class OverviewEdgeScrollIndicators {
         this._activeWorkspace = null;
         if (this._sides) {
             for (const entry of [this._sides.left, this._sides.right]) {
-                NiriDriver.cancelProperty(entry.actor, entry.propName);
+                MotionDriver.cancelProperty(entry.actor, entry.propName);
                 entry.actor.remove_all_transitions();
             }
             this._sides = null;

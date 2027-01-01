@@ -7,8 +7,8 @@ import Clutter from 'gi://Clutter';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { NIRI_PRESETS } from '../../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../../niri/driver.js';
+import { SPRING_PRESETS } from '../../niri/math.js';
+import { driver as MotionDriver, animationsAllowed } from '../../niri/driver.js';
 import { clamp } from '../dnd/dropTarget.js';
 import {
     MAX_ZOOM,
@@ -20,8 +20,8 @@ import {
     resetScrollClassifierState,
 } from './overviewScrollMath.js';
 
-const OVERVIEW_SCROLL_PROP = '_niri_overview_scroll';
-const OVERVIEW_ZOOM_PROP = '_niri_overview_zoom';
+const OVERVIEW_SCROLL_PROP = '_motion_overview_scroll';
+const OVERVIEW_ZOOM_PROP = '_motion_overview_zoom';
 
 const SCROLL_DIRECTIONS = {
     [Clutter.ScrollDirection.UP]: 'up',
@@ -137,7 +137,7 @@ export class StripScrollController {
 
     isScrollAnimating() {
         const container = this._state.workspace?._container;
-        return Boolean(container && NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP));
+        return Boolean(container && MotionDriver.isAnimating(container, OVERVIEW_SCROLL_PROP));
     }
 
     _syncVisibleDropIndicator() {
@@ -253,11 +253,11 @@ export class StripScrollController {
         const clamped = clamp(target, this._state.minScrollX, this._state.maxScrollX);
         this._state._scrollTarget = clamped;
 
-        NiriDriver.animateSpring(
+        MotionDriver.animateSpring(
             container,
             OVERVIEW_SCROLL_PROP,
             clamped,
-            NIRI_PRESETS.horizontalViewMovement,
+            SPRING_PRESETS.horizontalViewMovement,
             {
                 from: this._state.scrollX,
                 initialVelocity,
@@ -286,7 +286,7 @@ export class StripScrollController {
     stopScroll() {
         const container = this._state.workspace?._container;
         if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+            MotionDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
         this._state._scrollTarget = this._state.scrollX;
     }
 
@@ -307,7 +307,7 @@ export class StripScrollController {
             !animationsAllowed() ||
             !container) {
             if (container)
-                NiriDriver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
+                MotionDriver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
             this._state.zoomFactor = desired;
             this._state._zoomTarget = desired;
             if (!Main.overview.animationInProgress)
@@ -379,11 +379,11 @@ export class StripScrollController {
             this._syncVisibleDropIndicator();
         };
 
-        NiriDriver.animateSpring(
+        MotionDriver.animateSpring(
             container,
             OVERVIEW_ZOOM_PROP,
             clamped,
-            NIRI_PRESETS.overviewOpenClose,
+            SPRING_PRESETS.overviewOpenClose,
             {
                 from: this._state.zoomFactor,
                 onUpdate: val => applyZoomStep(val),
@@ -395,7 +395,7 @@ export class StripScrollController {
     stopZoom() {
         const container = this._state.workspace?._container;
         if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
+            MotionDriver.cancelProperty(container, OVERVIEW_ZOOM_PROP);
         this._state._zoomTarget = this._state.zoomFactor;
     }
 
@@ -403,7 +403,7 @@ export class StripScrollController {
         const clamped = clamp(x, this._state.minScrollX, this._state.maxScrollX);
         const container = this._state.workspace?._container;
         if (container)
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+            MotionDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
         this._state.scrollX = clamped;
         this._state._scrollTarget = clamped;
         if (this._state.workspace) {
@@ -422,11 +422,11 @@ export class StripScrollController {
         if (!container)
             return;
         if (!this._state.canScroll()) {
-            NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+            MotionDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
             return;
         }
-        if (NiriDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)) {
-            const activeTarget = NiriDriver.getTarget(container, OVERVIEW_SCROLL_PROP);
+        if (MotionDriver.isAnimating(container, OVERVIEW_SCROLL_PROP)) {
+            const activeTarget = MotionDriver.getTarget(container, OVERVIEW_SCROLL_PROP);
             const activeOutOfBounds = activeTarget !== undefined &&
                 (activeTarget < this._state.minScrollX - 0.5 ||
                  activeTarget > this._state.maxScrollX + 0.5);
@@ -434,7 +434,7 @@ export class StripScrollController {
                 if (animationsAllowed() && Math.abs(clampedTarget - this._state.scrollX) > 0.5)
                     this.animateScrollTo(clampedTarget);
                 else
-                    NiriDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
+                    MotionDriver.cancelProperty(container, OVERVIEW_SCROLL_PROP);
             }
         }
     }

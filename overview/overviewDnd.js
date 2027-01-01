@@ -644,7 +644,7 @@ export function enable(extension) {
 
 /**
  * Synchronous disable required by GNOME Shell 51: removes DND monitor, cancels active
- * NiriAnimator tracks and Clutter.Timelines, destroys indicators, and unregisters overrides.
+ * MotionAnimator tracks and Clutter.Timelines, destroys indicators, and unregisters overrides.
  */
 export function disable() {
     ThumbnailSync.disable();

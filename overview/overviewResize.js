@@ -27,8 +27,8 @@ import {
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 
 const RESIZE_HOST_NAME = 'papelwm-overview-resize-host';
-const PROP_W = '_niri_overview_resize_w';
-const PROP_H = '_niri_overview_resize_h';
+const PROP_W = '_motion_overview_resize_w';
+const PROP_H = '_motion_overview_resize_h';
 
 /** @type {Map<object, object>|null} */
 let activePreviewResizes = null;

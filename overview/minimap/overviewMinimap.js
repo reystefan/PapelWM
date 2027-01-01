@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../../shared/settings.js';
 import { getMonitorScaleFactor } from '../../shared/lib.js';
-import { driver as NiriDriver, animationsAllowed } from '../../niri/driver.js';
+import { driver as MotionDriver, animationsAllowed } from '../../niri/driver.js';
 import { clamp } from '../dnd/dropTarget.js';
 import {
     MINIMAP_EXPAND_SCALE,
@@ -32,7 +32,7 @@ import {
 } from './overviewMinimapTiles.js';
 import { MinimapTooltip } from './overviewMinimapTooltip.js';
 
-const MINIMAP_EXPAND_PROP = '_niri_overview_minimap_expand';
+const MINIMAP_EXPAND_PROP = '_motion_overview_minimap_expand';
 
 /**
  * Interactive, hover-expandable Libadwaita minimap scrollbar displayed along the bottom
@@ -111,7 +111,7 @@ export class OverviewMinimap {
 
     _stopExpandAnimation() {
         if (this._minimapTrack)
-            NiriDriver.cancelProperty(this._minimapTrack, MINIMAP_EXPAND_PROP);
+            MotionDriver.cancelProperty(this._minimapTrack, MINIMAP_EXPAND_PROP);
     }
 
     applyTheme() {
@@ -165,7 +165,7 @@ export class OverviewMinimap {
             return;
         }
 
-        NiriDriver.animateSpring(
+        MotionDriver.animateSpring(
             this._minimapTrack,
             MINIMAP_EXPAND_PROP,
             target * MINIMAP_EXPAND_SCALE,

@@ -4,7 +4,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Settings from '../../shared/settings.js';
 import * as BlurCompat from '../../core/blurCompat.js';
-import { NiriOverviewEdgeFadeEffect } from '../../niri/shaders.js';
+import { OverviewEdgeFadeEffect } from '../../niri/shaders.js';
 import { clamp } from '../dnd/dropTarget.js';
 import {
     computeChromeEdgeFadeParams,
@@ -162,7 +162,7 @@ export class StripEdgeEffects {
         }
 
         if (!rec) {
-            const effect = new NiriOverviewEdgeFadeEffect();
+            const effect = new OverviewEdgeFadeEffect();
             actor.add_effect(effect);
             rec = { actor, effect, destroyId: 0, visibleId: 0, translationXId: 0 };
             rec.destroyId = actor.connect('destroy', () => {

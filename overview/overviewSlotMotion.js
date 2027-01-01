@@ -1,13 +1,13 @@
-import { NIRI_PRESETS } from '../niri/math.js';
-import { driver as NiriDriver, animationsAllowed } from '../niri/driver.js';
+import { SPRING_PRESETS } from '../niri/math.js';
+import { driver as MotionDriver, animationsAllowed } from '../niri/driver.js';
 import {
     computeVisualOriginFromBox,
     projectVisualOriginToStripOffset,
     shouldAnimateOffset,
 } from './overviewMotionMath.js';
 
-const SLOT_OFFSET_X_PROP = '_niri_overview_slot_dx';
-const SLOT_OFFSET_Y_PROP = '_niri_overview_slot_dy';
+const SLOT_OFFSET_X_PROP = '_motion_overview_slot_dx';
+const SLOT_OFFSET_Y_PROP = '_motion_overview_slot_dy';
 
 /**
  * @typedef {{
@@ -87,8 +87,8 @@ function removeMotion(preview, { disconnectDestroy = true } = {}) {
         return;
 
     activeMotions.delete(preview);
-    NiriDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
-    NiriDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
 
     if (motion.destroyId !== 0) {
         const destroyId = motion.destroyId;
@@ -126,14 +126,14 @@ function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
     };
 
     if (!doneX) {
-        NiriDriver.animateSpring(preview, SLOT_OFFSET_X_PROP, 0, NIRI_PRESETS.windowMovement, {
+        MotionDriver.animateSpring(preview, SLOT_OFFSET_X_PROP, 0, SPRING_PRESETS.windowMovement, {
             from: motion.curOffsetX,
             initialVelocity: vx0,
             onUpdate: value => {
                 if (!isAlive())
                     return;
                 motion.curOffsetX = value;
-                if (!NiriDriver.isAnimating(preview, SLOT_OFFSET_Y_PROP))
+                if (!MotionDriver.isAnimating(preview, SLOT_OFFSET_Y_PROP))
                     host?.invalidateStripSlots(motion.workspace, false);
             },
             onComplete: () => {
@@ -145,7 +145,7 @@ function launchOffsetSprings(motion, vx0 = 0, vy0 = 0) {
     }
 
     if (!doneY) {
-        NiriDriver.animateSpring(preview, SLOT_OFFSET_Y_PROP, 0, NIRI_PRESETS.windowMovement, {
+        MotionDriver.animateSpring(preview, SLOT_OFFSET_Y_PROP, 0, SPRING_PRESETS.windowMovement, {
             from: motion.curOffsetY,
             initialVelocity: vy0,
             onUpdate: value => {
@@ -251,10 +251,10 @@ export function holdForResizeCommit(preview) {
     if (!motion || motion.pausedForCommit)
         return;
 
-    const vx0 = NiriDriver.getVelocity(preview, SLOT_OFFSET_X_PROP);
-    const vy0 = NiriDriver.getVelocity(preview, SLOT_OFFSET_Y_PROP);
-    NiriDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
-    NiriDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
+    const vx0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_X_PROP);
+    const vy0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_Y_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
+    MotionDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
     motion.pausedForCommit = true;
     motion.pendingVelocities = { vx0, vy0 };
 }
@@ -338,11 +338,11 @@ export function resolveAndGetOffset(workspace, preview, targetX, targetY, slotW,
                 vx0 = existing.pendingVelocities?.vx0 ?? 0;
                 vy0 = existing.pendingVelocities?.vy0 ?? 0;
             } else {
-                vx0 = NiriDriver.getVelocity(preview, SLOT_OFFSET_X_PROP);
-                vy0 = NiriDriver.getVelocity(preview, SLOT_OFFSET_Y_PROP);
+                vx0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_X_PROP);
+                vy0 = MotionDriver.getVelocity(preview, SLOT_OFFSET_Y_PROP);
             }
-            NiriDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
-            NiriDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
+            MotionDriver.cancelProperty(preview, SLOT_OFFSET_X_PROP);
+            MotionDriver.cancelProperty(preview, SLOT_OFFSET_Y_PROP);
         }
 
         if (!shouldAnimateOffset(offsetX, offsetY, scale)) {

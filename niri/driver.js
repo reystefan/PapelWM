@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import {
-    NIRI_PRESETS,
+    SPRING_PRESETS,
     EasingCurves,
     SpringSolver,
     DEFAULT_ANIMATION_SPEED,
@@ -35,7 +35,11 @@ export function getSlowDownFactor() {
     return factor > 0 ? factor : 1.0;
 }
 
-export class NiriMotionDriver {
+function isVirtualTrack(prop) {
+    return prop.startsWith('_motion_') || prop.startsWith('_niri_');
+}
+
+export class MotionDriver {
     constructor() {
         this._tracks = null;
         this._destroyIds = null;
@@ -76,7 +80,7 @@ export class NiriMotionDriver {
                 try {
                     track.onStop?.(false);
                 } catch (e) {
-                    console.error('NiriMotionDriver disable onStop failed:', e);
+                    console.error('MotionDriver disable onStop failed:', e);
                 }
             }
         }
@@ -123,7 +127,7 @@ export class NiriMotionDriver {
                     try {
                         track.onStop?.(true);
                     } catch (e) {
-                        console.error('NiriMotionDriver destroy onStop failed:', e);
+                        console.error('MotionDriver destroy onStop failed:', e);
                     }
                 }
             }
@@ -163,7 +167,7 @@ export class NiriMotionDriver {
         return track.kind === 'spring' ? track.target : track.to;
     }
 
-    animateSpring(actor, prop, target, preset = NIRI_PRESETS.windowMovement, options = {}) {
+    animateSpring(actor, prop, target, preset = SPRING_PRESETS.windowMovement, options = {}) {
         const {
             initialVelocity = undefined,
             snapToPixel = false,
@@ -183,7 +187,7 @@ export class NiriMotionDriver {
 
         if (!this._tracks || !animationsAllowed()) {
             this.cancelProperty(actor, prop);
-            if (!prop.startsWith('_niri_')) {
+            if (!isVirtualTrack(prop)) {
                 actor.remove_transition(clutterPropName(prop));
                 actor[prop] = finalValue;
             }
@@ -208,11 +212,11 @@ export class NiriMotionDriver {
             prevTrack.onStop?.(false);
         }
 
-        if (!prop.startsWith('_niri_'))
+        if (!isVirtualTrack(prop))
             actor.remove_transition(clutterPropName(prop));
 
         if (Math.abs(currentVal - target) <= minPosTol && Math.abs(v0) <= minVelTol) {
-            if (!prop.startsWith('_niri_'))
+            if (!isVirtualTrack(prop))
                 actor[prop] = finalValue;
             if (this._tracks.size === 0)
                 this._stopTimeline();
@@ -391,14 +395,14 @@ export class NiriMotionDriver {
                     ? snapValue(track.target, track.scaleFactor)
                     : value;
 
-                if (!prop.startsWith('_niri_'))
+                if (!isVirtualTrack(prop))
                     actor[prop] = appliedValue;
 
                 if (track.onUpdate) {
                     try {
                         track.onUpdate(appliedValue, progress, clampedProgress);
                     } catch (e) {
-                        console.error('NiriMotionDriver onUpdate failed:', e);
+                        console.error('MotionDriver onUpdate failed:', e);
                     }
                 }
 
@@ -419,7 +423,7 @@ export class NiriMotionDriver {
             try {
                 cb();
             } catch (e) {
-                console.error('NiriMotionDriver onComplete failed:', e);
+                console.error('MotionDriver onComplete failed:', e);
             }
         }
 
@@ -428,7 +432,7 @@ export class NiriMotionDriver {
     }
 }
 
-export const driver = new NiriMotionDriver();
+export const driver = new MotionDriver();
 
 export function enable() {
     driver.enable();

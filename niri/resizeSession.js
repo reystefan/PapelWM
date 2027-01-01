@@ -4,14 +4,14 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { getMonitorScaleFactor } from '../shared/lib.js';
-import { NIRI_PRESETS } from './math.js';
+import { SPRING_PRESETS } from './math.js';
 import {
     computeBufferMetrics,
     computeCombinedResizeProgress,
     haveNextBufferMetricsChanged,
     isResizeCommitReady,
 } from './resizeMath.js';
-import { driver as NiriDriver } from './driver.js';
+import { driver as MotionDriver } from './driver.js';
 
 /**
  * Strategy backend contract for pluggable resize visualizers.
@@ -467,16 +467,16 @@ export function retargetResizeSession(state, {
     propY = null,
     readPositionVelocity = false,
 }) {
-    const vx0 = NiriDriver.getVelocity(state.overlay, propW);
-    const vy0 = NiriDriver.getVelocity(state.overlay, propH);
+    const vx0 = MotionDriver.getVelocity(state.overlay, propW);
+    const vy0 = MotionDriver.getVelocity(state.overlay, propH);
     const vPosX0 = readPositionVelocity && propX
-        ? NiriDriver.getVelocity(state.overlay, propX)
+        ? MotionDriver.getVelocity(state.overlay, propX)
         : 0.0;
     const vPosY0 = readPositionVelocity && propY
-        ? NiriDriver.getVelocity(state.overlay, propY)
+        ? MotionDriver.getVelocity(state.overlay, propY)
         : 0.0;
 
-    NiriDriver.cancelActor(state.overlay);
+    MotionDriver.cancelActor(state.overlay);
     clearWaitTimer(state);
 
     state.supersededW = state.targetW;
@@ -518,7 +518,7 @@ export function syncResizeFrameUi(state, clampedProgress, {
 }
 
 /**
- * Launch synchronized NiriDriver size springs (and optional floating position
+ * Launch synchronized MotionDriver size springs (and optional floating position
  * springs) on `state.overlay`, coalescing `onSyncFrame()` so simultaneous width
  * and height updates flush the backend at most once per frame.
  * @param {object} state
@@ -583,7 +583,7 @@ export function startResizeSessionSprings(state, {
     };
 
     const animateAxis = (prop, from, to, initialVelocity, onUpdate, onComplete) => {
-        NiriDriver.animateSpring(state.overlay, prop, to, NIRI_PRESETS.windowResize, {
+        MotionDriver.animateSpring(state.overlay, prop, to, SPRING_PRESETS.windowResize, {
             from,
             initialVelocity,
             snapToPixel: true,
@@ -606,7 +606,7 @@ export function startResizeSessionSprings(state, {
             state.progressW = cp;
             // propH is registered right after propW on state.overlay and runs later
             // in the same _tick(), so let it flush onSyncFrame once with both axes.
-            if (!NiriDriver.isAnimating(state.overlay, propH)) {
+            if (!MotionDriver.isAnimating(state.overlay, propH)) {
                 onSyncFrame(
                     state,
                     computeCombinedResizeProgress(state.progressW, state.progressH, doneW, doneH)
@@ -679,7 +679,7 @@ export function teardownResizeSession(state, {
         beforeOverlayDestroy();
 
     if (!state.overlayDestroyed) {
-        NiriDriver.cancelActor(state.overlay);
+        MotionDriver.cancelActor(state.overlay);
         state.overlayDestroyed = true;
         const parent = overlayActor.get_parent();
         if (parent)

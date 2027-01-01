@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    NIRI_PRESETS,
+    SPRING_PRESETS,
     EasingCurves,
     SpringSolver,
     MAX_FIRST_TICK_SEC,
@@ -54,7 +54,7 @@ describe('SpringSolver', () => {
     });
 
     it('converges monotonically without overshoot in critically damped regime (dampingRatio = 1)', () => {
-        const preset = NIRI_PRESETS.windowMovement;
+        const preset = SPRING_PRESETS.windowMovement;
         const solver = new SpringSolver({
             from: 0,
             to: 500,
@@ -284,10 +284,10 @@ describe('EasingCurves', () => {
     });
 });
 
-describe('NIRI_PRESETS', () => {
+describe('SPRING_PRESETS', () => {
     it('is deeply frozen and every preset has valid parameters', () => {
-        assert.equal(Object.isFrozen(NIRI_PRESETS), true);
-        const entries = Object.entries(NIRI_PRESETS);
+        assert.equal(Object.isFrozen(SPRING_PRESETS), true);
+        const entries = Object.entries(SPRING_PRESETS);
         assert.ok(entries.length >= 6);
 
         for (const [name, preset] of entries) {
@@ -328,7 +328,7 @@ describe('computeTrackStepSec', () => {
     });
 
     it('prevents large first-frame spring jumps after setup/commit stalls while keeping C1 velocity', () => {
-        const preset = NIRI_PRESETS.windowResize;
+        const preset = SPRING_PRESETS.windowResize;
         const solver = new SpringSolver({ from: 700, to: 1000, ...preset });
 
         const cappedStep = computeTrackStepSec(60_000, true, 1.0);
@@ -413,7 +413,7 @@ describe('animation-speed helpers', () => {
     });
 
     it('scales spring stiffness by speed^2 while preserving dampingRatio, C1 velocity, and 1/speed settle time', () => {
-        const base = NIRI_PRESETS.horizontalViewMovement;
+        const base = SPRING_PRESETS.horizontalViewMovement;
 
         // Identity at 1.0 returns the preset unchanged without mutating frozen preset
         assert.equal(scaleSpringPreset(base, 1.0), base);

@@ -8,7 +8,7 @@ import { computePrevSnapshotOpacity, computeScaledCsdTransform } from './resizeM
  * Renders the transition inside `ctx.overlay` using one initial immutable
  * snapshot (`prevSnapshot`) above one live `Clutter.Clone` (`nextClone`),
  * matching GNOME Shell's `_prepareAnimationInfo` / `_sizeChangedWindow`
- * cross-scale technique while driven by PapelWM's `NiriMotionDriver` springs:
+ * cross-scale technique while driven by PapelWM's `MotionDriver` springs:
  * - Zero custom shaders, zero `Clutter.ShaderEffect`, zero per-frame FBOs.
  * - Keeps `nextClone` at `opacity: 1` behind `prevSnapshot` (`opacity: 255`)
  *   while waiting for the first Wayland commit so Mutter 51 continues issuing

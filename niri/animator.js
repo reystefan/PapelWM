@@ -1,4 +1,5 @@
 export {
+    SPRING_PRESETS,
     NIRI_PRESETS,
     EasingCurves,
     SpringSolver,
@@ -12,6 +13,7 @@ export {
 } from './math.js';
 
 export {
+    OverviewEdgeFadeEffect,
     NiriOverviewEdgeFadeEffect,
 } from './shaders.js';
 

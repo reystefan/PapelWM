@@ -1,4 +1,4 @@
-export const NIRI_PRESETS = Object.freeze({
+export const SPRING_PRESETS = Object.freeze({
     horizontalViewMovement: Object.freeze({
         kind: 'spring',
         dampingRatio: 1.0,
@@ -36,6 +36,8 @@ export const NIRI_PRESETS = Object.freeze({
         epsilon: 0.001,
     }),
 });
+
+export { SPRING_PRESETS as NIRI_PRESETS };
 
 export const EasingCurves = Object.freeze({
     linear: t => t,

@@ -23,7 +23,7 @@ export function setHost(callbacks) {
 }
 
 /**
- * Enable Niri manual resize transitions.
+ * Enable manual resize transitions.
  */
 export function enable() {
     ManualResize.enable(host);

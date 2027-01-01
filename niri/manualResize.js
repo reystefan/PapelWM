@@ -5,7 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
-import { NIRI_PRESETS } from './math.js';
+import { SPRING_PRESETS } from './math.js';
 import { isAnimatedResizeDelta, shouldIgnoreLayoutResize } from './resizeMath.js';
 import { createGnomeResizeBackend } from './resizeGnomeBackend.js';
 import { animationsAllowed } from './driver.js';
@@ -36,10 +36,10 @@ const BACKEND_FACTORIES = new Map([
     ['gnome', createGnomeResizeBackend],
 ]);
 
-const PROP_W = '_niri_resize_w';
-const PROP_H = '_niri_resize_h';
-const PROP_X = '_niri_resize_x';
-const PROP_Y = '_niri_resize_y';
+const PROP_W = '_motion_resize_w';
+const PROP_H = '_motion_resize_h';
+const PROP_X = '_motion_resize_x';
+const PROP_Y = '_motion_resize_y';
 
 let activeResizes = null;
 let bridge = null;
@@ -238,7 +238,7 @@ export function finishResizeState(
         if (state.space && state.space.indexOf(metaWindow) !== -1) {
             if (actual.width !== state.startW || actual.height !== state.startH) {
                 state.space.layout(true, {
-                    preset: NIRI_PRESETS.windowResize,
+                    preset: SPRING_PRESETS.windowResize,
                     animateResizes: false,
                 });
             }
@@ -259,7 +259,7 @@ export function finishResizeState(
 
     if (isTiled) {
         if (sizeMismatch)
-            state.space.layout(true, { preset: NIRI_PRESETS.windowResize });
+            state.space.layout(true, { preset: SPRING_PRESETS.windowResize });
         state.space.moveDone();
     } else {
         bridge?.showWindow(metaWindow);
@@ -370,7 +370,7 @@ function evaluateResizeRequest(metaWindow, space, targetW, targetH, options) {
             metaWindow._targetHeight = clampedH;
         }
         if (!fromLayout && customAllocators && isTiled) {
-            space.layout(true, { preset: NIRI_PRESETS.windowResize, customAllocators });
+            space.layout(true, { preset: SPRING_PRESETS.windowResize, customAllocators });
         } else if (!fromLayout || oldFrame.width !== clampedW ||
             oldFrame.height !== clampedH || existing) {
             if (isTiled)
@@ -596,7 +596,7 @@ function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
 
     const hasMoveTo = Boolean(bridge?.move_to);
     const layoutOptions = {
-        preset: NIRI_PRESETS.windowResize,
+        preset: SPRING_PRESETS.windowResize,
         ensure: false,
         centerIfOne: false,
         skipMoveDone: hasMoveTo,
@@ -615,7 +615,7 @@ function syncNeighborsForResize(metaWindow, space, clampedW, customAllocators) {
     bridge.move_to(space, metaWindow, {
         x: viewX,
         animate: true,
-        preset: NIRI_PRESETS.windowResize,
+        preset: SPRING_PRESETS.windowResize,
     });
 }
 
@@ -797,7 +797,7 @@ export function cancelWindowResize(metaWindow, showRealWindow = false) {
 }
 
 /**
- * Check whether @metaWindow is currently undergoing a Niri manual resize.
+ * Check whether @metaWindow is currently undergoing a manual resize.
  * @param {Meta.Window} metaWindow
  * @returns {boolean}
  */
@@ -816,7 +816,7 @@ export function getResizeTarget(metaWindow) {
 }
 
 /**
- * Enable Niri manual resize transitions with an injected Tiling/Stabilizer bridge.
+ * Enable manual resize transitions with an injected Tiling/Stabilizer bridge.
  * @param {object} hostBridge
  */
 export function enable(hostBridge = null) {

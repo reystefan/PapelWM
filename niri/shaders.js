@@ -19,9 +19,9 @@ export function setIntUniform(effect, name, val) {
 /**
  * Horizontal edge-fade shader for overflowing Overview window previews via Clutter.ShaderEffect + Cogl.Snippet.
  */
-export const NiriOverviewEdgeFadeEffect = GObject.registerClass({
-    GTypeName: 'PapelWMNiriOverviewEdgeFadeEffect',
-}, class NiriOverviewEdgeFadeEffect extends Clutter.ShaderEffect {
+export const OverviewEdgeFadeEffect = GObject.registerClass({
+    GTypeName: 'PapelWMOverviewEdgeFadeEffect',
+}, class OverviewEdgeFadeEffect extends Clutter.ShaderEffect {
     constructor() {
         super();
         this._leftStart = 0.0;
@@ -122,3 +122,5 @@ export const NiriOverviewEdgeFadeEffect = GObject.registerClass({
         super.vfunc_paint_target(node, paintContext);
     }
 });
+
+export { OverviewEdgeFadeEffect as NiriOverviewEdgeFadeEffect };

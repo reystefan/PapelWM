@@ -118,13 +118,15 @@ export function applySlotOffset(targetX, targetY, offsetX, offsetY, scale) {
 }
 
 /**
- * Return only slots whose WindowPreview is still registered in `liveWindows`.
- * Preserves the original array instance when all slots are live.
+ * Return only slots whose WindowPreview is still registered in `liveWindows`
+ * and, when `container` is provided, still parented inside `container`.
+ * Preserves the original array instance when all slots pass.
  * @param {Array<Array<unknown>>} slots
  * @param {{ has: (key: unknown) => boolean } | null | undefined} liveWindows
+ * @param {unknown} [container]
  * @returns {Array<Array<unknown>>}
  */
-export function filterLiveWindowSlots(slots, liveWindows) {
+export function filterLiveWindowSlots(slots, liveWindows, container = null) {
     if (!Array.isArray(slots) || !liveWindows)
         return slots;
 
@@ -132,7 +134,8 @@ export function filterLiveWindowSlots(slots, liveWindows) {
     for (let i = 0; i < slots.length; i++) {
         const slot = slots[i];
         const preview = slot ? slot[4] : null;
-        if (preview && liveWindows.has(preview)) {
+        if (preview && liveWindows.has(preview) &&
+            (!container || preview.get_parent() === container)) {
             if (filtered)
                 filtered.push(slot);
         } else if (!filtered) {

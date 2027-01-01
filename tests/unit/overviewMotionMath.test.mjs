@@ -193,6 +193,37 @@ describe('overview/overviewMotionMath', () => {
         assert.equal(filterLiveWindowSlots(allSlots, undefined), allSlots);
     });
 
+    it('excludes slots whose previews are reparented outside container or detached', () => {
+        const container = { name: 'wsContainer' };
+        const uiGroup = { name: 'uiGroup' };
+        const inContainer = { id: 'a', get_parent: () => container };
+        const inUiGroup = { id: 'b', get_parent: () => uiGroup };
+        const detached = { id: 'c', get_parent: () => null };
+        const slotA = [0, 0, 100, 100, inContainer];
+        const slotB = [120, 0, 100, 100, inUiGroup];
+        const slotC = [240, 0, 100, 100, detached];
+
+        const live = new Map([[inContainer, {}], [inUiGroup, {}], [detached, {}]]);
+
+        // All previews in container: preserves exact array instance
+        const sameParentSlots = [slotA];
+        assert.equal(filterLiveWindowSlots(sameParentSlots, live, container), sameParentSlots);
+
+        // Excludes preview reparented to Main.uiGroup (drag snap-back) and detached preview
+        assert.deepEqual(
+            filterLiveWindowSlots([slotA, slotB, slotC], live, container),
+            [slotA]
+        );
+        assert.deepEqual(
+            filterLiveWindowSlots([slotB, slotA], live, container),
+            [slotA]
+        );
+        assert.deepEqual(
+            filterLiveWindowSlots([slotB, slotC], live, container),
+            []
+        );
+    });
+
     it('relinks surviving previews when removing a preview from _stackAbove chain', () => {
         const a = { id: 'a', _stackAbove: null };
         const b = { id: 'b', _stackAbove: a };

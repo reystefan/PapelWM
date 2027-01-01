@@ -412,7 +412,8 @@ function registerLayoutOverrides() {
             };
             const slots = filterLiveWindowSlots(
                 this._layoutStrategy.computeWindowSlots(this._layout, availArea),
-                this._windows
+                this._windows,
+                this._container
             );
             for (const slot of slots) {
                 const preview = slot[4];
@@ -435,7 +436,11 @@ function registerLayoutOverrides() {
             return slots;
         }
 
-        const slots = filterLiveWindowSlots(orig.call(this, containerBox), this._windows);
+        const slots = filterLiveWindowSlots(
+            orig.call(this, containerBox),
+            this._windows,
+            this._container
+        );
         if (Main.overview.visible)
             BlurCompat.scheduleOverviewSyncForWorkspace(ws, slots);
         return slots;

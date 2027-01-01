@@ -27,9 +27,25 @@ const PENDING_INTER_DROP_TTL_US = 1_500_000; // 1.5 s lazy expiration via GLib.g
 
 let dragMonitor = null;
 let activeDrag = null;
+let cancellingDrag = null;
 let pendingInterDrop = null;
 let dragOpacityLaterId = 0;
 let host = null;
+
+function clearCancellingDrag({ disconnectDestroy = true } = {}) {
+    if (!cancellingDrag)
+        return;
+    const { preview, destroyId } = cancellingDrag;
+    cancellingDrag = null;
+    if (disconnectDestroy && preview && destroyId !== 0)
+        preview.disconnect(destroyId);
+}
+
+function isCancellingDragActor(actor, source = null) {
+    if (!cancellingDrag)
+        return false;
+    return actor === cancellingDrag.preview || (source !== null && source === cancellingDrag.preview);
+}
 
 function cancelDragStartOpacityFade() {
     if (dragOpacityLaterId !== 0) {
@@ -214,6 +230,8 @@ export function clearPendingInterDrop() {
 }
 
 export function clearAllDragStates(immediate = false) {
+    if (immediate)
+        clearCancellingDrag();
     cancelDragStartOpacityFade();
     OverviewAppDnd.clearActiveDrag(immediate);
     const workspaceStates = host?.getWorkspaceStates() ?? null;
@@ -248,12 +266,15 @@ export function clearAllDragStates(immediate = false) {
 }
 
 function registerDragMonitor() {
-    // Global DND monitor: drives external edge auto-scroll and clears local card feedback on exit
+    // Global DND monitor: blocks post-cancel snap-back events, drives external edge
+    // auto-scroll, and clears local card feedback on exit
     dragMonitor = {
         dragMotion: dragEvent => {
             const workspaceStates = host?.getWorkspaceStates();
             if (!workspaceStates)
                 return DND.DragMotionResult.CONTINUE;
+            if (isCancellingDragActor(dragEvent.dragActor, dragEvent.source))
+                return DND.DragMotionResult.NO_DROP;
 
             const isPaperDrag = Boolean(
                 activeDrag ||
@@ -294,6 +315,13 @@ function registerDragMonitor() {
             }
             return DND.DragMotionResult.CONTINUE;
         },
+        dragDrop: dropEvent => {
+            if (!host?.getWorkspaceStates())
+                return DND.DragDropResult.CONTINUE;
+            if (isCancellingDragActor(dropEvent.dropActor))
+                return DND.DragDropResult.FAILURE;
+            return DND.DragDropResult.CONTINUE;
+        },
     };
     DND.addDragMonitor(dragMonitor);
 }
@@ -308,6 +336,8 @@ function registerDragOverrides() {
         if (!workspaceStates)
             return orig.apply(this, args);
 
+        clearCancellingDrag();
+
         const ws = findAncestorWorkspace(this) ?? this._workspace ?? null;
         const metaWindow = this.metaWindow ?? null;
         const space = metaWindow ? host.getSpaces()?.spaceOfWindow(metaWindow) : null;
@@ -321,6 +351,7 @@ function registerDragOverrides() {
                 sourceWorkspace: ws,
                 currentWorkspace: ws,
                 sourceSpace: space,
+                startScrollX: null,
             };
             const state = host.getOrCreateWorkspaceState(ws);
             if (state) {
@@ -331,6 +362,7 @@ function registerDragOverrides() {
                 state.markUserScrolled();
                 if (space)
                     state.syncInitialScrollFromSpace(space);
+                activeDrag.startScrollX = state.scrollX;
             }
             host.invalidateStripSlots(ws, true);
             host.onDragStarted(ws);
@@ -342,20 +374,69 @@ function registerDragOverrides() {
 
     install(WindowPreview.WindowPreview, '_onDragCancelled', savedOrig => function(...args) {
         const orig = host?.getSavedPrototype(WindowPreview.WindowPreview, '_onDragCancelled') ?? savedOrig;
-        if (!host?.getWorkspaceStates())
+        const workspaceStates = host?.getWorkspaceStates();
+        if (!workspaceStates)
             return orig.apply(this, args);
 
+        const matchesActive = activeDrag?.preview === this;
+        const sourceWorkspace = matchesActive
+            ? activeDrag.sourceWorkspace
+            : (findAncestorWorkspace(this) ?? this._workspace ?? null);
+        const startScrollX = matchesActive ? activeDrag.startScrollX : null;
+
+        if (cancellingDrag?.preview !== this && (matchesActive || this.inDrag)) {
+            clearCancellingDrag();
+            const preview = this;
+            const destroyId = preview.connect('destroy', () => {
+                if (cancellingDrag?.preview === preview)
+                    clearCancellingDrag({ disconnectDestroy: false });
+            });
+            cancellingDrag = {
+                preview,
+                sourceWorkspace,
+                startScrollX,
+                destroyId,
+            };
+        }
+
         clearAllDragStates(false);
+
+        if (sourceWorkspace && startScrollX !== null) {
+            const state = workspaceStates.get(sourceWorkspace);
+            if (state && Math.abs(state.scrollX - startScrollX) > 0.5) {
+                state.stopScroll();
+                // Pre-seed scrollX before computeWindowSlots() recomputes maxScrollX with the
+                // cancelled window back in the strip; OverviewSlotMotion already snapshotted neighbors.
+                state.scrollX = startScrollX;
+                state._scrollTarget = startScrollX;
+                host.invalidateStripSlots(sourceWorkspace, false);
+            }
+        }
+
         return orig.apply(this, args);
     });
 
     install(WindowPreview.WindowPreview, '_onDragEnd', savedOrig => function(...args) {
         const orig = host?.getSavedPrototype(WindowPreview.WindowPreview, '_onDragEnd') ?? savedOrig;
-        if (!host?.getWorkspaceStates())
+        const workspaceStates = host?.getWorkspaceStates();
+        if (!workspaceStates)
             return orig.apply(this, args);
+
+        const cancelWs = cancellingDrag?.preview === this ? cancellingDrag.sourceWorkspace : null;
+        if (cancellingDrag?.preview === this)
+            clearCancellingDrag();
 
         const result = orig.apply(this, args);
         clearAllDragStates(false);
+
+        const ws = cancelWs ?? findAncestorWorkspace(this) ?? this._workspace ?? null;
+        if (ws && this.get_parent() === ws._container &&
+            !OverviewSlotMotion.isAnimatingPreview(this)) {
+            this.opacity = 255;
+            this.set_scale(1, 1);
+            this.set_pivot_point(0, 0);
+            host.invalidateStripSlots(ws, false);
+        }
         return result;
     });
 
@@ -363,6 +444,8 @@ function registerDragOverrides() {
         const orig = host?.getSavedPrototype(Workspace.Workspace, 'handleDragOver') ?? savedOrig;
         if (!host?.getWorkspaceStates())
             return orig.call(this, source, actor, x, y, time);
+        if (isCancellingDragActor(actor, source))
+            return DND.DragMotionResult.NO_DROP;
         if (!source?.metaWindow) {
             const appResult = OverviewAppDnd.handleDragOver(this, source, actor, x, y, time);
             if (appResult !== null)
@@ -409,6 +492,8 @@ function registerDragOverrides() {
         const workspaceStates = host?.getWorkspaceStates();
         if (!workspaceStates)
             return orig.call(this, source, actor, x, y, time);
+        if (isCancellingDragActor(actor, source))
+            return false;
         if (host.isPointerInActiveEdgeScrollZone())
             return false;
         if (!source?.metaWindow) {
@@ -645,6 +730,7 @@ function registerDragOverrides() {
 export function enable(hostCallbacks) {
     host = hostCallbacks;
     activeDrag = null;
+    cancellingDrag = null;
     pendingInterDrop = null;
     dragOpacityLaterId = 0;
     registerDragMonitor();
@@ -665,5 +751,6 @@ export function disable() {
 
     host?.unregisterScope(OVERRIDE_SCOPE);
     activeDrag = null;
+    cancellingDrag = null;
     host = null;
 }

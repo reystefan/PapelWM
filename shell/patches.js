@@ -346,13 +346,14 @@ export function setupOverrides() {
     registerPrototype(WindowPreview.WindowPreview, '_deleteAll', function() {
         const windows = this.window_container.layout_manager.get_windows();
 
+        // Set before stick() because window.stick() fires window-removed synchronously.
+        this._closeRequested = true;
+
         // Delete all windows, starting from the bottom-most (most-modal) one
         for (const window of windows.reverse()) {
             window.stick();
             window.delete(global.get_current_time());
         }
-
-        this._closeRequested = true;
     });
 
     /**

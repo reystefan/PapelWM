@@ -19,6 +19,7 @@ import {
 } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
+import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     isTiled,
     isTransient,
@@ -210,6 +211,8 @@ export function registerWindow(metaWindow) {
     // Mark unmanaging so deferred callbacks skip torn-down Mutter state
     signals.connect(metaWindow, 'unmanaging', mw => {
         WindowState.markUnmanaging(mw);
+        if (Main.overview.visible && !Main.overview.closing)
+            OverviewDnd.notifyWindowUnmanaging(mw);
     });
     signals.connect(actor, 'destroy', destroyHandler);
     return true;

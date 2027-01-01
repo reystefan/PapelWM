@@ -13,6 +13,7 @@ import { OverviewEdgeScrollIndicators } from './dnd/edgeScrollIndicators.js';
 import * as MinimapTheme from './minimap/minimapTheme.js';
 import * as OverviewAppDnd from './dnd/overviewAppDnd.js';
 import * as OverviewBackground from './overviewBackground.js';
+import * as OverviewClose from './overviewClose.js';
 import * as OverviewResize from './overviewResize.js';
 import * as OverviewSlotMotion from './overviewSlotMotion.js';
 import * as ThumbnailSync from './thumbnailSync.js';
@@ -65,6 +66,7 @@ const stripHost = {
     getPointerCoordsAndMods: () => getPointerCoordsAndMods(),
     getMinimapPalette: () => MinimapTheme.getPalette(),
     onWorkspaceDestroyed: ws => {
+        OverviewClose.finishForWorkspace(ws);
         workspaceStates?.delete(ws);
         edgeScrollIndicators?.onWorkspaceDestroyed(ws);
     },
@@ -209,6 +211,10 @@ export function cancelOverviewResize(metaWindow) {
     OverviewResize.finishForWindow(metaWindow, { rebuildTopology: false });
 }
 
+export function notifyWindowUnmanaging(metaWindow) {
+    OverviewClose.animateWindowClose(metaWindow);
+}
+
 export function syncOverviewBackgrounds() {
     OverviewBackground.syncAllCards();
 }
@@ -340,6 +346,8 @@ function connectSettingsSignals() {
 
     stSettings = St.Settings.get();
     const onMotionSettingChanged = () => {
+        if (!stSettings.enable_animations)
+            OverviewClose.finishAll();
         if (!shouldAnimate()) {
             OverviewResize.finishAll({ rebuildTopology: true });
             OverviewSlotMotion.finishAll();
@@ -439,6 +447,9 @@ function registerLayoutOverrides() {
         installPrototypeOverride(Workspace.WorkspaceLayout, methodName, savedOrig => function(...args) {
             const orig = host?.getSavedPrototype(Workspace.WorkspaceLayout, methodName) ?? savedOrig;
             if (methodName === 'removeWindow' && workspaceStates && args[0]) {
+                const ws = this._container?.get_parent();
+                if (ws instanceof Workspace.Workspace)
+                    OverviewClose.animatePreviewClose(ws, args[0]);
                 OverviewResize.finishForPreview(args[0], { rebuildTopology: false });
                 OverviewSlotMotion.finishForPreview(args[0]);
                 unlinkRemovedPreviewFromStack(this._windows, args[0]);
@@ -485,6 +496,7 @@ function registerOverviewLifecycleSignals() {
     signals.connect(Main.overview, 'hiding', () => {
         ThumbnailSync.clearPendingThumbnailSync();
         onDragEnded(true);
+        OverviewClose.finishAll();
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
         OverviewWindowDnd.clearAllDragStates(true);
@@ -528,6 +540,7 @@ function registerOverviewLifecycleSignals() {
     signals.connect(Main.overview, 'hidden', () => {
         ThumbnailSync.clearPendingThumbnailSync();
         onDragEnded(true);
+        OverviewClose.finishAll();
         OverviewResize.finishAll({ fromHiding: true });
         OverviewSlotMotion.finishAll();
         OverviewWindowDnd.clearAllDragStates(true);
@@ -603,6 +616,7 @@ export function enable(extension) {
         clampTargetRect: (mw, w, h) => host?.clampTargetRect(mw, w, h) ?? [Math.round(w), Math.round(h)],
     });
     OverviewResize.enable();
+    OverviewClose.enable();
     OverviewAppDnd.enable(extension, {
         getSpaces: () => host?.getSpaces() ?? null,
         getOrCreateWorkspaceState,
@@ -651,6 +665,7 @@ export function disable() {
     ThumbnailSync.disable();
     OverviewWindowDnd.disable();
     OverviewAppDnd.disable();
+    OverviewClose.disable();
     OverviewResize.disable();
     OverviewSlotMotion.disable();
     OverviewBackground.disable();

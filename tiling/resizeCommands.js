@@ -1,6 +1,6 @@
 import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
-import * as NiriTransitions from '../niri/transitions.js';
+import * as ResizeTransitions from '../niri/transitions.js';
 import { CycleWindowSizesDirection, sizeSlack } from './constants.js';
 import { isMaximized, isScratch, unmaximize } from './windowPredicates.js';
 
@@ -17,7 +17,7 @@ export function setHost(newHost) {
 }
 
 function getEffectiveFrameSize(metaWindow, frame) {
-    const target = NiriTransitions.getResizeTarget(metaWindow);
+    const target = ResizeTransitions.getResizeTarget(metaWindow);
     return target ?? { width: frame.width, height: frame.height };
 }
 
@@ -49,7 +49,7 @@ export function toggleMaximizeHorizontally(metaWindow) {
     if (isFullWidth && metaWindow.unmaximizedRect) {
         let unmaximizedRect = metaWindow.unmaximizedRect;
         metaWindow.unmaximizedRect = null;
-        NiriTransitions.animateManualResize(
+        ResizeTransitions.animateManualResize(
             metaWindow, space, unmaximizedRect.width, curHeight, {
                 targetX: unmaximizedRect.x,
                 targetY: frame.y,
@@ -60,7 +60,7 @@ export function toggleMaximizeHorizontally(metaWindow) {
         let x = workArea.x + space.monitor.x + Settings.prefs.horizontal_margin;
         if (!metaWindow.unmaximizedRect)
             metaWindow.unmaximizedRect = frame;
-        NiriTransitions.animateManualResize(metaWindow, space, reqWidth, curHeight, {
+        ResizeTransitions.animateManualResize(metaWindow, space, reqWidth, curHeight, {
             targetX: x,
             targetY: frame.y,
             cropOnGrow: true,
@@ -93,7 +93,7 @@ export function resizeHInc(metaWindow) {
     if (isMaximized(metaWindow))
         unmaximize(metaWindow);
 
-    NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+    ResizeTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
         targetX: frame.x,
         targetY,
         cropOnGrow: true,
@@ -126,7 +126,7 @@ export function resizeHDec(metaWindow) {
     if (isMaximized(metaWindow))
         unmaximize(metaWindow);
 
-    NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+    ResizeTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
         targetX: frame.x,
         targetY,
         cropOnGrow: true,
@@ -151,7 +151,7 @@ export function resizeWInc(metaWindow) {
     }
 
     // Space.layout will ensure the window is moved if necessary
-    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
+    ResizeTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
         targetX,
         targetY: frame.y,
         cropOnGrow: true,
@@ -177,7 +177,7 @@ export function resizeWDec(metaWindow) {
     }
 
     // Space.layout will ensure the window is moved if necessary
-    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
+    ResizeTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
         targetX,
         targetY: frame.y,
         cropOnGrow: true,
@@ -236,7 +236,7 @@ export function cycleWindowWidthDirection(metaWindow, direction) {
     }
 
     // Space.layout will ensure the window is moved if necessary
-    NiriTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
+    ResizeTransitions.animateManualResize(metaWindow, space, targetWidth, curHeight, {
         targetX,
         targetY: frame.y,
         cropOnGrow: true,
@@ -286,7 +286,7 @@ export function cycleWindowHeightDirection(metaWindow, direction) {
                     }
                 });
             };
-            NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+            ResizeTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
                 targetX: frame.x,
                 targetY: frame.y,
                 cropOnGrow: true,
@@ -300,7 +300,7 @@ export function cycleWindowHeightDirection(metaWindow, direction) {
         const targetHeight = calcTargetHeight(available);
         if (isMaximized(metaWindow))
             unmaximize(metaWindow);
-        NiriTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
+        ResizeTransitions.animateManualResize(metaWindow, space, curWidth, targetHeight, {
             targetX: frame.x,
             targetY: frame.y,
             cropOnGrow: true,

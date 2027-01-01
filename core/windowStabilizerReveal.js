@@ -11,7 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WindowState from './windowState.js';
 import {
     animationsAllowed,
-    driver as NiriDriver,
+    driver as MotionDriver,
     scaleDurationMs,
 } from '../niri/animator.js';
 import * as Navigator from '../tiling/navigator.js';
@@ -205,7 +205,7 @@ export function revealScratchWindow(rec, ctx) {
         opacity: 255,
         scale_x: 1.0,
         scale_y: 1.0,
-        duration: scaleDurationMs(OPEN_ANIMATION_DURATION_MS, NiriDriver.getAnimationSpeed()),
+        duration: scaleDurationMs(OPEN_ANIMATION_DURATION_MS, MotionDriver.getAnimationSpeed()),
         mode: Clutter.AnimationMode.EASE_OUT_EXPO,
         onStopped: isFinished => {
             if (settled)
@@ -378,7 +378,7 @@ export function revealWindow(rec, ctx) {
         opacity: 255,
         scale_x: 1.0,
         scale_y: 1.0,
-        duration: scaleDurationMs(OPEN_ANIMATION_DURATION_MS, NiriDriver.getAnimationSpeed()),
+        duration: scaleDurationMs(OPEN_ANIMATION_DURATION_MS, MotionDriver.getAnimationSpeed()),
         mode: Clutter.AnimationMode.EASE_OUT_EXPO,
         onStopped: isFinished => {
             if (settled)

@@ -4,7 +4,7 @@ import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
-import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
+import { driver as MotionDriver, SPRING_PRESETS } from '../niri/animator.js';
 import {
     FocusModes,
     getMonitorScaleFactor,
@@ -162,10 +162,10 @@ export function ensureViewport(meta_window, space, options = {}) {
         let y = 0;
         let currentTargetY = Easer.getTarget(selected.clone, 'y');
         if (!space.isVisible(selected)) {
-            NiriDriver.cancelProperty(selected.clone, 'y');
+            MotionDriver.cancelProperty(selected.clone, 'y');
             selected.clone.y = y;
         } else if (currentTargetY !== y && Math.abs(selected.clone.y - y) > 1e-3) {
-            Easer.springTo(selected.clone, { y }, NIRI_PRESETS.windowMovement, {
+            Easer.springTo(selected.clone, { y }, SPRING_PRESETS.windowMovement, {
                 snapToPixel: true,
                 scaleFactor: getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors),
                 onComplete: space.moveDone.bind(space),
@@ -232,7 +232,7 @@ export function move_to(space, metaWindow, options = {}) {
         return;
 
     const scaleFactor = getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors);
-    const preset = options.preset || NIRI_PRESETS.horizontalViewMovement;
+    const preset = options.preset || SPRING_PRESETS.horizontalViewMovement;
     const hasInitialVelocity = options.initialVelocity !== undefined &&
         Math.abs(options.initialVelocity) >= 1.0;
 

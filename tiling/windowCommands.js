@@ -9,7 +9,7 @@ import * as Utils from '../core/utils.js';
 import { DispatcherMode } from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import * as WindowState from '../core/windowState.js';
-import { NIRI_PRESETS } from '../niri/animator.js';
+import { SPRING_PRESETS } from '../niri/animator.js';
 import {
     FocusModes,
     SlurpInsertPosition,
@@ -273,7 +273,7 @@ export function slurp(metaWindow, insertAt = SlurpInsertPosition.BOTTOM) {
             [to]: allocateEqualHeight,
         },
         ensure: false,
-        preset: NIRI_PRESETS.windowResize,
+        preset: SPRING_PRESETS.windowResize,
     });
 }
 
@@ -324,7 +324,7 @@ export function barf(metaWindow, expelWindow) {
     const remainingCol = space.indexOf(metaWindow);
     space.layout(true, {
         customAllocators: remainingCol !== -1 ? { [remainingCol]: allocateEqualHeight } : undefined,
-        preset: NIRI_PRESETS.windowResize,
+        preset: SPRING_PRESETS.windowResize,
     });
 }
 

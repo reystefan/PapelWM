@@ -13,7 +13,7 @@ import {
     warpPointer,
 } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
-import { driver as NiriDriver, scaleDurationMs } from '../niri/animator.js';
+import { driver as MotionDriver, scaleDurationMs } from '../niri/animator.js';
 import * as PointerWatcher from '../shell/pointerwatcher.js';
 import * as Tiling from '../tiling/tiling.js';
 import * as Grab from '../tiling/grab.js';
@@ -232,7 +232,7 @@ export class StackOverlay {
         Utils.timeout_remove(this.triggerPreviewTimeout);
         this.triggerPreviewTimeout = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
-            scaleDurationMs(250, NiriDriver.getAnimationSpeed()) + 50,
+            scaleDurationMs(250, MotionDriver.getAnimationSpeed()) + 50,
             () => {
                 if (this._pointerIsAtEdge()) {
                     this.triggerPreview(true);

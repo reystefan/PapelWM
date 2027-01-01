@@ -14,8 +14,8 @@ import {
     normalizeWindowId,
     reconcileSpaceColumns,
 } from '../core/sessionSnapshot.js';
-import { driver as NiriDriver, NIRI_PRESETS } from '../niri/animator.js';
-import * as NiriTransitions from '../niri/transitions.js';
+import { driver as MotionDriver, SPRING_PRESETS } from '../niri/animator.js';
+import * as ResizeTransitions from '../niri/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     getMonitorScaleFactor,
@@ -75,7 +75,7 @@ function getMinFrameHeight(metaWindow) {
 }
 
 export function layoutGrabColumn(space, column, x, y0, targetWidth, availableHeight, time, grabWindow,
-    preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0) {
+    preset = SPRING_PRESETS.windowMovement, scaleFactor = 1.0) {
     let needRelayout = false;
 
     function mosh(windows, height, yStart) {
@@ -110,7 +110,7 @@ export function layoutGrabColumn(space, column, x, y0, targetWidth, availableHei
 }
 
 export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHeights, time,
-    preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true,
+    preset = SPRING_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true,
     consumePreferredWidth = true) {
     const inGrab = host.getInGrab();
     let y = y0;
@@ -164,7 +164,7 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                     targetCloneY,
                 });
                 if (animateResizes && time > 0 && !Main.overview.visible) {
-                    NiriTransitions.animateLayoutResize(
+                    ResizeTransitions.animateLayoutResize(
                         mw, space, targetWidth, targetHeight, {
                             targetX: resizePos.x,
                             targetY: resizePos.y,
@@ -174,7 +174,7 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                 } else if (animateResizes && Main.overview.visible &&
                     !Main.overview.closing && !Main.overview.animationInProgress) {
                     if (isResizing)
-                        NiriTransitions.cancelWindowResize(mw, false);
+                        ResizeTransitions.cancelWindowResize(mw, false);
                     const animated = OverviewDnd.animateOverviewLayoutResize(
                         mw, space, targetWidth, targetHeight, {
                             targetX: resizePos.x,
@@ -194,7 +194,7 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
                     }
                 } else {
                     if (isResizing)
-                        NiriTransitions.cancelWindowResize(mw, !Main.overview.visible);
+                        ResizeTransitions.cancelWindowResize(mw, !Main.overview.visible);
                     mw._targetWidth = targetWidth;
                     mw._targetHeight = targetHeight;
                     if (!targetReached || isResizing) {
@@ -242,8 +242,8 @@ export function layoutColumnSimple(space, windows, x, y0, targetWidth, targetHei
             c.targetX = snappedX;
             c.targetY = snappedY;
             if (time === 0) {
-                NiriDriver.cancelProperty(c, 'x');
-                NiriDriver.cancelProperty(c, 'y');
+                MotionDriver.cancelProperty(c, 'x');
+                MotionDriver.cancelProperty(c, 'y');
                 c.x = snappedX;
                 c.y = snappedY;
             } else {
@@ -277,8 +277,8 @@ export function layoutSpace(space, animate = true, options = {}) {
     const skipMoveDone = options?.skipMoveDone ?? false;
     const clampTargetX = options?.clampTargetX ?? true;
     const callback = options?.callback;
-    const preset = options?.preset || NIRI_PRESETS.windowMovement;
-    const viewPreset = options?.preset || NIRI_PRESETS.horizontalViewMovement;
+    const preset = options?.preset || SPRING_PRESETS.windowMovement;
+    const viewPreset = options?.preset || SPRING_PRESETS.horizontalViewMovement;
     const scaleFactor = getMonitorScaleFactor(space.monitor, Main.layoutManager.monitors);
 
     space._inLayout = true;

@@ -7,20 +7,20 @@
 import Clutter from 'gi://Clutter';
 
 import {
-    driver as NiriDriver,
-    NIRI_PRESETS,
+    driver as MotionDriver,
+    SPRING_PRESETS,
     scaleDurationSec,
 } from '../niri/animator.js';
 
 const DEFAULT_AUX_ANIMATION_SEC = 0.25;
 
 export function getAuxAnimationTime(baseSec = DEFAULT_AUX_ANIMATION_SEC) {
-    return scaleDurationSec(baseSec, NiriDriver.getAnimationSpeed());
+    return scaleDurationSec(baseSec, MotionDriver.getAnimationSpeed());
 }
 
 /**
  * Animation bridge that routes spatial properties (`x`, `y`, `scale_x`, `scale_y`)
- * and `niriPreset` requests to `NiriDriver` analytical springs, falling back to
+ * and `springPreset` requests to `MotionDriver` analytical springs, falling back to
  * `actor.ease()` for opacity or mixed Clutter transitions.
  */
 export const Easer = {
@@ -49,7 +49,7 @@ export const Easer = {
             transition: _transition,
             onComplete,
             onStopped,
-            niriPreset,
+            springPreset,
             initialVelocities,
             snapToPixel,
             scaleFactor,
@@ -62,10 +62,10 @@ export const Easer = {
             k === 'x' || k === 'y' || k === 'scale_x' || k === 'scale_y'
         );
 
-        if ((niriPreset || spatialOnly) && propKeys.length > 0) {
+        if ((springPreset || spatialOnly) && propKeys.length > 0) {
             if (isInstant) {
                 for (const [k, v] of Object.entries(numericProps)) {
-                    NiriDriver.cancelProperty(actor, k);
+                    MotionDriver.cancelProperty(actor, k);
                     actor.remove_transition(k.replaceAll('_', '-'));
                     actor[k] = v;
                 }
@@ -74,7 +74,7 @@ export const Easer = {
                 return;
             }
 
-            this.springTo(actor, numericProps, niriPreset || NIRI_PRESETS.windowMovement, {
+            this.springTo(actor, numericProps, springPreset || SPRING_PRESETS.windowMovement, {
                 initialVelocities,
                 snapToPixel,
                 scaleFactor,
@@ -87,7 +87,7 @@ export const Easer = {
         // Cancel conflicting spatial spring tracks when a mixed/legacy Clutter ease takes over
         for (const k of propKeys) {
             if (k === 'x' || k === 'y' || k === 'scale_x' || k === 'scale_y')
-                NiriDriver.cancelProperty(actor, k);
+                MotionDriver.cancelProperty(actor, k);
         }
 
         const easeParams = { ...numericProps };
@@ -108,7 +108,7 @@ export const Easer = {
         actor.ease(easeParams);
     },
 
-    springTo(actor, props, preset = NIRI_PRESETS.windowMovement, options = {}) {
+    springTo(actor, props, preset = SPRING_PRESETS.windowMovement, options = {}) {
         if (!actor)
             return;
 
@@ -142,7 +142,7 @@ export const Easer = {
 
         for (const [prop, target] of entries) {
             const v0 = options.initialVelocities?.[prop];
-            NiriDriver.animateSpring(actor, prop, target, preset, {
+            MotionDriver.animateSpring(actor, prop, target, preset, {
                 initialVelocity: v0,
                 snapToPixel: options.snapToPixel ?? (prop === 'x' || prop === 'y'),
                 scaleFactor: options.scaleFactor ?? 1.0,
@@ -163,7 +163,7 @@ export const Easer = {
     removeEase(actor) {
         if (!actor)
             return;
-        NiriDriver.cancelActor(actor);
+        MotionDriver.cancelActor(actor);
         actor.remove_all_transitions();
     },
 
@@ -171,7 +171,7 @@ export const Easer = {
         if (!actor)
             return false;
         return Boolean(
-            NiriDriver.isAnimating(actor) ||
+            MotionDriver.isAnimating(actor) ||
             actor.get_transition('x') ||
             actor.get_transition('y') ||
             actor.get_transition('scale-x') ||
@@ -180,9 +180,9 @@ export const Easer = {
     },
 
     getTarget(actor, prop) {
-        const niriTarget = NiriDriver.getTarget(actor, prop);
-        if (niriTarget !== undefined)
-            return niriTarget;
+        const motionTarget = MotionDriver.getTarget(actor, prop);
+        if (motionTarget !== undefined)
+            return motionTarget;
         return actor?.get_transition(prop.replaceAll('_', '-'))?.get_interval()?.final;
     },
 };

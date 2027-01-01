@@ -11,7 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
-import { NIRI_PRESETS } from '../niri/animator.js';
+import { SPRING_PRESETS } from '../niri/animator.js';
 import {
     PreviewMode,
     StackPositions,
@@ -102,7 +102,7 @@ export function animateToSpaceOrdered(spaces, host, toSpace, animate = true, onC
                 completionAttached = true;
             Easer.springTo(space.actor, {
                 y, scale_y: scale, scale_x: scale,
-            }, NIRI_PRESETS.workspaceSwitch, {
+            }, SPRING_PRESETS.workspaceSwitch, {
                 snapToPixel: true,
                 scaleFactor,
                 onComplete: isTarget ? onComplete : undefined,
@@ -277,7 +277,7 @@ export function selectSequenceSpace(spaces, host, direction, move, fromAllMonito
             time: getAuxAnimationTime(),
             scale_x: scale,
             scale_y: scale,
-            niriPreset: NIRI_PRESETS.workspaceSwitch,
+            springPreset: SPRING_PRESETS.workspaceSwitch,
         });
     });
 }
@@ -440,7 +440,7 @@ export function selectStackSpace(spaces, host, direction, move) {
             time: getAuxAnimationTime(),
             scale_x: scale + (to - i) * 0.01,
             scale_y: scale + (to - i) * 0.01,
-            niriPreset: NIRI_PRESETS.workspaceSwitch,
+            springPreset: SPRING_PRESETS.workspaceSwitch,
             onComplete,
         });
     });
@@ -505,7 +505,7 @@ export function animateToSpace(spaces, host, to, from, animate = true, callback)
         scale_x: 1,
         scale_y: 1,
         time,
-        niriPreset: NIRI_PRESETS.workspaceSwitch,
+        springPreset: SPRING_PRESETS.workspaceSwitch,
         onComplete,
     });
 
@@ -519,7 +519,7 @@ export function animateToSpace(spaces, host, to, from, animate = true, callback)
                 x: 0,
                 y: space.height + 20,
                 time,
-                niriPreset: NIRI_PRESETS.workspaceSwitch,
+                springPreset: SPRING_PRESETS.workspaceSwitch,
             });
         }
         above = above.get_next_sibling();

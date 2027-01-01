@@ -10,7 +10,7 @@ import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { monitorOfPoint } from '../core/pointerWarp.js';
 import * as WindowState from '../core/windowState.js';
-import { driver as NiriDriver } from '../niri/animator.js';
+import { driver as MotionDriver } from '../niri/animator.js';
 import * as Tiling from './tiling.js';
 import * as Topbar from '../ui/topbar.js';
 
@@ -57,8 +57,8 @@ function cancelScratchEase(metaWindow) {
         return;
     activeScratchEases.delete(metaWindow);
     if (!entry.actor.is_destroyed()) {
-        NiriDriver.cancelProperty(entry.actor, 'x');
-        NiriDriver.cancelProperty(entry.actor, 'y');
+        MotionDriver.cancelProperty(entry.actor, 'x');
+        MotionDriver.cancelProperty(entry.actor, 'y');
     }
 }
 
@@ -68,8 +68,8 @@ function settleActiveScratchEases() {
     for (const [metaWindow, entry] of [...activeScratchEases.entries()]) {
         activeScratchEases.delete(metaWindow);
         if (!entry.actor.is_destroyed()) {
-            NiriDriver.cancelProperty(entry.actor, 'x');
-            NiriDriver.cancelProperty(entry.actor, 'y');
+            MotionDriver.cancelProperty(entry.actor, 'x');
+            MotionDriver.cancelProperty(entry.actor, 'y');
         }
         if (!WindowState.isUnmanaging(metaWindow) && metaWindow.get_compositor_private())
             metaWindow.move_frame(true, entry.targetX, entry.targetY);

@@ -18,8 +18,8 @@ import * as OverrideRegistry from './shell/overrideRegistry.js';
 import * as Patches from './shell/patches.js';
 import * as Gestures from './shell/gestures.js';
 import * as Keybindings from './shell/keybindings.js';
-import * as NiriAnimator from './niri/animator.js';
-import * as NiriTransitions from './niri/transitions.js';
+import * as MotionAnimator from './niri/animator.js';
+import * as ResizeTransitions from './niri/transitions.js';
 import * as OverviewDnd from './overview/overviewDnd.js';
 import * as Tiling from './tiling/tiling.js';
 import * as Scratch from './tiling/scratch.js';
@@ -68,7 +68,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class PapelWM extends Extension {
     modules = [
-        PointerWarp, Settings, WindowState, BlurCompat, OverrideRegistry, Patches, NiriAnimator, WindowStabilizer, NiriTransitions,
+        PointerWarp, Settings, WindowState, BlurCompat, OverrideRegistry, Patches, MotionAnimator, WindowStabilizer, ResizeTransitions,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
         Background, Tiling, Topbar, App, Grab, OverviewDnd,
     ];
@@ -84,7 +84,7 @@ export default class PapelWM extends Extension {
 
         this.#gsettings = this.getSettings();
         const syncAnimationSpeed = () => {
-            NiriAnimator.driver.setAnimationSpeed(this.#gsettings.get_double('animation-speed'));
+            MotionAnimator.driver.setAnimationSpeed(this.#gsettings.get_double('animation-speed'));
         };
         syncAnimationSpeed();
         this.#animationSpeedSignalId = this.#gsettings.connect(
@@ -106,7 +106,7 @@ export default class PapelWM extends Extension {
             };
         });
 
-        NiriTransitions.setHost({
+        ResizeTransitions.setHost({
             allocateClone: metaWindow => Tiling.allocateClone(metaWindow),
             showWindow: metaWindow => Tiling.showWindow(metaWindow),
             saveFullscreenFrame: (metaWindow, only) => Tiling.saveFullscreenFrame(metaWindow, only),

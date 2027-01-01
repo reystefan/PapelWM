@@ -11,8 +11,8 @@ import { Easer, getAuxAnimationTime } from '../core/easer.js';
 import { addSignalMethods } from '../core/signals.js';
 import * as WindowState from '../core/windowState.js';
 import * as BlurCompat from '../core/blurCompat.js';
-import { NIRI_PRESETS } from '../niri/animator.js';
-import * as NiriTransitions from '../niri/transitions.js';
+import { SPRING_PRESETS } from '../niri/animator.js';
+import * as ResizeTransitions from '../niri/transitions.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import {
     stack_margin,
@@ -346,14 +346,14 @@ export class Space extends Array {
     }
 
     layoutGrabColumn(column, x, y0, targetWidth, availableHeight, time, grabWindow,
-        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0) {
+        preset = SPRING_PRESETS.windowMovement, scaleFactor = 1.0) {
         return layoutGrabColumn(
             this, column, x, y0, targetWidth, availableHeight, time, grabWindow, preset, scaleFactor
         );
     }
 
     layoutColumnSimple(windows, x, y0, targetWidth, targetHeights, time,
-        preset = NIRI_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true,
+        preset = SPRING_PRESETS.windowMovement, scaleFactor = 1.0, animateResizes = true,
         consumePreferredWidth = true) {
         return layoutColumnSimple(
             this, windows, x, y0, targetWidth, targetHeights, time, preset, scaleFactor,
@@ -531,7 +531,7 @@ export class Space extends Array {
         this.visible.splice(this.visible.indexOf(metaWindow), 1);
 
         if (WindowState.isResizing(metaWindow))
-            NiriTransitions.cancelWindowResize(metaWindow, false);
+            ResizeTransitions.cancelWindowResize(metaWindow, false);
         OverviewDnd.cancelOverviewResize(metaWindow);
 
         const clone = metaWindow.clone;
@@ -545,7 +545,7 @@ export class Space extends Array {
         if (actor)
             actor.remove_clip();
 
-        this.layout(true, hadSiblings ? { preset: NIRI_PRESETS.windowResize } : undefined);
+        this.layout(true, hadSiblings ? { preset: SPRING_PRESETS.windowResize } : undefined);
         if (this.selectedWindow)
             ensureViewport(this.selectedWindow, this);
         else
@@ -576,7 +576,7 @@ export class Space extends Array {
         if (i === -1)
             return false;
         if (WindowState.isResizing(metaWindow))
-            NiriTransitions.cancelWindowResize(metaWindow, false);
+            ResizeTransitions.cancelWindowResize(metaWindow, false);
         OverviewDnd.cancelOverviewResize(metaWindow);
         this._floating.splice(i, 1);
         Utils.actor_remove_child(this.actor, metaWindow.clone);

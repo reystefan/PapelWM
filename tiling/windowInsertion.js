@@ -13,7 +13,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Settings from '../shared/settings.js';
 import * as WindowState from '../core/windowState.js';
 import { shouldSkipWorkspaceWindowAdded } from '../core/windowStabilizerGuards.js';
-import { driver as NiriDriver } from '../niri/animator.js';
+import { driver as MotionDriver } from '../niri/animator.js';
 import * as OverviewDnd from '../overview/overviewDnd.js';
 import { shouldConsumePendingAppDrop } from '../overview/dnd/appDropQueue.js';
 import { SlurpInsertPosition } from './constants.js';
@@ -364,8 +364,8 @@ function insertPendingAppDropWindow(spaces, space, metaWindow, actor, clone, dro
     if (!placed)
         return;
 
-    NiriDriver.cancelProperty(clone, 'x');
-    NiriDriver.cancelProperty(clone, 'y');
+    MotionDriver.cancelProperty(clone, 'x');
+    MotionDriver.cancelProperty(clone, 'y');
     clone.x = clone.targetX;
     clone.y = clone.targetY;
 
@@ -384,7 +384,7 @@ function insertPendingAppDropWindow(spaces, space, metaWindow, actor, clone, dro
 
     if (isStabilizing) {
         if (isSpaceVisible && space.length === 1) {
-            NiriDriver.cancelProperty(space.cloneContainer, 'x');
+            MotionDriver.cancelProperty(space.cloneContainer, 'x');
             space.cloneContainer.x = space.targetX;
         }
         connectWindowGeometryHandlers(metaWindow, true);
@@ -431,8 +431,8 @@ function insertPendingAppDropWindow(spaces, space, metaWindow, actor, clone, dro
 
 function finalizeNewTiledWindow(space, metaWindow, actor, active, dropCallback) {
     const clone = metaWindow.clone;
-    NiriDriver.cancelProperty(clone, 'x');
-    NiriDriver.cancelProperty(clone, 'y');
+    MotionDriver.cancelProperty(clone, 'x');
+    MotionDriver.cancelProperty(clone, 'y');
     clone.x = clone.targetX;
     clone.y = clone.targetY;
 
@@ -442,7 +442,7 @@ function finalizeNewTiledWindow(space, metaWindow, actor, active, dropCallback) 
 
     if (isStabilizing) {
         if (space.length === 1) {
-            NiriDriver.cancelProperty(space.cloneContainer, 'x');
+            MotionDriver.cancelProperty(space.cloneContainer, 'x');
             space.cloneContainer.x = space.targetX;
         }
         connectWindowGeometryHandlers(metaWindow, true);

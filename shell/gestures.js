@@ -10,7 +10,7 @@ import * as Settings from '../shared/settings.js';
 import * as Lib from '../shared/lib.js';
 import * as Utils from '../core/utils.js';
 import { Easer, getAuxAnimationTime } from '../core/easer.js';
-import { NIRI_PRESETS } from '../niri/animator.js';
+import { SPRING_PRESETS } from '../niri/animator.js';
 import { StackPositions } from '../tiling/constants.js';
 
 const DIRECTIONS = {
@@ -493,7 +493,7 @@ export function done(space, event = null) {
         force: true,
         animate: true,
         initialVelocity,
-        preset: NIRI_PRESETS.horizontalViewMovement,
+        preset: SPRING_PRESETS.horizontalViewMovement,
         onStopped: () => {
             gliding = false;
         },
